@@ -73,6 +73,9 @@ let binder_access (parse:Check.transcript) (parent:H.handle) (args:bytes)
 let check_access (parse:Check.transcript) (n:name) (parent:H.handle) (resuming:bool) (args:bytes)
   : Lemma (Access.uses (Check.check parse n parent resuming args) allowed)
   = binder_access parse parent args;
+    (match parse.mode args with
+     | Some Check.WithPSK | Some (Check.WithoutPSK _) | None -> ());
+    assert (Access.uses (Check.authenticate parse parent args) allowed);
     if n = BIND then ()
     else if not (Check.separation n) then ()
     else if Check.early n then ()

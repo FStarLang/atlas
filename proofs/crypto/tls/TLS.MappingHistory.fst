@@ -125,7 +125,10 @@ let checked_frame (parse:Check.transcript) (m m':Map.table) (before after:B.stat
       (ensures Checked.checked parse m' after h)
   = match h with
     | H.Expand n _ parent args ->
-      if Check.separation n && n <> BIND then binder_frame parse m m' before after parent args
+      if Check.separation n && n <> BIND then
+        (match parse.mode args with
+         | Some Check.WithPSK -> binder_frame parse m m' before after parent args
+         | Some (Check.WithoutPSK _) | None -> ())
     | _ -> ()
 
 let initial () : Lemma (invariant Map.initial B.initial) = MC.initial ()

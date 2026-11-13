@@ -20,13 +20,19 @@ let binder (parse:Check.transcript) (parent:H.handle) (args:bytes)
         (fun (stored,_) -> if stored.value = binder then O.Ret () else O.Fail) 0
     | _ -> ()
 
+let authenticate (parse:Check.transcript) (parent:H.handle) (args:bytes)
+  : Lemma (Q.bounded (Check.authenticate parse parent args) 1)
+  = match parse.mode args with
+    | Some Check.WithPSK -> if Check.uses_psk parent then binder parse parent args
+    | Some (Check.WithoutPSK _) | None -> ()
+
 let check (parse:Check.transcript) (n:name) (parent:H.handle) (resuming:bool) (args:bytes)
   : Lemma (Q.bounded (Check.check parse n parent resuming args) 1)
   = if n = BIND then ()
     else if not (Check.separation n) then ()
-    else if Check.early n then binder parse parent args
+    else if Check.early n then authenticate parse parent args
     else match Check.dh_handle parent,parse.shares args with
-      | Some expected,Some actual -> if actual = expected then binder parse parent args
+      | Some expected,Some actual -> if actual = expected then authenticate parse parent args
       | _ -> ()
 
 let front (parse:Check.transcript) (request:Core.request)

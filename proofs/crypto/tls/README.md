@@ -73,6 +73,21 @@ individual reductions and exact game statements.
 
 ## Scope and limitations
 
+`TLS.Check.transcript.mode` describes the selected PSK mode. With no selected
+PSK, a checked derivation must descend from the unique zero-PSK early root for
+the parsed hash algorithm. It does not read a binder. With a selected PSK, the
+root must not be a no-PSK root and binder validation remains mandatory. Missing
+or malformed mode information fails closed. Both modes retain the transcript
+share checks for handshake/application outputs. The mapping-separation and
+simulator proofs cover both branches; the no-PSK branch uses fixed-root equality
+instead of binder uniqueness. Parsing mode selection from RFC wire bytes remains
+a separate implementation-correspondence obligation.
+
+The zero PSK is public, not an honest sampled secret. Security for no-PSK
+handshake/application outputs comes from an honest key exchange, not from
+idealizing early secrets. `tests/TLS.NoPSK.Tests.fst` exercises binder-free
+traffic derivation, mode/algorithm/share mismatches, and the retained PSK checks.
+
 This is a proof of the structured **TLS key-schedule model**, not the entire
 TLS protocol, nor a refinement theorem for Bertie's Rust implementation.
 Transcript parsing, DH operations, and cryptographic primitives are explicit

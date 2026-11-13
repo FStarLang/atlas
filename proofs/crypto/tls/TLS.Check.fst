@@ -14,8 +14,11 @@ module Access = SSProve.Access
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
-// Parsing is explicit: malformed transcripts fail, rather than skipping a check.
+type handshake_mode = | WithoutPSK : hash_algorithm -> handshake_mode | WithPSK
+
+// Mode describes the selected PSK, not merely whether ClientHello offered one.
 noeq type transcript = {
+  mode:bytes -> option handshake_mode;
   binder:bytes -> option (bytes & secret);
   shares:bytes -> option (h:H.handle{H.name_of h == DH})
 }
@@ -56,16 +59,33 @@ let check_binder (parse:transcript) (parent:H.handle) (args:bytes)
       if stored.value = binder then O.Ret () else O.Fail)
   | _ -> O.Fail
 
+let no_psk_root (a:hash_algorithm) : h:H.handle{H.name_of h == ES} =
+  H.Extract ES H.ZeroSalt (H.NoPSK a)
+
+let uses_psk (parent:H.handle) : bool =
+  match early_secret parent with
+  | Some (H.Extract _ _ (H.NoPSK _)) | None -> false
+  | Some _ -> true
+
+let authenticate (parse:transcript) (parent:H.handle) (args:bytes)
+  : O.code Core.request Core.response unit =
+  match parse.mode args with
+  | Some (WithoutPSK a) ->
+    if early_secret parent = Some (no_psk_root a) then O.Ret () else O.Fail
+  | Some WithPSK ->
+    if uses_psk parent then check_binder parse parent args else O.Fail
+  | None -> O.Fail
+
 let check (parse:transcript) (n:name) (parent:H.handle) (resuming:bool) (args:bytes)
   : O.code Core.request Core.response unit =
   if n = BIND then
     if resuming = (H.level parent > 0) then O.Ret () else O.Fail
   else if not (separation n) then O.Ret ()
-  else if early n then check_binder parse parent args
+  else if early n then authenticate parse parent args
   else
     match dh_handle parent,parse.shares args with
     | Some expected,Some actual ->
-      if actual = expected then check_binder parse parent args else O.Fail
+      if actual = expected then authenticate parse parent args else O.Fail
     | _ -> O.Fail
 
 let front (parse:transcript) (q:Core.request)

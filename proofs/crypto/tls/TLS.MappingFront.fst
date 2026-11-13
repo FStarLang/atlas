@@ -71,6 +71,20 @@ let binder (p:C.primitives) (dh:Core.dh) (original_limit limit:nat) (parse:Check
           let stored,_ = answer in
           if stored.K.value = expected then binder_value parse m s parent args root prefix expected answer) (m,s))
 
+let authenticate (p:C.primitives) (dh:Core.dh) (original_limit limit:nat) (parse:Check.transcript)
+  (parent:H.handle) (args:bytes) (m:Map.table) (s:B.state)
+  : Lemma
+      (Hoare.wp (Check.authenticate parse parent args) (handler p dh original_limit limit)
+        (fun _ next -> next == (m,s) /\ Checked.root_check parse m s parent args) (m,s))
+  = match parse.mode args with
+    | Some Check.WithPSK ->
+      if Check.uses_psk parent then (
+        binder p dh original_limit limit parse parent args m s;
+        Hoare.consequence (Check.check_binder parse parent args) (handler p dh original_limit limit)
+          (fun _ next -> next == (m,s) /\ Checked.binder_check parse m s parent args)
+          (fun _ next -> next == (m,s) /\ Checked.root_check parse m s parent args) (m,s))
+    | Some (Check.WithoutPSK _) | None -> ()
+
 let check (p:C.primitives) (dh:Core.dh) (original_limit limit:nat) (parse:Check.transcript)
   (n:name) (parent:H.handle) (resuming:bool) (args:bytes) (m:Map.table) (s:B.state)
   : Lemma
@@ -79,17 +93,17 @@ let check (p:C.primitives) (dh:Core.dh) (original_limit limit:nat) (parse:Check.
   = if n = BIND then ()
     else if not (Check.separation n) then ()
     else if Check.early n then (
-      binder p dh original_limit limit parse parent args m s;
-      Hoare.consequence (Check.check_binder parse parent args) (handler p dh original_limit limit)
-        (fun _ next -> next == (m,s) /\ Checked.binder_check parse m s parent args)
+      authenticate p dh original_limit limit parse parent args m s;
+      Hoare.consequence (Check.authenticate parse parent args) (handler p dh original_limit limit)
+        (fun _ next -> next == (m,s) /\ Checked.root_check parse m s parent args)
         (fun _ next -> next == (m,s) /\ Evidence.approved parse m s (Core.Expand n parent resuming args)) (m,s)
     ) else
       match Check.dh_handle parent,parse.shares args with
       | Some expected,Some actual ->
         if actual = expected then (
-          binder p dh original_limit limit parse parent args m s;
-          Hoare.consequence (Check.check_binder parse parent args) (handler p dh original_limit limit)
-            (fun _ next -> next == (m,s) /\ Checked.binder_check parse m s parent args)
+          authenticate p dh original_limit limit parse parent args m s;
+          Hoare.consequence (Check.authenticate parse parent args) (handler p dh original_limit limit)
+            (fun _ next -> next == (m,s) /\ Checked.root_check parse m s parent args)
             (fun _ next -> next == (m,s) /\ Evidence.approved parse m s (Core.Expand n parent resuming args)) (m,s)
         )
       | _ -> ()

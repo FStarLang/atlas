@@ -101,6 +101,14 @@ let rec separate (parse:Check.transcript) (m:Map.table) (s:B.state) (n:name{sele
         early_level parent;
         (match m parent,m parent' with
          | Some parent_target,Some _ ->
+           (match parse.mode args with
+            | Some (Check.WithoutPSK _) ->
+              assert (Check.early_secret parent == Check.early_secret parent');
+              if Check.early n then (Sep.early_no_dh parent; Sep.early_no_dh parent')
+              else Checked.shares parse parent parent' args;
+              Sep.internal_separation m (H.name_of parent) parent parent' parent_target
+            | None -> ()
+            | Some Check.WithPSK ->
            (match Check.early_secret parent,Check.early_secret parent',parse.binder args with
             | Some root,Some root',Some (prefix,value) ->
               (match m (Check.binder_handle root prefix),m (Check.binder_handle root' prefix) with
@@ -115,7 +123,7 @@ let rec separate (parse:Check.transcript) (m:Map.table) (s:B.state) (n:name{sele
                     if Check.early n then (Sep.early_no_dh parent; Sep.early_no_dh parent')
                     else Checked.shares parse parent parent' args;
                     Sep.internal_separation m (H.name_of parent) parent parent' parent_target
-                  | _ -> ())
+                  | _ -> ()))
                | _ -> ())
             | _ -> ())
          | _ -> ())

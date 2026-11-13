@@ -28,8 +28,14 @@ let shares_check (parse:Check.transcript) (parent:H.handle) (args:bytes) : bool 
   | Some expected,Some actual -> expected = actual
   | _ -> false
 
+let root_check (parse:Check.transcript) (m:Map.table) (s:B.state) (parent:H.handle) (args:bytes) : bool =
+  match parse.mode args with
+  | Some (Check.WithoutPSK a) -> Check.early_secret parent = Some (Check.no_psk_root a)
+  | Some Check.WithPSK -> Check.uses_psk parent && binder_check parse m s parent args
+  | None -> false
+
 let check (parse:Check.transcript) (m:Map.table) (s:B.state) (n:name) (parent:H.handle) (args:bytes) : bool =
-  binder_check parse m s parent args && (Check.early n || shares_check parse parent args)
+  root_check parse m s parent args && (Check.early n || shares_check parse parent args)
 
 let binders (parse:Check.transcript) (m:Map.table) (s:B.state) (left right:H.handle) (args:bytes)
   : Lemma
@@ -46,6 +52,15 @@ let binders (parse:Check.transcript) (m:Map.table) (s:B.state) (left right:H.han
           | _ -> ())
        | _ -> ())
     | _ -> ()
+
+let roots (parse:Check.transcript) (m:Map.table) (s:B.state) (left right:H.handle) (args:bytes)
+  : Lemma
+      (requires I.backed (s.stores BINDER) /\ Unique.log_unique (s.stores BINDER).log /\ Sep.injective m BINDER /\
+        root_check parse m s left args /\ root_check parse m s right args)
+      (ensures Check.early_secret left == Check.early_secret right)
+  = match parse.mode args with
+    | Some Check.WithPSK -> binders parse m s left right args
+    | Some (Check.WithoutPSK _) | None -> ()
 
 let shares (parse:Check.transcript) (left right:H.handle) (args:bytes)
   : Lemma
@@ -72,7 +87,7 @@ let parents (parse:Check.transcript) (m:Map.table) (s:B.state)
         check parse m s n left args /\ check parse m s n right args)
       (ensures left == right)
   = parent_shape n;
-    binders parse m s left right args;
+    roots parse m s left right args;
     if Check.early n then (Sep.early_no_dh left; Sep.early_no_dh right) else shares parse left right args;
     Sep.internal_separation m (fst (Dep.parents n)) left right target
 
