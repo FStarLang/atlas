@@ -91,8 +91,10 @@ traffic derivation, mode/algorithm/share mismatches, and the retained PSK checks
 This is a proof of the structured **TLS key-schedule model**, not the entire
 TLS protocol, nor a refinement theorem for Bertie's Rust implementation.
 Transcript parsing, DH operations, and cryptographic primitives are explicit
-parameters. There is no proved RFC byte-parser correspondence, symbolic-to-byte
-implementation equivalence, or concrete HKDF/HMAC security instantiation.
+parameters. The [Atlas bridge](../bridge/README.md) proves bounded SHA-256
+primitive and no-PSK key-schedule computation correspondence, including a Pulse
+buffer-contract harness. There is still no proved RFC byte-parser/probabilistic
+execution correspondence or concrete HKDF/HMAC security instantiation.
 The legacy source-correspondence adapters and the structured security model
 remain distinct.
 
@@ -108,6 +110,7 @@ From the repository root:
 ```sh
 ./setup.sh
 make test-key-schedule
+make verify-key-schedule-bridge
 ```
 
 Or, from this directory after setup:

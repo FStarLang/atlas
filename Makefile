@@ -352,7 +352,7 @@ restore-generated-cache:
 # ~1min iteration cycle that `quick` exists to provide.
 DEPEND_EXCLUDED_GOALS := clean regen-generated verify-generated extract-generated \
   parsers generated-checked save-generated-cache restore-generated-cache \
-  quick verify-key-schedule test-key-schedule \
+  quick verify-key-schedule test-key-schedule verify-key-schedule-bridge \
   $(GENERATED_STAMP)
 ifeq (,$(filter $(DEPEND_EXCLUDED_GOALS),$(MAKECMDGOALS)))
 include .depend
@@ -364,6 +364,10 @@ verify-key-schedule:
 
 test-key-schedule:
 	$(MAKE) -C proofs/crypto/tls test FSTAR_EXE="$(FSTAR_EXE)"
+
+.PHONY: verify-key-schedule-bridge
+verify-key-schedule-bridge: verify-key-schedule $(GENERATED_STAMP)
+	$(MAKE) -C proofs/crypto/bridge verify FSTAR_EXE="$(FSTAR_EXE)"
 
 # ── Generic Verification Rules ────────────────────────────────────
 # F* validates an existing .checked file by CONTENT HASH and, when it is still

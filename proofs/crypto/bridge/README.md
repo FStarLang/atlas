@@ -1,0 +1,85 @@
+# Atlas key-schedule correspondence
+
+This bridge connects Atlas's concrete SHA-256/HMAC/HKDF specifications and
+Pulse key-schedule contracts to the real computations of the
+[structured TLS security model](../tls/README.md). It covers **no selected PSK,
+SHA-256, and a 32-byte accepted shared secret**, including the X25519 profile.
+It does not prove a probabilistic refinement of the Atlas state machine.
+
+From the Atlas root, after `./setup.sh`:
+
+```sh
+make verify-key-schedule-bridge -j4
+```
+
+This builds the structured proofs, generated wire dependencies, bridge, and
+imported Atlas implementations. It uses the same pinned F* commit as SSProve.
+The source build reports a development version, rather than the nightly's
+release name; the wrapper checks the exact commit.
+
+## What is proved
+
+| Module | Result |
+| --- | --- |
+| `Atlas.KeySchedule.Encoding` | Byte-sequence/list and byte/bit conversions, lengths, and two-sided round trips for byte-aligned bitstrings. |
+| `Atlas.KeySchedule.Finite` | A bounded ghost specification has an agreeing total mathematical function, constructed with finite tables. |
+| `Atlas.KeySchedule.Primitives` | Such a total SHA-256/HMAC/HKDF primitive record exists and agrees with `TLS13.Crypto.Spec` on the supported inputs. |
+| `Atlas.KeySchedule.Constants` | Exact zero-secret encoding and equality of the model's labels with Atlas's labels. |
+| `Atlas.KeySchedule.Derivations` | All nine no-PSK schedule values equal encoded `TLS13.Keys` results: early secret, derived early salt, handshake secret, derived handshake salt, master secret, and both handshake/application traffic secrets. X25519 rejection remains `None`. |
+| `Atlas.KeySchedule.CoreLink` | `concrete_completed` relates actual structured-Core log rows to those Atlas values, using the existing Core provenance and store invariants. This is not a disconnected replacement evaluator. |
+| `Atlas.KeySchedule.Buffers` | A non-extracted Pulse harness calls the actual `TLS13.KeySchedule` operations and establishes that all seven output buffers contain the decoded model values. |
+
+`CoreLink.concrete_completed` has explicit premises: the completed rows are
+present, direct, SHA-256-tagged, and have the specified parent/transcript
+layout; the stores are consistent and satisfy real-Core provenance; and the
+dummy roots and accepted DH input have their specified values. The existing
+`TLS.CoreProvenance.initialized`, direct-log, and store-invariant proofs explain
+where these premises come from in the structured model. The bridge does not
+assert that every Atlas state-machine trace already supplies those rows.
+
+The Pulse harness requires the hello and server-Finished digest buffers to be
+the hashes of the supplied raw transcripts. It preserves those inputs and the
+shared-secret buffer. Proving that an Atlas execution has assembled precisely
+these transcript prefixes and selected the right mode/share handles is still
+a separate obligation.
+
+## Representation bounds and trust boundary
+
+For any chosen finite transcript bound `limit`, primitive agreement covers
+hash inputs of at most `limit` bytes, extract inputs and expansion keys of at
+most 32 bytes, labels of at most 249 bytes, and expansion contexts of at most
+255 bytes. The correspondence theorem explicitly requires both raw transcripts
+to fit `limit`. All schedule contexts are 32-byte digests. The model's
+one-bit `ZeroSalt` sentinel decodes to Atlas's empty salt; its 256 zero-bit
+dummy PSK and zero IKM encode exactly 32 zero bytes.
+
+Atlas's crypto specifications are ghost functions, whereas the game takes
+total functions. Finite tabulation bridges that distinction without an axiom
+or a ghost-to-total cast. These tables are proof-only mathematical values:
+**do not execute or extract them**. Unsupported algorithms and out-of-bound
+inputs use a size-correct fallback in the total extension; no correspondence
+or security claim is made for those cases.
+
+The bridge modules are checked without admissions at rlimit 10. The existing
+Atlas dependency setup scripts use `ADMIT=1` when generating EverParse and
+hacl-pulse caches; restoring those dependencies is not a fresh verification
+of their bodies. Local Atlas crypto specifications, key-schedule implementation,
+and bridge proofs are checked against the pinned upstream contracts. A
+from-scratch, admission-free audit must separately verify those dependencies.
+
+## Not yet an Atlas cryptographic security theorem
+
+The structured `TLS.Security.bound` now supports both selected-PSK and no-PSK
+transcripts. This bridge establishes exact real computations, not primitive
+security assumptions or probability preservation. Remaining obligations include
+RFC mode/share parsing, state-machine checkpoint/transcript correspondence,
+RNG distributions, a probabilistic execution/observation model, consistent
+replacement of keys **and their uses**, and composition with the idealization
+theorem. The accepted-X25519 branch is connected at its shared-secret boundary;
+the model's total DH interface has not been instantiated with an
+abort-preserving probabilistic X25519 implementation.
+
+PSK/0-RTT/resumption implementation correspondence, hybrid 64-byte shared
+secrets, active authentication, record/channel security, and traffic-key/IV
+consumers are outside this first bridge. The exposed-parent counterexample
+and its negative regression remain in the structured proof directory.

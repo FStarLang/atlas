@@ -8,6 +8,9 @@ developed from Bertie's Rocq/SSProve work, now live here. They use a pinned
 `make test-key-schedule` checks the structured real-to-ideal theorem and its
 regressions. These are distinct from the state-machine/key-agreement proofs;
 they do not yet establish authenticated-channel security of the implementation.
+The [concrete Atlas bridge](proofs/crypto/bridge/README.md)
+(`make verify-key-schedule-bridge`) connects no-PSK SHA-256 derivations and the
+Pulse key-schedule buffer contracts to the real structured model.
 
 
 ## Read next
