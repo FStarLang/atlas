@@ -2,6 +2,13 @@
 
 Experimental TLS 1.3 client implementation in F*/Pulse, extracted to C. 
 
+The [TLS key-schedule cryptographic proofs](proofs/crypto/tls/README.md), originally
+developed from Bertie's Rocq/SSProve work, now live here. They use a pinned
+[ssprove-fstar](https://github.com/FStarLang/ssprove-fstar) library dependency.
+`make test-key-schedule` checks the structured real-to-ideal theorem and its
+regressions. These are distinct from the state-machine/key-agreement proofs;
+they do not yet establish authenticated-channel security of the implementation.
+
 
 ## Read next
 
