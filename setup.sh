@@ -50,5 +50,6 @@ done
 # 2. Project dependencies.
 "$repo_root/scripts/build-hacl-pulse.sh"
 "$repo_root/scripts/check-openssl.sh"
+bash "$repo_root/scripts/setup-ssprove.sh"
 
 echo "Setup complete.  Run 'make verify' to check the F* development."

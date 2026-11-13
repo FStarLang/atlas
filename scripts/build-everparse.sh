@@ -22,10 +22,10 @@ EVERPARSE_BRANCH="${EVERPARSE_BRANCH:-master}"
 # toolchain is reproducible regardless of where the branch tip has moved.
 EVERPARSE_COMMIT="${EVERPARSE_COMMIT:-72608ae1af92ab6ae9a84fb45c82a4b6397d5562}"
 # F* revision to build EverParse with, overriding the FStar_hash EverParse pins
-# in opt/hashes.Makefile.  This is the commit of the F* nightly that hacl-pulse
-# (scripts/build-hacl-pulse.sh) is verified against (its .fstar-nightly), so
-# both are built with the same F*.  KaRaMeL is F*'s karamel submodule.
-FSTAR_COMMIT="${FSTAR_COMMIT:-157c3114336cd616bd34a49a9f0d4fef1b64cd9b}"
+# in opt/hashes.Makefile. This matches ssprove-fstar's nightly-2026-11-11
+# pin; Atlas and its dependencies are built with the same F* commit.
+# KaRaMeL is F*'s karamel submodule.
+FSTAR_COMMIT="${FSTAR_COMMIT:-2e55dbb27490de187f639daccd757014fef42e67}"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # Default location: tools/everparse inside the atlas checkout (matches the

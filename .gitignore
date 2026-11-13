@@ -1,6 +1,7 @@
 tools/FStar/
 tools/everparse/
 tools/hacl-pulse/
+tools/ssprove-fstar/
 _cache/
 _output/
 _extract/
