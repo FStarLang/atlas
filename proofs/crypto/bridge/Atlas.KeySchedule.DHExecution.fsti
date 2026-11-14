@@ -7,6 +7,7 @@ module Core = TLS.Core
 module B = TLS.Components
 module H = TLS.Handles
 module K = TLS.Store
+module Log = TLS.Log
 module D = SSProve.Distribution
 module E = SSProve.Stopped
 module O = SSProve.Oracle
@@ -54,3 +55,44 @@ val combine_pair (p:P.primitives) (policy:B.policy)
        B.step p policy
          (B.Set TLS.Types.DH None (H.dh_handle x y) true
            {K.algorithm=None; K.value=DH.shared f (DH.encode client) y}) next)
+
+let combined (f:X.functions) (client server:C.x25519_private) : B.state =
+  let x = DH.encode (f.public client) in
+  let y = DH.encode (f.public server) in
+  let h = H.dh_handle x y in
+  let value = DH.shared f (DH.encode client) y in
+  let next = written f server (written f client B.initial) in
+  B.replace next TLS.Types.DH
+    (K.install (next.stores TLS.Types.DH) h h true value
+      (Log.put {Log.source=h; Log.target=h; Log.honest=true; Log.value=value}
+        (next.stores TLS.Types.DH).log))
+
+val combine_initialized (p:P.primitives) (f:X.functions{X.realizes f})
+  (client server:C.x25519_private)
+  : Lemma
+      (let x = DH.encode (f.public client) in
+       let y = DH.encode (f.public server) in
+       let next = written f server (written f client B.initial) in
+       let h = H.dh_handle x y in
+       let value = DH.shared f (DH.encode client) y in
+       E.run (Core.combine (DH.completion f) x y) (B.step p Core.real_policy) next ==
+         D.Return (E.Normal (h,combined f client server)) /\
+       ((combined f client server).stores TLS.Types.DH).keys h ==
+         Some {K.value=value; K.honest=true} /\
+       Log.lookup h ((combined f client server).stores TLS.Types.DH).log.entries ==
+         Some {Log.source=h; Log.target=h; Log.honest=true; Log.value=value})
+
+let combine_shares (f:X.functions) (shares:nat & nat) : O.code B.request B.response H.handle =
+  Core.combine (DH.completion f) (fst shares) (snd shares)
+
+let exchange (f:X.functions) : O.code B.request B.response H.handle =
+  O.bind (pair f) (combine_shares f)
+
+val exchange_realized (p:P.primitives) (f:X.functions{X.realizes f})
+  (test:E.result (H.handle & B.state) -> Tot real)
+  : Lemma
+      (D.expect (E.run (exchange f) (B.step p Core.real_policy) B.initial) test ==
+       D.expect (Entropy.independent 32 32) (fun (client,server) ->
+         test (E.Normal
+           (H.dh_handle (DH.encode (f.public client)) (DH.encode (f.public server)),
+            combined f client server))))
