@@ -289,6 +289,14 @@ through the actual TCP connection entrypoint, buffer conversions, successful
 channel ownership, and failed-connect cleanup. TCP connection failure adds no
 RNG events; additional post-handshake checks may still reject a run whose
 entropy calls all succeeded. Its legacy API uses the same traced body.
+The internal scheduler, handshake-step wrapper, and authentication dispatcher
+also return `Core.ready_action_observation`: a physical-history snapshot
+indexed by the actual output buffer and returned write count. No-op choices
+snapshot the unchanged live history; dispatched actions retain the snapshot
+from the actual buffered write. Count bounds hold even for protocol failure.
+Certificate validation and signature verification preserve these observations
+through their zero-output dispatches. The recursive client handshake still
+forgets these per-action observations; its mixed output journal remains open.
 The recursive handshake also retains whole-run stored-start provenance.
 `Client.StartPreservation` proves that non-start local actions, received
 records, coalesced handshake steps, and internal draining preserve the exact
