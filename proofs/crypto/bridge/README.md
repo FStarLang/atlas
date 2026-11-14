@@ -67,8 +67,17 @@ must remain a rejection branch in that trace, not be dismissed as impossible.
 exactly one event to a linearly owned ghost log. Successful events retain
 the actual bytes; failed events retain the failure marker while the contract
 still returns ownership of the actual output buffer. The logger itself
-depends on no SSProve probability model. It is not yet threaded through the
-endpoint drivers: logging alone does not prove independence.
+depends on no SSProve probability model. Logging alone does not prove
+independence.
+
+`LocalHandshake.try_start_handshake_traced` instruments the actual client
+startup body: three 32-byte draws and, when enabled, the 96-byte hybrid draw.
+The successful postcondition ties the log to the installed start record.
+Failure preserves the original connection state and records either no calls
+or the complete attempt with at least one failed draw. The legacy entrypoint
+uses this same body with an allocated/freed ghost log, preserving its API.
+The remaining endpoint drivers do not yet thread a shared trace through
+initialization, server refresh, and signing.
 
 `RandomTrace.per_call` states the external conditional law for one RNG call
 given its complete prior entropy history. Successful bytes are uniform and

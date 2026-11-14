@@ -48,11 +48,58 @@ module GEE = TLS13.Wire.Generated.EncryptedExtensions
 module GCert = TLS13.Wire.Generated.Certificate
 module GCV = TLS13.Wire.Generated.CertificateVerify
 module GFin = TLS13.Wire.Generated.Finished
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module KEX = TLS13.KEX
+module L = FStar.List.Tot
 
 open TLS13.Impl.ConnectionState.Bounds
 open TLS13.Impl.ConnectionState.Model
 open TLS13.Impl.ConnectionState.Queries
 open TLS13.Impl.ConnectionState.Repr
+
+let startup_draws (random x25519 p256:option (B.bytes_of_len 32))
+  (hybrid:option (B.bytes_of_len 96)) : RT.trace =
+  L.append
+    [{RT.width=32;RT.value=random}; {RT.width=32;RT.value=x25519}; {RT.width=32;RT.value=p256}]
+    (if KEX.client_offers_hybrid then [{RT.width=96;RT.value=hybrid}] else [])
+
+let start_draws (start:CS.handshake_start) : RT.trace =
+  startup_draws (Some start.CS.start_client_random)
+    start.CS.start_client_key_share_private start.CS.start_client_p256_private
+    start.CS.start_client_hybrid_private
+
+let failed_draws (draws:RT.trace) : prop =
+  draws == [] \/
+  (L.map (fun event -> event.RT.width) draws ==
+    L.append [32;32;32] (if KEX.client_offers_hybrid then [96] else []) /\
+   L.existsb (fun event -> None? event.RT.value) draws)
+
+fn try_start_handshake_traced
+  (#log:GR.ref RT.trace)
+  (c:connection_state)
+  (#st0:erased CS.connection_state)
+  requires connection_exactly c st0 ** GR.pts_to log 'history
+  returns ok: bool
+  ensures (if ok then
+             exists* start.
+               connection_exactly c (started_handshake_state st0 start) **
+               GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws start)) **
+               pure (can_start_handshake st0 start /\
+                     CS.legal_connection_delta
+                       st0
+                       {
+                         CS.delta_event =
+                           CS.ConnLocalEvent (CS.LocalStartHandshake start);
+                         CS.delta_raw_sent = B.empty;
+                         CS.delta_raw_received = B.empty;
+                       }
+                       (started_handshake_state st0 start))
+           else
+             exists* draws.
+               connection_exactly c st0 **
+               GR.pts_to log (L.append (Ghost.reveal 'history) draws) **
+               pure (failed_draws draws))
 
 fn try_start_handshake
   (c:connection_state)

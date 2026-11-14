@@ -55,6 +55,10 @@ module SerH = TLS13.Impl.Serializer.Handshake
 module GECH = TLS13.Wire.Generated.ExtensionClientHello
 module GCS = TLS13.Wire.Generated.CipherSuite
 module GSS = TLS13.Wire.Generated.SignatureScheme
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module L = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
 
 open TLS13.Impl.ConnectionState.Bounds
 open TLS13.Impl.ConnectionState.Model
@@ -64,18 +68,24 @@ open TLS13.Impl.ConnectionState.Repr
 (* The X25519MLKEM768 offer (RFC 10024): when [KEX.client_offers_hybrid] is
    set, draw a 96-byte seed and derive its 1216-byte share; otherwise leave both
    buffers untouched and report success. *)
-fn client_hybrid_offer_runtime (seed: array U8.t) (pub: array U8.t)
+fn client_hybrid_offer_runtime (#log:GR.ref RT.trace) (seed: array U8.t) (pub: array U8.t)
   requires ArrPts.pts_to seed 'seed0 ** ArrPts.pts_to pub 'pub0 **
+           GR.pts_to log 'history **
            pure (B.length 'seed0 == 96 /\ B.length 'pub0 == 1216)
   returns ok: bool
-  ensures exists* s p.
+  ensures exists* (s:B.bytes_of_len 96) (p:B.bytes_of_len 1216).
           ArrPts.pts_to seed s ** ArrPts.pts_to pub p **
+          GR.pts_to log
+            (if KEX.client_offers_hybrid then
+               L.append (Ghost.reveal 'history) [RT.recorded 96 ok s]
+             else Ghost.reveal 'history) **
           pure (B.length s == 96 /\ B.length p == 1216 /\
+                (not KEX.client_offers_hybrid ==> ok) /\
                 (KEX.client_offers_hybrid ==>
                   p == KX.kex_client_public CryptoSpec.KexX25519MLKEM768 s))
 {
   if KEX.client_offers_hybrid {
-    let ok = Crypto.random_bytes seed 96sz;
+    let ok = RT.random_bytes #log seed 96sz;
     KEX.kex_hybrid_client_public_runtime seed pub;
     ok
   } else {
@@ -83,14 +93,16 @@ fn client_hybrid_offer_runtime (seed: array U8.t) (pub: array U8.t)
   }
 }
 
-fn try_start_handshake
+fn try_start_handshake_traced
+  (#log:GR.ref RT.trace)
   (c:connection_state)
   (#st0:erased CS.connection_state)
-  requires connection_exactly c st0
+  requires connection_exactly c st0 ** GR.pts_to log 'history
   returns ok: bool
   ensures (if ok then
              exists* start.
                connection_exactly c (started_handshake_state st0 start) **
+               GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws start)) **
                pure (can_start_handshake st0 start /\
                      CS.legal_connection_delta
                        st0
@@ -102,8 +114,12 @@ fn try_start_handshake
                        }
                        (started_handshake_state st0 start))
            else
-             connection_exactly c st0)
+             exists* draws.
+               connection_exactly c st0 **
+               GR.pts_to log (L.append (Ghost.reveal 'history) draws) **
+               pure (failed_draws draws))
 {
+  LP.append_l_nil (Ghost.reveal 'history);
   let ready = can_start_handshake_runtime c;
   if ready {
     assert (pure (st0.CS.cs_model.CS.model_control == CS.ControlNew));
@@ -135,6 +151,12 @@ fn try_start_handshake
       fold (connection_config_exactly c.config st0.CS.cs_model.CS.model_config);
       fold (connection_model_exactly c st0.CS.cs_model);
       fold (connection_exactly c st0);
+      assert (GR.pts_to log (L.append (Ghost.reveal 'history) []));
+      introduce exists* (suffix:RT.trace).
+        connection_exactly c st0 **
+        GR.pts_to log (L.append (Ghost.reveal 'history) suffix) **
+        pure (failed_draws suffix)
+        with [];
       false
     } else {
     assert (pure (old_start_present == false));
@@ -153,24 +175,46 @@ fn try_start_handshake
     unfold (handshake_start_fields_allocated c.handshake.start);
 
     let mut client_random = [| 0uy; 32sz |];
-    let random_ok = Crypto.random_bytes client_random 32sz;
+    let random_ok = RT.random_bytes #log client_random 32sz;
     with client_random_bytes. assert (ArrPts.pts_to client_random client_random_bytes);
     assert (pure (B.length client_random_bytes == 32));
 
     let mut private_key = [| 0uy; 32sz |];
-    let private_ok = Crypto.random_bytes private_key 32sz;
+    let private_ok = RT.random_bytes #log private_key 32sz;
     with private_key_bytes. assert (ArrPts.pts_to private_key private_key_bytes);
     assert (pure (B.length private_key_bytes == 32));
 
     let mut p256_private_key = [| 0uy; 32sz |];
-    let p256_private_ok = Crypto.random_bytes p256_private_key 32sz;
+    let p256_private_ok = RT.random_bytes #log p256_private_key 32sz;
     with p256_private_key_bytes. assert (ArrPts.pts_to p256_private_key p256_private_key_bytes);
     assert (pure (B.length p256_private_key_bytes == 32));
 
     let mut hybrid_seed = [| 0uy; 96sz |];
     let mut hybrid_public = [| 0uy; 1216sz |];
-    let hybrid_ok = client_hybrid_offer_runtime hybrid_seed hybrid_public;
+    LP.append_assoc (Ghost.reveal 'history)
+      [RT.recorded 32 random_ok client_random_bytes] [RT.recorded 32 private_ok private_key_bytes];
+    LP.append_assoc (Ghost.reveal 'history)
+      [RT.recorded 32 random_ok client_random_bytes; RT.recorded 32 private_ok private_key_bytes]
+      [RT.recorded 32 p256_private_ok p256_private_key_bytes];
+    assert (GR.pts_to log (L.append (Ghost.reveal 'history)
+      [RT.recorded 32 random_ok client_random_bytes; RT.recorded 32 private_ok private_key_bytes;
+       RT.recorded 32 p256_private_ok p256_private_key_bytes]));
+    let hybrid_ok = client_hybrid_offer_runtime #log hybrid_seed hybrid_public;
     with hybrid_seed_bytes hybrid_public_bytes. _;
+    let draws : erased RT.trace = Ghost.hide
+      (startup_draws
+        (if random_ok then Some client_random_bytes else None)
+        (if private_ok then Some private_key_bytes else None)
+        (if p256_private_ok then Some p256_private_key_bytes else None)
+        (if hybrid_ok then Some hybrid_seed_bytes else None));
+    LP.append_assoc (Ghost.reveal 'history)
+      [RT.recorded 32 random_ok client_random_bytes; RT.recorded 32 private_ok private_key_bytes;
+       RT.recorded 32 p256_private_ok p256_private_key_bytes]
+      (if KEX.client_offers_hybrid then [RT.recorded 96 hybrid_ok hybrid_seed_bytes] else []);
+    LP.append_l_nil (L.append (Ghost.reveal 'history)
+      [RT.recorded 32 random_ok client_random_bytes; RT.recorded 32 private_ok private_key_bytes;
+       RT.recorded 32 p256_private_ok p256_private_key_bytes]);
+    assert (GR.pts_to log (L.append (Ghost.reveal 'history) (Ghost.reveal draws)));
 
     let entropy_ok = random_ok && private_ok && p256_private_ok && hybrid_ok;
     if entropy_ok {
@@ -210,6 +254,7 @@ fn try_start_handshake
       CS.start_signature_schemes =
         st0.CS.cs_model.CS.model_config.CS.config_signature_schemes;
     });
+    assert (GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws (Ghost.reveal start))));
 
     copy_hostname_sized_bytes
       c.config.server_name
@@ -462,10 +507,55 @@ fn try_start_handshake
       fold (connection_config_exactly c.config st0.CS.cs_model.CS.model_config);
       fold (connection_model_exactly c st0.CS.cs_model);
       fold (connection_exactly c st0);
+      assert (GR.pts_to log (L.append (Ghost.reveal 'history) (Ghost.reveal draws)));
+      assert (pure (failed_draws (Ghost.reveal draws)));
+      introduce exists* (suffix:RT.trace).
+        connection_exactly c st0 **
+        GR.pts_to log (L.append (Ghost.reveal 'history) suffix) **
+        pure (failed_draws suffix)
+        with (Ghost.reveal draws);
       false
     }
     }
   } else {
+    assert (GR.pts_to log (L.append (Ghost.reveal 'history) []));
+    introduce exists* (suffix:RT.trace).
+      connection_exactly c st0 **
+      GR.pts_to log (L.append (Ghost.reveal 'history) suffix) **
+      pure (failed_draws suffix)
+      with [];
+    false
+  }
+}
+
+fn try_start_handshake
+  (c:connection_state)
+  (#st0:erased CS.connection_state)
+  requires connection_exactly c st0
+  returns ok: bool
+  ensures (if ok then
+             exists* start.
+               connection_exactly c (started_handshake_state st0 start) **
+               pure (can_start_handshake st0 start /\
+                     CS.legal_connection_delta
+                       st0
+                       {
+                         CS.delta_event =
+                           CS.ConnLocalEvent (CS.LocalStartHandshake start);
+                         CS.delta_raw_sent = B.empty;
+                         CS.delta_raw_received = B.empty;
+                       }
+                       (started_handshake_state st0 start))
+           else
+             connection_exactly c st0)
+{
+  let log = GR.alloc ([] <: RT.trace);
+  let ok = try_start_handshake_traced #log c #st0;
+  if ok {
+    GR.free log;
+    true
+  } else {
+    GR.free log;
     false
   }
 }
