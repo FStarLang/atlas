@@ -125,8 +125,7 @@ let ymodem_server_network_frame_pre
   : slprop =
   (exists* d. pts_to frame.ysnf_buf d ** pure (Seq.length d == 128)) **
   pure (
-    SZ.v input_len == Seq.length input_contents /\
-    SZ.v input_len >= 1 /\
+    (input_len == 0sz \/ SZ.v input_len == Seq.length input_contents) /\
     SZ.v out_len >= 133 /\
     Seq.length old_out == SZ.v out_len)
 
@@ -380,11 +379,20 @@ ensures exists* (received1:Ghost.erased TCP.bytes)
       wire_outputs
       local_outputs)
 {
+  unfold (ymodem_server_network_frame_pre frame input input_len out out_len input_contents old_out);
+  with d0. _;
+  if SZ.eq input_len 0sz {
+    let result = Log.ys_result CPI.ConnectionFailed 0sz 0sz;
+    Seq.append_empty_r received0;
+    Seq.append_empty_r sent0;
+    CPI.lemma_output_prefix_empty old_out;
+    fold (ymodem_server_network_frame_post frame result input_contents input_len old_out old_out
+      st0 st0 Seq.empty [] []);
+    return result;
+  };
   unfold (ymodem_server_inv i received0 sent0 st0);
   with svs. _;
   let s = Vec.op_Dot_Lparen_Rparen i.status 0sz;
-  unfold (ymodem_server_network_frame_pre frame input input_len out out_len input_contents old_out);
-  with d0. _;
   let lead = input.(0sz);
   if (s = 1uy && input_len = 1sz && lead = 6uy) {
     (* ACK in the one-outstanding state: StepOk — advance acked, emit nothing. *)

@@ -704,7 +704,7 @@ let calc_network_frame_pre
     out == Vec.vec_to_array frame.calc_network_resp /\
     Seq.length input_contents == 5 /\
     Seq.length old_out == 5 /\
-    input_len == 5sz /\
+    SZ.v input_len <= 5 /\
     out_len == 5sz)
 
 let calc_network_frame_post
@@ -739,6 +739,12 @@ let calc_network_frame_post
       local_outputs == [] /\
       st1 == st0 /\
       Seq.equal out_contents old_out
+    | CPI.ConnectionFailed ->
+      result == calc_process_result CPI.ConnectionFailed 0sz 0sz /\
+      SZ.v _input_len < 5 /\
+      Seq.equal consumed Seq.empty /\
+      wire_outputs == [] /\ local_outputs == [] /\
+      st1 == st0 /\ Seq.equal out_contents old_out
     | _ -> False)
 
 [@@pulse_unfold]
@@ -921,8 +927,17 @@ ensures exists* (received1:Ghost.erased TCP.bytes)
       wire_outputs
       local_outputs)
 {
-  unfold (canonical_server_exactly srv received0 sent0 log0);
   unfold (calc_network_frame_pre frame input input_len out out_len input_contents old_out);
+  if not (SZ.eq input_len 5sz) {
+    let result = calc_process_result CPI.ConnectionFailed 0sz 0sz;
+    Seq.append_empty_r received0;
+    Seq.append_empty_r sent0;
+    CPI.lemma_output_prefix_empty old_out;
+    fold (calc_network_frame_post frame result input_contents input_len old_out old_out
+      log0 log0 Seq.empty [] []);
+    return result;
+  };
+  unfold (canonical_server_exactly srv received0 sent0 log0);
   rewrite (pts_to input input_contents) as (pts_to (Vec.vec_to_array frame.calc_network_req) input_contents);
   rewrite (pts_to out old_out) as (pts_to (Vec.vec_to_array frame.calc_network_resp) old_out);
   Vec.to_vec_pts_to frame.calc_network_req;

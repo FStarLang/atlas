@@ -6,14 +6,17 @@ Pulse key-schedule contracts to the real computations of the
 SHA-256, and a 32-byte accepted shared secret**, including the X25519 profile.
 It does not prove a probabilistic refinement of the Atlas state machine.
 
-**Execution trust gap:** `common/Common.TCP.fsti` currently promises
-`n == len` for both `read_full` and `write`. The actual
-`c_stubs/common_tcp_custard.c` implementations can return a smaller count on
-EOF or an I/O error. A closed-peer stream reproduces `read_full(4) == 2`
-and `write(4) == 0`. Thus the external contracts do not cover the C runtime's
-failure behavior. The checked Pulse results remain conditional on those
-contracts; they must be corrected, along with dependent channel/driver proofs,
-before transferring security to complete endpoint executions including failure.
+**Execution trust gap:** `common/Common.TCP.fsti` still promises `n == len`
+for `write`, although `c_stubs/common_tcp_custard.c` can return a smaller
+count on an I/O error. Its `read_full` contract now covers bounded short
+counts and exact received prefixes. The affected sample readers reject
+incomplete frames rather than parsing unwritten buffer bytes; framed TFTP
+and YMODEM readers present an empty logical input on an incomplete frame,
+retain the actual physical receive history, and return `ConnectionFailed`.
+`make test-tcp-io` exercises the real C boundary, including EOF after every
+prefix of a four-byte input and failed writes. The write contract and
+dependent channel/driver proofs still need correction before transferring
+security to complete endpoint executions including failure.
 
 From the Atlas root, after `./setup.sh`:
 

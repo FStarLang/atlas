@@ -319,7 +319,7 @@ let ymodem_server_network_io_continuation
   pure (
     nio.yni_input == frame.sef_in /\
     nio.yni_output == frame.sef_out /\
-    nio.yni_input_len == 1sz /\
+    SZ.v nio.yni_input_len <= 1 /\
     Seq.length (Ghost.reveal nio.yni_old_output) == 133 /\
     Seq.length (Ghost.reveal nio.yni_input_contents) == 1)
 
@@ -493,7 +493,7 @@ ensures
   with ind2 chunk. _;
   let nio : ymodem_server_endpoint_network_io = {
     yni_input = frame.sef_in;
-    yni_input_len = 1sz;
+    yni_input_len = nread;
     yni_output = frame.sef_out;
     yni_input_contents = Ghost.hide ind2;
     yni_old_output = Ghost.hide outd;

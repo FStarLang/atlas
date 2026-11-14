@@ -235,16 +235,17 @@ let ymodem_client_network_io_continuation
   pure (
     nio.yni_output == frame.yef_ack /\
     Seq.length (Ghost.reveal nio.yni_old_output) == 1 /\
-    Seq.length (Ghost.reveal nio.yni_input_contents) == SZ.v nio.yni_input_len /\
+    (nio.yni_input_len == 0sz \/
+     Seq.length (Ghost.reveal nio.yni_input_contents) == SZ.v nio.yni_input_len) /\
     (nio.yni_is_soh == true ==>
       (nio.yni_input == frame.yef_soh /\
        nio.yni_other == frame.yef_ctrl /\
-       nio.yni_input_len == 133sz /\
+       Seq.length (Ghost.reveal nio.yni_input_contents) == 133 /\
        Seq.length (Ghost.reveal nio.yni_other_contents) == 1)) /\
     (nio.yni_is_soh == false ==>
       (nio.yni_input == frame.yef_ctrl /\
        nio.yni_other == frame.yef_soh /\
-       nio.yni_input_len == 1sz /\
+       Seq.length (Ghost.reveal nio.yni_input_contents) == 1 /\
        Seq.length (Ghost.reveal nio.yni_other_contents) == 133)))
 
 let ymodem_client_network_input (nio:ymodem_client_endpoint_network_io) : array U8.t =
@@ -354,11 +355,11 @@ requires
   TCP.is_channel ch 'r 's **
   pts_to soh 'sc **
   pure (Seq.length 'sc == 133)
-returns _:unit
+returns n:SZ.t
 ensures exists* (r2:TCP.bytes) (sc2:Seq.seq U8.t).
   TCP.is_channel ch r2 's **
   pts_to soh sc2 **
-  pure (Seq.length sc2 == 133 /\ Seq.index sc2 0 == 1uy)
+  pure (Seq.length sc2 == 133 /\ Seq.index sc2 0 == 1uy /\ SZ.v n <= 132)
 {
   pts_to_len soh;
   soh.(0sz) <- 1uy;
@@ -369,7 +370,7 @@ ensures exists* (r2:TCP.bytes) (sc2:Seq.seq U8.t).
   to_mask tail_arr;
   AC.return_sub soh;
   from_mask soh;
-  ()
+  n
 }
 
 (* ───────────────────────────────────────────────────────────────────────────
@@ -423,14 +424,14 @@ ensures
   let nread = TCP.read_full ch frame.yef_ctrl 1sz;
   with cb1 chunk1. _;
   let lead = frame.yef_ctrl.(0sz);
-  if (lead = 1uy) {
+  if (SZ.eq nread 1sz && lead = 1uy) {
     (* SOH: assemble the 133-byte frame; input = yef_soh, other = yef_ctrl *)
-    fill_soh_tail ch frame.yef_soh;
+    let ntail = fill_soh_tail ch frame.yef_soh;
     with r2 sc2. _;
     let nio : ymodem_client_endpoint_network_io = {
       yni_is_soh = true;
       yni_input = frame.yef_soh;
-      yni_input_len = 133sz;
+      yni_input_len = (if SZ.eq ntail 132sz then 133sz else 0sz);
       yni_output = frame.yef_ack;
       yni_input_contents = Ghost.hide sc2;
       yni_old_output = Ghost.hide ack_b;
@@ -480,7 +481,7 @@ ensures
     let nio : ymodem_client_endpoint_network_io = {
       yni_is_soh = false;
       yni_input = frame.yef_ctrl;
-      yni_input_len = 1sz;
+      yni_input_len = nread;
       yni_output = frame.yef_ack;
       yni_input_contents = Ghost.hide cb1;
       yni_old_output = Ghost.hide ack_b;

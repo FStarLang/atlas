@@ -65,13 +65,15 @@ fn http_client_run
                  http_parse (Seq.append hh bb) ==
                    Some (Msg_chunk o', Seq.empty #U8.t)))))
 {
-  let _n1 = TCP.read_full ch hdr 6sz;
+  let n1 = TCP.read_full ch hdr 6sz;
+  if not (SZ.eq n1 6sz) { return false; };
   let pr = Codec.http_peek_chunk_size hdr;
   let (okh, n16) = pr;
   let nn = SZ.uint16_to_sizet n16;
   if (okh && SZ.eq nn flen) {
     Codec.lemma_fits32 (SZ.v flen + 2);
-    let _n2 = TCP.read_full ch body (SZ.add flen 2sz);
+    let n2 = TCP.read_full ch body (SZ.add flen 2sz);
+    if not (SZ.eq n2 (SZ.add flen 2sz)) { return false; };
     let crlf_ok = Codec.http_recv_chunk hdr body out flen;
     crlf_ok
   } else {

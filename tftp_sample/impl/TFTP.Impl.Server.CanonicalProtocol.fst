@@ -125,7 +125,7 @@ let tftp_server_network_frame_pre
   : slprop =
   (exists* d. pts_to frame.tsnf_buf d ** pure (Seq.length d == 516)) **
   pure (
-    SZ.v input_len == Seq.length input_contents /\
+    (input_len == 0sz \/ SZ.v input_len == Seq.length input_contents) /\
     SZ.v out_len >= 516 /\
     Seq.length old_out == SZ.v out_len)
 
@@ -373,11 +373,20 @@ ensures exists* (received1:Ghost.erased TCP.bytes)
       wire_outputs
       local_outputs)
 {
+  unfold (tftp_server_network_frame_pre frame input input_len out out_len input_contents old_out);
+  with d0. _;
+  if SZ.eq input_len 0sz {
+    let result = Log.ts_result CPI.ConnectionFailed 0sz 0sz;
+    Seq.append_empty_r received0;
+    Seq.append_empty_r sent0;
+    CPI.lemma_output_prefix_empty old_out;
+    fold (tftp_server_network_frame_post frame result input_contents input_len old_out old_out
+      st0 st0 Seq.empty [] []);
+    return result;
+  };
   unfold (tftp_server_inv i received0 sent0 st0);
   with svs evs. _;
   let s = Vec.op_Dot_Lparen_Rparen i.status 0sz;
-  unfold (tftp_server_network_frame_pre frame input input_len out out_len input_contents old_out);
-  with d0. _;
   if (input_len = 4sz) {
     let b0 = input.(0sz);
     let b1 = input.(1sz);

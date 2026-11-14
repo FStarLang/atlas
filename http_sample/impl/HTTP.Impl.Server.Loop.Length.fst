@@ -181,7 +181,11 @@ fn http_server_exchange_length
             (tk <: Seq.seq U8.t) == Seq.slice rq' 4 (Prims.op_Plus 4 (SZ.v tl)) /\
             http_parse rq' == Some (Msg_request tk, Seq.empty #U8.t))))
 {
-  let _nr = TCP.read_full ch reqbuf reqlen;
+  let nr = TCP.read_full ch reqbuf reqlen;
+  if not (SZ.eq nr reqlen) {
+    TCP.close ch;
+    return false;
+  };
   let okr = Codec.http_recv_request reqbuf reqlen ptlen;
   http_server_run_length_full ch code file file_len headbuf scratch;
   okr

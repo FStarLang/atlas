@@ -64,7 +64,8 @@ fn http_client_run_length
                 (body_ok o' /\
                  http_parse o' == Some (Msg_body o', Seq.empty #U8.t)))))
 {
-  let _n1 = TCP.read_full ch body flen;
+  let n1 = TCP.read_full ch body flen;
+  if not (SZ.eq n1 flen) { return false; };
   let ok = Codec.http_recv_body body out flen;
   ok
 }
@@ -108,14 +109,16 @@ fn http_client_run_length_full
                  body_ok o' /\
                  http_parse o' == Some (Msg_body o', Seq.empty #U8.t)))))
 {
-  let _nh = TCP.read_full ch headbuf 43sz;
+  let nh = TCP.read_full ch headbuf 43sz;
+  if not (SZ.eq nh 43sz) { return false; };
   let okh = Codec.http_recv_response headbuf pcode plen;
   if okh {
     let lv = !plen;
     let flen32 = SZ.sizet_to_uint32 flen;
     lemma_flen_fits flen;
     if U32.eq lv flen32 {
-      let _nb = TCP.read_full ch body flen;
+      let nb = TCP.read_full ch body flen;
+      if not (SZ.eq nb flen) { return false; };
       let okb = Codec.http_recv_body body out flen;
       (* Pin the postcondition's pure conjuncts one at a time.  Every one of them
          is immediate from `http_recv_response`'s and `http_recv_body`'s

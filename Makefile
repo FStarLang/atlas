@@ -929,9 +929,9 @@ $(TLS13_BUNDLE_OBJS_STAMP): $(TLS13_BUNDLE_STAMP) $(TLS13_BUNDLE_RUNTIME) \
   test-client-engine-openssl-echo test-chromium-client-demo \
   test-openssl-http-preconnect test-openssl-sclient test-crypto \
   test-atlas-loopback test-server-matrix test-hybrid-interop \
-  test-key-schedule-bindings check-c-stubs
+  test-key-schedule-bindings test-tcp-io check-c-stubs
 
-test: verify verify-samples check-c-stubs test-crypto test-key-schedule-bindings \
+test: verify verify-samples check-c-stubs test-tcp-io test-crypto test-key-schedule-bindings \
   test-openssl-echo test-client-engine-openssl-echo \
   test-chromium-client-demo test-openssl-http-preconnect test-openssl-sclient \
   test-atlas-loopback test-server-matrix test-hybrid-interop
@@ -958,6 +958,16 @@ test/test_crypto: test/unit/test_crypto.c $(TLS13_CRYPTO_STAMP) \
 
 test-crypto: test/test_crypto
 	./test/test_crypto
+
+test/test_tcp_io: test/unit/test_tcp_io.c c_stubs/common_tcp_custard.c \
+  c_stubs/common_tcp_stubs.c c_stubs/common_tcp_custard.h c_stubs/common_tcp_stubs.h
+	$(CC) -std=c11 -Wall -Wextra -Werror -D_POSIX_C_SOURCE=200809L \
+	  -DCOMMON_TCP_CUSTARD_FULL_DECLS -I c_stubs \
+	  test/unit/test_tcp_io.c c_stubs/common_tcp_custard.c \
+	  c_stubs/common_tcp_stubs.c -o $@
+
+test-tcp-io: test/test_tcp_io
+	./test/test_tcp_io
 
 test/test_key_schedule_bindings: test/unit/test_key_schedule_bindings.c \
   $(TLS13_BUNDLE_OBJS_STAMP) $(ECHO_STUB_SOURCES) $(ECHO_STUB_HEADERS) \
@@ -1657,7 +1667,7 @@ clean:
 	  test/test_extracted_server_openssl_client \
 	  test/test_atlas_loopback \
 	  test/test_server_interop_matrix \
-	  test/test_key_schedule_bindings \
+	  test/test_key_schedule_bindings test/test_tcp_io \
 	  $(BENCHMARK_BINARY) $(BENCHMARK_PROFILE_BINARY) \
 	  test/openssl_echo_server.port \
 	  test/openssl_echo_server.log \

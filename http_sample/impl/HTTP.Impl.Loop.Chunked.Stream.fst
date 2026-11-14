@@ -69,7 +69,8 @@ fn http_client_recv_stream
                     S.parse_chunks (Seq.slice iv 0 (SZ.v enclen)) ==
                       Some (Seq.slice ov 0 (SZ.v vo), rest))))))
 {
-  let _n = TCP.read_full ch inp enclen;
+  let n = TCP.read_full ch inp enclen;
+  if not (SZ.eq n enclen) { return false; };
   let ok = Stream.http_decode_chunks inp enclen out outcap poff;
   ok
 }

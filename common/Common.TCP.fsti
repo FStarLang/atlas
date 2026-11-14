@@ -108,9 +108,9 @@ fn read_full (ch: channel) (out: array U8.t) (len: SZ.t)
           is_channel ch (Seq.append (Ghost.reveal 'received) chunk) (Ghost.reveal 'sent) **
           pts_to out bytes **
           pure (Seq.length bytes == SZ.v len /\
-                n == len /\
-                Seq.length chunk == SZ.v len /\
-                Seq.equal chunk (Seq.slice bytes 0 (SZ.v len)))
+                SZ.v n <= SZ.v len /\
+                Seq.length chunk == SZ.v n /\
+                Seq.equal chunk (Seq.slice bytes 0 (SZ.v n)))
 
 fn write (ch: channel) (buf: array U8.t) (len: SZ.t)
   requires is_channel ch 'received 'sent **

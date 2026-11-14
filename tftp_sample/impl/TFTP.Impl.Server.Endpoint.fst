@@ -383,7 +383,7 @@ let tftp_server_network_io_continuation
   pure (
     nio.sni_input == frame.sef_in /\
     nio.sni_output == frame.sef_out /\
-    nio.sni_input_len == 4sz /\
+    (nio.sni_input_len == 0sz \/ nio.sni_input_len == 4sz) /\
     Seq.length (Ghost.reveal nio.sni_old_output) == 516 /\
     Seq.length (Ghost.reveal nio.sni_input_contents) == 4)
 
@@ -586,7 +586,7 @@ ensures
   with ind2 chunk. _;
   let nio : tftp_server_endpoint_network_io = {
     sni_input = frame.sef_in;
-    sni_input_len = 4sz;
+    sni_input_len = (if SZ.eq nread 4sz then 4sz else 0sz);
     sni_output = frame.sef_out;
     sni_input_contents = Ghost.hide ind2;
     sni_old_output = Ghost.hide outd;

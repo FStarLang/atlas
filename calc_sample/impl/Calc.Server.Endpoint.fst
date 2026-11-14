@@ -122,7 +122,7 @@ let calc_network_io_continuation
   pure (
     nio.calc_nio_input == Vec.vec_to_array _frame.CalcCP.calc_network_req /\
     nio.calc_nio_output == Vec.vec_to_array _frame.CalcCP.calc_network_resp /\
-    nio.calc_nio_input_len == 5sz /\
+    SZ.v nio.calc_nio_input_len <= 5 /\
     Seq.length (Ghost.reveal nio.calc_nio_input_contents) == 5 /\
     Seq.length (Ghost.reveal nio.calc_nio_old_output) == 5 /\
     Vec.length _frame.CalcCP.calc_network_req == 5 /\
@@ -232,9 +232,9 @@ ensures
   Vec.to_array_pts_to frame.CalcCP.calc_network_req;
   let nread = TCP.read_full ch (Vec.vec_to_array frame.CalcCP.calc_network_req) 5sz;
   with req_bytes_after chunk. _;
-  assert (pure (nread == 5sz));
+  assert (pure (SZ.v nread <= 5));
   assert (pure (Seq.length req_bytes_after == 5));
-  assert (pure (Seq.length chunk == 5));
+  assert (pure (Seq.length chunk == SZ.v nread));
   Vec.to_array_pts_to frame.CalcCP.calc_network_resp;
   let inpute = Ghost.hide req_bytes_after;
   let old_oute = Ghost.hide resp_bytes;
@@ -269,7 +269,7 @@ ensures
     nio);
   assert (pure (calc_network_input nio == Vec.vec_to_array frame.CalcCP.calc_network_req));
   assert (pure (calc_network_output nio == Vec.vec_to_array frame.CalcCP.calc_network_resp));
-  assert (pure (calc_network_input_len nio == 5sz));
+  assert (pure (calc_network_input_len nio == nread));
   assert (pure (calc_network_input_contents nio == inpute));
   assert (pure (calc_network_old_output nio == old_oute));
   rewrite
