@@ -27,7 +27,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Constants` | Exact zero-secret encoding and equality of the model's labels with Atlas's labels. |
 | `Atlas.KeySchedule.Derivations` | All nine no-PSK schedule values equal encoded `TLS13.Keys` results: early secret, derived early salt, handshake secret, derived handshake salt, master secret, and both handshake/application traffic secrets. X25519 rejection remains `None`. |
 | `Atlas.KeySchedule.CoreLink` | `concrete_completed` relates actual structured-Core log rows to those Atlas values, using the existing Core provenance and store invariants. This is not a disconnected replacement evaluator. |
-| `Atlas.KeySchedule.Buffers` | Non-extracted Pulse harnesses call the actual `TLS13.KeySchedule` operations for all seven key buffers, and the actual Finished computation/serializer for the adaptive transcript callback. |
+| `Atlas.KeySchedule.Buffers` | Non-extracted Pulse harnesses call the actual key-schedule, hashing, Finished serializer and transcript-copy operations. The adaptive harness derives application secrets from the transcript containing the Finished computed with its own server handshake key. |
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.EntropyPartition` | A uniform buffer partitions into independent uniform slices. Covers the server's actual 128-byte material layout, preserves RNG failure in the expectation equation, and gives exact probability `2^-256` for any particular 32-byte server random, including the HRR sentinel. |
@@ -41,7 +41,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 | `Atlas.KeySchedule.Checkpoints` | Accepted hello parses give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
-| `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. |
+| `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
 | `Atlas.KeySchedule.Finished` | Bounded total realization of Atlas's actual Finished calculation and wire serialization. Appending Finished adds exactly 36 bytes and preserves parsed hellos for every 256-bit handshake output, including ideal outputs. |
 
@@ -147,6 +147,16 @@ and `Serializer.Handshake.serialize_finished_handshake_poc`, preserving the
 input key/hash buffers and relating the actual 36-byte output to
 `Finished.result`. It works for every 256-bit supplied key, rather than only
 the real schedule key. Its prefix digest remains an explicit input premise.
+`Buffers.finished_transcript` removes that digest premise: it hashes the
+actual prefix buffer, computes/serializes Finished, copies prefix and wire
+bytes into the transcript buffer, and hashes that actual assembled buffer.
+`Buffers.adaptive_no_psk` composes those operations with the actual handshake
+and application derivations, establishing all seven output buffers against
+`Finished.material`. No Finished digest or application transcript is supplied
+independently of the derived server key. `AdaptiveExecution.finished_material`
+identifies this material with the Core evaluator when their callbacks agree
+for every 256-bit handshake output. These are implementation-call harnesses,
+not proofs that the complete client/server drivers execute these traces.
 
 The transcript adapter scans extension tag 41 (`pre_shared_key`) explicitly:
 Atlas's generated extension enum represents it as an **unknown extension**,

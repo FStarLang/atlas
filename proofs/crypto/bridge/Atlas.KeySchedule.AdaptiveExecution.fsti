@@ -12,6 +12,7 @@ module A = Atlas.KeySchedule.Adaptive
 module Plan = Atlas.KeySchedule.Plan
 module Schedule = Atlas.KeySchedule.NoPSKExecution
 module Material = Atlas.KeySchedule.Derivations
+module F = Atlas.KeySchedule.Finished
 
 let finished (p:C.primitives) (d:A.driver) (x y:nat) (shared:SSProve.Word.word 256) : TLS.Types.bytes =
   let hello = d.hello x y in
@@ -19,6 +20,15 @@ let finished (p:C.primitives) (d:A.driver) (x y:nat) (shared:SSProve.Word.word 2
 
 let answer (h:H.handle) (key:K.stored) : A.answer =
   ({K.algorithm=H.algorithm h; K.value=key.value},key.honest)
+
+val finished_material (p:C.primitives) (d:A.driver) (f:F.builder)
+  (x y:nat) (shared:SSProve.Word.word 256) (before:TLS.Types.bytes)
+  : Lemma
+      (requires forall (key:SSProve.Word.word 256).
+        d.finish_transcript (d.hello x y) key == f before key)
+      (ensures
+        Material.no_psk p shared (d.hello x y) (finished p d x y shared) ==
+          F.material p f shared (d.hello x y) before)
 
 val get (p:C.primitives) (parse:Check.transcript) (dh:Core.dh) (s:B.state)
   (h:H.output_handle) (key:K.stored)

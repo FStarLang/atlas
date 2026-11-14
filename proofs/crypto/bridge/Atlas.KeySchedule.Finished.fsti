@@ -10,6 +10,8 @@ module CP = Atlas.KeySchedule.Checkpoints
 module T = Atlas.KeySchedule.Transcript
 module CH = TLS13.Wire.Generated.ClientHello
 module SH = TLS13.Wire.Generated.ServerHello
+module D = Atlas.KeySchedule.Derivations
+module P = TLS.Crypto
 
 let append (before:B.bytes) (key:B.bytes) : GTot B.bytes =
   B.append before (W.serialize_handshake (M.Finished (K.finished_verify_data key (C.sha256 before))))
@@ -52,3 +54,21 @@ val preserves_hellos (limit:nat) (f:builder{realizes limit f})
           (W.serialize_handshake (M.ServerHello sh))) suffix in
         T.hellos (E.to_bytes (f (E.from_bytes before) key)) == Some (ch,sh) /\
         FStar.List.Tot.length (f (E.from_bytes before) key) == B.length before + 36))
+
+let handshake_key (p:P.primitives) (shared:SSProve.Word.word 256) (hello:TLS.Types.bytes) =
+  (D.no_psk p shared hello []).server_handshake
+
+let material (p:P.primitives) (f:builder) (shared:SSProve.Word.word 256)
+  (hello before:TLS.Types.bytes) : D.material =
+  D.no_psk p shared hello (f before (handshake_key p shared hello))
+
+val material_inputs (limit:nat) (p:P.primitives) (f:builder{realizes limit f})
+  (shared:SSProve.Word.word 256) (hello:TLS.Types.bytes)
+  (before:B.bytes{B.length before <= limit})
+  : Lemma
+      (let key = handshake_key p shared hello in
+       let fin = result f before key in
+       let m = material p f shared hello (E.from_bytes before) in
+       B.length fin == B.length before + 36 /\
+       m.server_handshake == key /\
+       m == D.no_psk p shared hello (E.from_bytes fin))

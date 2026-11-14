@@ -53,3 +53,11 @@ let preserves_hellos limit f ch sh suffix key =
   length before (E.decode key);
   Seq.append_assoc prefix suffix fin;
   CP.hello_prefix ch sh (B.append suffix fin)
+
+let material_inputs limit p f shared hello before =
+  let key = handshake_key p shared hello in
+  E.bytes_inverse before;
+  length before (E.decode key);
+  E.bytes_roundtrip (f (E.from_bytes before) key);
+  assert ((material p f shared hello (E.from_bytes before)).server_handshake ==
+    handshake_key p shared hello) by (FStar.Tactics.trefl ())

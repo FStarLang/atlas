@@ -14,8 +14,12 @@ module Material = Atlas.KeySchedule.Derivations
 module L = FStar.List.Tot
 module C = TLS.Crypto
 module Check = TLS.Check
+module F = Atlas.KeySchedule.Finished
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let finished_material p d f x y shared before =
+  assert (finished p d x y shared == f before (F.handshake_key p shared (d.hello x y)))
 
 let get p parse dh s h key =
   E.run_invoke (B.Get (H.name_of h) h) (B.step p Core.real_policy) s;
