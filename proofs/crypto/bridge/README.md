@@ -150,6 +150,12 @@ can still be followed by signing or certificate-verification failure, and
 those branches retain the draw rather than relabeling it as an RNG failure.
 The signature-validity contract and legacy API are preserved. The modified
 RSA/P-256 signing proofs verify with rlimit 10.
+`Crypto.sign_ecdsa_secp256r1_sha256` additionally exposes the exact optional
+raw signature from hacl-pulse's P-256 specification, including invalid
+scalar/nonce and length failures. A successful result is exactly `r || s`,
+not merely some signature accepted by the verifier. Connecting this result
+through DER encoding and the credential's stored private material remains
+necessary for a complete nonce-to-public-signature correspondence.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
 and state update. Its `StepOk` response is equivalent to the signer returning

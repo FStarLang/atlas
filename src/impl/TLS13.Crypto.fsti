@@ -552,12 +552,10 @@ fn verify_rsa_pkcs1
 
 (** {2 Signing}
 
-    Raw hacl-pulse signing, for the server's CertificateVerify.  Only the
-    output length is specified: the server checks every signature it makes
-    with the verifiers above before sending it
-    ([TLS13.Impl.ServerCredentials.sign_certificate_verify]), so what reaches
-    the peer is justified by [C.verify_signature] alone, and neither these
-    functions nor the private-key parser need a functional specification. *)
+    Raw hacl-pulse signing, for the server's CertificateVerify. P-256 exposes
+    the exact mathematical result, including failure; RSA currently specifies
+    only the output length. The server additionally checks every signature
+    against its certificate before sending it. *)
 
 (** RSASSA-PSS-SIGN with SHA-256, MGF1-SHA-256 and a 32-byte [salt], by the
     key with modulus [modulus[0 .. modulus_len)] and private exponent
@@ -612,4 +610,7 @@ fn sign_ecdsa_secp256r1_sha256
           pts_to nonce 'nonce_bytes **
           pts_to msg 'msg_bytes **
           pts_to out out_bytes **
-          pure (B.length out_bytes == 64)
+          pure (B.length out_bytes == 64 /\
+            C.ecdsa_secp256r1_sha256_sign 'sk_bytes 'nonce_bytes
+              (CL.raw_slice 'msg_bytes 0 (SZ.v msg_len)) ==
+              (if ok then Some out_bytes else None))

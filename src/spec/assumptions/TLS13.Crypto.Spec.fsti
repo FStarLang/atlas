@@ -598,6 +598,14 @@ val rsa_pkcs1_verify:
   signature:signature ->
   GTot bool
 
+(** Raw ECDSA-SIGN over P-256 with SHA-256, returning [r || s].
+    Invalid scalar/nonce inputs and unsupported lengths return [None]. *)
+val ecdsa_secp256r1_sha256_sign:
+  sk:B.bytes ->
+  nonce:B.bytes ->
+  message:B.bytes ->
+  GTot (option (bytes_of_len 64))
+
 (** ECDSA-VERIFY over P-256 with SHA-256 -- [ecdsa_secp256r1_sha256] -- by the
     affine point [point = x || y], of a DER-encoded signature. *)
 val ecdsa_secp256r1_sha256_verify:

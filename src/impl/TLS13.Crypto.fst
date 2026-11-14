@@ -1637,6 +1637,7 @@ fn sign_rsa_pss_rsae_sha256
 }
 #pop-options
 
+#push-options "--z3rlimit 10"
 fn sign_ecdsa_secp256r1_sha256
   (sk: array U8.t)
   (nonce: array U8.t)
@@ -1657,7 +1658,10 @@ fn sign_ecdsa_secp256r1_sha256
           pts_to nonce 'nonce_bytes **
           pts_to msg 'msg_bytes **
           pts_to out out_bytes **
-          pure (B.length out_bytes == 64)
+          pure (B.length out_bytes == 64 /\
+            C.ecdsa_secp256r1_sha256_sign 'sk_bytes 'nonce_bytes
+              (CL.raw_slice 'msg_bytes 0 (SZ.v msg_len)) ==
+              (if ok then Some out_bytes else None))
 {
   let small = below_pow2_61_sz msg_len;
   if small {
@@ -1667,6 +1671,7 @@ fn sign_ecdsa_secp256r1_sha256
     CS.to_secret out;
     A.pts_to_len (CS.secret msg);
     let m = Sub.sub (CS.secret msg) 0sz msg_len;
+    CS.classify_slice 'msg_bytes 0 (SZ.v msg_len);
     let ok =
       Hacl.P256.ecdsa_sign_sha256 (CS.secret out) m msg_len (CS.secret sk) (CS.secret nonce);
     Sub.unsub_id (CS.secret msg) 0 (SZ.v msg_len) m;
@@ -1679,3 +1684,4 @@ fn sign_ecdsa_secp256r1_sha256
     false
   }
 }
+#pop-options

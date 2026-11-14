@@ -503,6 +503,12 @@ let rsa_pkcs1_verify h n e message signature =
   FStar.IndefiniteDescription.strong_excluded_middle
     (rsa_pkcs1_valid h n e message signature)
 
+let ecdsa_secp256r1_sha256_sign sk nonce message =
+  if B.length sk = 32 && B.length nonce = 32 && B.length message < pow2 61 then
+    map_d (P.ecdsa_sign_msg_as_qelem
+      (P.sha256_as_qelem (c message)) (c sk) (c nonce))
+  else None
+
 let ecdsa_secp256r1_sha256_verify point message signature =
   if B.length point = 64 && B.length message < pow2 61 then
     match ecdsa_signature_der_decode signature with
