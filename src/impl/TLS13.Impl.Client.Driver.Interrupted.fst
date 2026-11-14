@@ -9,12 +9,68 @@ module BT = Common.BufferedTCP
 module Box = Pulse.Lib.Box
 module CL = TLS13.ConnectionLog
 module CS = TLS13.Spec.StateMachine
+module CPI = Common.ProtocolImplementation
 module Cleanup = TLS13.Impl.Client.Driver.Cleanup
 module DS = TLS13.Impl.Client.Driver.State
 module H = Common.TCP.History
 module MR = Pulse.Lib.MonotonicGhostRef
+module Seq = FStar.Seq
+module SZ = FStar.SizeT
+module C = TLS13.Impl.Client
 
 #set-options "--z3rlimit 10"
+
+ghost
+fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
+requires
+  C.connection_exactly d.DS.buffered_driver_client 'st **
+  DS.buffered_driver_canonical_progress d 'st **
+  BT.is_buffered d.DS.buffered_driver_channel 'model 'received 'committed
+    (Seq.append 'sent_before (CPI.output_prefix 'output written)) **
+  MR.pts_to d.DS.buffered_driver_tcp_history #1.0R
+    (DS.wire_history 'received
+      (Seq.append 'sent_before (CPI.output_prefix 'output written))) **
+  pure (
+    SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length 'output /\
+    BT.same_storage d.DS.buffered_driver_channel d.DS.buffered_driver_storage /\
+    BT.capacity 'model == SZ.v DS.driver_rx_capacity /\
+    Seq.equal (BT.pending 'model) 'buffered /\
+    DS.client_driver_wire_logs_match_witness 'st 'received
+      'st.CS.cs_wire_log.CL.raw_sent 'committed 'buffered 'buffered_len /\
+    Seq.equal 'st.CS.cs_wire_log.CL.raw_sent
+      (Seq.append 'sent_before (CPI.output_prefix 'output requested)))
+ensures
+  settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+    'model 'received 'committed
+    (Seq.append 'sent_before (CPI.output_prefix 'output written))
+{
+  H.lemma_append_partial 'sent_before 'output (SZ.v requested) (SZ.v written);
+  Seq.lemma_eq_elim 'st.CS.cs_wire_log.CL.raw_sent
+    (Seq.append 'sent_before (CPI.output_prefix 'output requested));
+  if SZ.eq written requested {
+    fold (DS.buffered_driver_indexed d 'st 'buffered 'buffered_len
+      'model 'received 'committed
+      (Seq.append 'sent_before (CPI.output_prefix 'output written)));
+    fold (settled_indexed true d 'st 'buffered 'buffered_len
+      'model 'received 'committed
+      (Seq.append 'sent_before (CPI.output_prefix 'output written)));
+    rewrite (settled_indexed true d 'st 'buffered 'buffered_len
+      'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
+      as (settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+        'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
+  } else {
+    assert (pure (SZ.v written < SZ.v requested));
+    fold (indexed d 'st 'buffered 'buffered_len 'model 'received 'committed
+      (Seq.append 'sent_before (CPI.output_prefix 'output written)));
+    fold (settled_indexed false d 'st 'buffered 'buffered_len
+      'model 'received 'committed
+      (Seq.append 'sent_before (CPI.output_prefix 'output written)));
+    rewrite (settled_indexed false d 'st 'buffered 'buffered_len
+      'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
+      as (settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+        'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
+  }
+}
 
 fn close (d:DS.client_driver)
 requires top_exactly d 'st 'received 'sent

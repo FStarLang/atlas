@@ -10,6 +10,7 @@ module Box = Pulse.Lib.Box
 module C = TLS13.Impl.Client
 module CL = TLS13.ConnectionLog
 module CS = TLS13.Spec.StateMachine
+module CPI = Common.ProtocolImplementation
 module DS = TLS13.Impl.Client.Driver.State
 module H = Common.TCP.History
 module MR = Pulse.Lib.MonotonicGhostRef
@@ -47,6 +48,44 @@ let exactly
   : slprop =
   exists* model received committed sent.
     indexed d st buffered buffered_len model received committed sent
+
+noextract
+let settled_indexed
+  (complete:bool)
+  (d:DS.buffered_driver)
+  (st:CS.connection_state)
+  (buffered:B.bytes)
+  (buffered_len:SZ.t)
+  (model:BT.phys_buffer)
+  (received committed sent:B.bytes)
+  : slprop =
+  if complete
+  then DS.buffered_driver_indexed d st buffered buffered_len model received committed sent
+  else indexed d st buffered buffered_len model received committed sent
+
+ghost
+fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
+requires
+  C.connection_exactly d.DS.buffered_driver_client 'st **
+  DS.buffered_driver_canonical_progress d 'st **
+  BT.is_buffered d.DS.buffered_driver_channel 'model 'received 'committed
+    (Seq.append 'sent_before (CPI.output_prefix 'output written)) **
+  MR.pts_to d.DS.buffered_driver_tcp_history #1.0R
+    (DS.wire_history 'received
+      (Seq.append 'sent_before (CPI.output_prefix 'output written))) **
+  pure (
+    SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length 'output /\
+    BT.same_storage d.DS.buffered_driver_channel d.DS.buffered_driver_storage /\
+    BT.capacity 'model == SZ.v DS.driver_rx_capacity /\
+    Seq.equal (BT.pending 'model) 'buffered /\
+    DS.client_driver_wire_logs_match_witness 'st 'received
+      'st.CS.cs_wire_log.CL.raw_sent 'committed 'buffered 'buffered_len /\
+    Seq.equal 'st.CS.cs_wire_log.CL.raw_sent
+      (Seq.append 'sent_before (CPI.output_prefix 'output requested)))
+ensures
+  settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+    'model 'received 'committed
+    (Seq.append 'sent_before (CPI.output_prefix 'output written))
 
 noextract
 let top_indexed

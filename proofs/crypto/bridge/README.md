@@ -34,7 +34,11 @@ for a physically sent strict prefix of the protocol-produced wire log. They
 retain the actual post-processing connection state, canonical progress,
 receive accounting, and server credentials. Their close operations preserve
 an exact physical-history snapshot while following the existing endpoint
-cleanup discipline. Normal live-driver ownership remains unchanged. These
+cleanup discipline. Their `finish_write` lemmas construct live or interrupted
+ownership for an arbitrary bounded returned count, using the exact physical
+prefix and an already-updated history reference; they do not assume that a
+write completed. The prefix lemma is shared with the generic protocol driver.
+Normal live-driver ownership remains unchanged. These
 operations are not yet wired into the TLS write paths, so they do not by
 themselves close the external write-contract gap.
 

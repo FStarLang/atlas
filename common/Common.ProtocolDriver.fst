@@ -21,11 +21,7 @@ let lemma_sent_prefix (before data:TCP.bytes) (requested written:SZ.t)
         (Seq.append before (CPI.output_prefix data written))
         (Seq.append before (CPI.output_prefix data requested)))
   =
-  let actual = Seq.append before (CPI.output_prefix data written) in
-  let produced = Seq.append before (CPI.output_prefix data requested) in
-  assert (forall (i:nat{i < Seq.length actual}).
-    Seq.index actual i == Seq.index produced i);
-  Seq.lemma_eq_intro actual (Seq.slice produced 0 (Seq.length actual))
+  H.lemma_append_partial before data (SZ.v requested) (SZ.v written)
 
 let lemma_sent_prefix_refl (sent:TCP.bytes)
   : Lemma (H.bytes_exact_prefix sent sent)

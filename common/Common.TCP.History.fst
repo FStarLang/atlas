@@ -38,3 +38,19 @@ let history_extends (old next:history) : prop =
 let bytes_exact_prefix (prefix full:bytes) : prop =
   Seq.length prefix <= Seq.length full /\
   Seq.equal prefix (Seq.slice full 0 (Seq.length prefix))
+
+let lemma_append_partial
+  (before data:bytes)
+  (requested:nat{requested <= Seq.length data})
+  (written:nat{written <= requested})
+  : Lemma
+      (let actual = Seq.append before (Seq.slice data 0 written) in
+       let produced = Seq.append before (Seq.slice data 0 requested) in
+       bytes_exact_prefix actual produced /\
+       (Seq.length actual < Seq.length produced <==> written < requested))
+  =
+  let actual = Seq.append before (Seq.slice data 0 written) in
+  let produced = Seq.append before (Seq.slice data 0 requested) in
+  assert (forall (i:nat{i < Seq.length actual}).
+    Seq.index actual i == Seq.index produced i);
+  Seq.lemma_eq_intro actual (Seq.slice produced 0 (Seq.length actual))
