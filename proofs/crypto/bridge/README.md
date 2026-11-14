@@ -161,9 +161,7 @@ preserves its surrounding buffer, and the final SEQUENCE contains exactly
 the two encoded scalars. This covers zero scalars, leading zero bytes, and
 the extra zero padding required for a high first bit, with total length
 between 8 and 72 bytes. The runtime encoder is unchanged; the new proofs
-use rlimit 10. Propagating these exact results through the credential's
-stored private material and the public signing API remains necessary for
-a complete nonce-to-public-signature correspondence.
+use rlimit 10.
 For this connection, `X509.Key.certificate_raw_public_key` also proves
 P-256 extraction completeness when the output buffer has at least 64 bytes.
 The proof follows the actual EC-point copy, algorithm selection, and
@@ -172,6 +170,20 @@ whole-certificate validator, including validation failure and trailing input.
 Boolean verification for a P-256 credential and the P-256/SHA-256 scheme,
 not only soundness of successful verification. The other algorithms retain
 their previous contracts; neither parser nor verifier runtime behavior changes.
+`ServerCredentials.private_material` is an immutable, erased snapshot of the
+loaded private scalar or exponent, preserved by credential cloning and related
+to the actual secret buffer by its ownership invariant. The strengthened
+`sign_certificate_verify_traced` contract connects that snapshot, the actual
+message, and the recorded nonce to the exact optional P-256 wire signature.
+`Crypto.P256Signing` models capacity rejection without an RNG call, RNG
+failure, raw-signing failure, verifier rejection, and successful canonical DER
+output separately. It does not assume that the private key matches the
+certificate. The exact functional clause is conditional on the P-256 scheme;
+RSA retains signature validity and draw classification, not an exact signing
+distribution. The legacy signing API and server authentication caller preserve
+their existing contracts by explicitly forgetting the stronger trace predicate.
+Propagating this functional result through authentication state updates and
+public endpoint observations remains unfinished.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
 and state update. Its `StepOk` response is equivalent to the signer returning

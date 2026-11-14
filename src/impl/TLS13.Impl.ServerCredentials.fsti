@@ -31,8 +31,12 @@ module U8 = FStar.UInt8
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module L = FStar.List.Tot
+module CL = TLS13.ConnectionLog
+module PS = TLS13.Crypto.P256Signing
 
 val server_credentials : Type0
+
+val private_material : server_credentials -> GTot B.bytes
 
 val is_server_credentials:
   server_credentials ->
@@ -65,7 +69,8 @@ fn server_credentials_clone (creds:server_credentials)
   requires is_server_credentials creds 'certificate_chain 'credential_identity
   returns clone: server_credentials
   ensures is_server_credentials creds 'certificate_chain 'credential_identity **
-          is_server_credentials clone 'certificate_chain 'credential_identity
+          is_server_credentials clone 'certificate_chain 'credential_identity **
+          pure (private_material clone == private_material creds)
 
 let signing_draws (result:option SZ.t) (draws:RT.trace) : prop =
   match draws with
@@ -77,6 +82,36 @@ let traced_signing (log:GR.ref RT.trace) (history:RT.trace)
   (result:option SZ.t) : slprop =
   exists* draws.
     GR.pts_to log (L.append history draws) ** pure (signing_draws result draws)
+
+let observed_signature (output:B.bytes) (result:option SZ.t) : option B.bytes =
+  match result with
+  | None -> None
+  | Some len -> Some (CL.raw_slice output 0 (SZ.v len))
+
+let signing_execution (chain secret message:B.bytes) (capacity:nat)
+  (output:B.bytes) (result:option SZ.t) (draws:RT.trace) : prop =
+  signing_draws result draws /\
+  (C.credential_signature_scheme chain == T.Ecdsa_secp256r1_sha256 ==>
+    PS.execution chain secret message capacity (observed_signature output result) draws)
+
+let traced_signature (log:GR.ref RT.trace) (history:RT.trace)
+  (chain secret message:B.bytes) (capacity:nat)
+  (output:B.bytes) (result:option SZ.t) : slprop =
+  exists* draws.
+    GR.pts_to log (L.append history draws) **
+    pure (signing_execution chain secret message capacity output result draws)
+
+ghost fn forget_signature_trace
+  (#log:GR.ref RT.trace)
+  (#history:erased RT.trace)
+  (#chain:erased B.bytes)
+  (#secret:erased B.bytes)
+  (#message:erased B.bytes)
+  (#capacity:nat)
+  (#output:erased B.bytes)
+  (result:option SZ.t)
+  requires traced_signature log history chain secret message capacity output result
+  ensures traced_signing log history result
 
 fn sign_certificate_verify_traced
   (#log:GR.ref RT.trace)
@@ -94,7 +129,10 @@ fn sign_certificate_verify_traced
   returns result: option SZ.t
   ensures exists* signature_bytes.
           is_server_credentials creds 'certificate_chain 'credential_identity **
-          traced_signing log (Ghost.reveal 'history) result **
+          traced_signature log (Ghost.reveal 'history)
+            (Ghost.reveal 'credential_identity) (private_material creds)
+            (CL.raw_slice 'input_bytes 0 (SZ.v input_len))
+            (SZ.v signature_capacity) signature_bytes result **
           pts_to input 'input_bytes **
           pts_to signature signature_bytes **
           pure (SZ.v input_len <= B.length (Ghost.reveal 'input_bytes) /\

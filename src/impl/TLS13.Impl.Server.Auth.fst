@@ -283,6 +283,7 @@ fn process_sign_certificate_verify_traced
       130sz
       (V.vec_to_array signature_vec)
       4096sz;
+  O.forget_signature_trace #log sign_result;
   match sign_result {
     None -> {
       V.to_vec_pts_to signature_vec;
