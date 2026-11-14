@@ -34,10 +34,9 @@ module U16 = FStar.UInt16
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module DS = TLS13.Impl.Client.Driver.State
-module DC = TLS13.Impl.Client.Driver.Core
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 open TLS13.Impl.Client.Driver.State
-open TLS13.Impl.Client.Driver.Core
 
 let lemma_client_driver_send_correct_from_local
   (st0 st1:CS.connection_state)
@@ -114,7 +113,9 @@ fn top_driver_send_application_data
                   (Ghost.reveal 'payload_bytes))
   returns result: local_write_result
   ensures exists* st1 network_out_bytes app_out_bytes.
-           top_driver_exactly d st1 'buffered 'pending_len **
+           Interrupted.top_after_write
+             (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+             d st1 'buffered 'pending_len **
            pts_to payload 'payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to app_out app_out_bytes **
@@ -130,11 +131,8 @@ fn top_driver_send_application_data
                   app_out_bytes /\
                  st1.CS.cs_model.CS.model_config ==
                    'st0.CS.cs_model.CS.model_config /\
-                 result.local_write_written ==
-                   result.local_write_resp.CT.network_out_len /\
-                 (result.local_write_resp.CT.status == CT.StepOk ==>
                  SZ.v result.local_write_written <=
-                 SZ.v result.local_write_resp.CT.network_out_len))
+                 SZ.v result.local_write_resp.CT.network_out_len)
 {
   rewrite
     (top_driver_exactly
@@ -156,7 +154,8 @@ fn top_driver_send_application_data
       app_out
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
-    assert (top_buffered_driver_exactly
+    assert (Interrupted.after_write
+              (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
               (top_driver_as_buffered d)
               st1
               (Ghost.reveal 'buffered)
@@ -174,15 +173,8 @@ fn top_driver_send_application_data
     app_out_bytes;
   assert (pure (st1.CS.cs_model.CS.model_config ==
     'st0.CS.cs_model.CS.model_config));
-  rewrite
-    (top_buffered_driver_exactly
-      (top_driver_as_buffered d)
-      st1
-      (Ghost.reveal 'buffered)
-      (Ghost.reveal 'pending_len))
-    as
-    (top_driver_exactly
-      d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
+  Interrupted.top_write d
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
   result
 }
 
@@ -195,24 +187,29 @@ fn run
            pts_to payload 'payload_bytes **
            pure (B.length 'payload_bytes == SZ.v payload_len) **
            pure (CT.connection_control_not_failed 'st0)
-  returns status:driver_workflow_status
+  returns result:send_result
   ensures exists* st1 received1 sent1.
           pts_to payload 'payload_bytes **
-          client_driver_connected d st1 received1 sent1 **
-          pure (client_driver_send_correct
+          Interrupted.connected_after_write result.send_write_complete d st1 received1 sent1 **
+          pure ((result.send_write_complete ==> client_driver_send_correct
                   'st0
                   st1
-                  status
+                  result.send_status
                   (Ghost.reveal 'payload_bytes)
                   (Ghost.reveal 'sent0)
-                  sent1 /\
+                  sent1) /\
+                 (not result.send_write_complete ==>
+                   result.send_status == DriverWorkflowStepFailed /\
+                   (exists resp. client_driver_local_write_correct
+                     'st0 st1 resp CT.LocalSendApplicationData 'payload_bytes
+                     'st0.CS.cs_wire_log.CL.raw_sent st1.CS.cs_wire_log.CL.raw_sent)) /\
                   st1.CS.cs_model.CS.model_config ==
                     'st0.CS.cs_model.CS.model_config /\
                  client_driver_sent_log_exact 'st0 (Ghost.reveal 'sent0) /\
                  client_driver_received_log_accounted 'st0 (Ghost.reveal 'received0) /\
-                 client_driver_sent_log_exact st1 sent1 /\
+                 (result.send_write_complete ==> client_driver_sent_log_exact st1 sent1) /\
                  client_driver_received_log_accounted st1 received1 /\
-                 ((status == DriverWorkflowOk \/ status == DriverWorkflowPayloadTooLarge) ==>
+                 ((result.send_status == DriverWorkflowOk \/ result.send_status == DriverWorkflowPayloadTooLarge) ==>
                    CT.connection_control_not_failed st1))
 {
       unfold (client_driver_connected
@@ -282,7 +279,12 @@ fn run
           (Ghost.reveal 'payload_bytes)));
         fold (client_driver_connected
           d 'st0 (Ghost.reveal 'received0) (Ghost.reveal 'sent0));
-        DriverWorkflowPayloadTooLarge
+        let outcome = {
+          send_status = DriverWorkflowPayloadTooLarge;
+          send_write_complete = true;
+        };
+        Interrupted.keep_connected d outcome.send_write_complete;
+        outcome
       } else {
         lemma_send_application_data_local_input_wf
           'st0
@@ -383,7 +385,8 @@ fn run
             driver_app_out_capacity;
         with st1 network_out_bytes app_out_bytes.
           assert (
-            top_driver_exactly
+            Interrupted.top_after_write
+              (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
               td
               st1
               (BT.pending model)
@@ -397,6 +400,34 @@ fn run
               app_out_bytes);
         V.to_vec_pts_to d.client_driver_network_out;
         V.to_vec_pts_to d.client_driver_app_out;
+        fold (client_driver_buffers d);
+        let complete = SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len;
+        if not complete {
+          lemma_local_event_wire_lengths 'st0 st1 result.local_write_resp
+            CT.LocalSendApplicationData 'payload_bytes network_out_bytes app_out_bytes;
+          assert (pure (client_driver_local_write_correct
+            'st0 st1 result.local_write_resp CT.LocalSendApplicationData 'payload_bytes
+            'st0.CS.cs_wire_log.CL.raw_sent st1.CS.cs_wire_log.CL.raw_sent));
+          rewrite (Interrupted.top_after_write
+            (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+            td st1 (BT.pending model) buffered_len)
+            as (Interrupted.top_after_write false td st1 (BT.pending model) buffered_len);
+          unfold (Interrupted.top_after_write false td st1 (BT.pending model) buffered_len);
+          rewrite (Interrupted.exactly (driver_as_buffered td.top_driver_core)
+            st1 (BT.pending model) buffered_len)
+            as (Interrupted.exactly (client_buffered_driver d concrete_channel)
+              st1 (BT.pending model) buffered_len);
+          Interrupted.package_top d concrete_channel;
+          Interrupted.facts d;
+          let outcome = {
+            send_status = DriverWorkflowStepFailed;
+            send_write_complete = false;
+          };
+          Interrupted.keep_interrupted d outcome.send_write_complete;
+          return outcome;
+        };
+        Interrupted.resume_top td
+          (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
         unfold (top_driver_exactly
           td st1 (BT.pending model) buffered_len);
         unfold (driver_exactly
@@ -474,7 +505,6 @@ fn run
           received1
           committed1
           sent1);
-        fold (client_driver_buffers d);
         fold (client_driver_connected_indexed
           d
           st1
@@ -514,7 +544,9 @@ fn run
             (Ghost.reveal 'sent0)
             sent1
             result.local_write_resp;
-          DriverWorkflowOk
+          let outcome = { send_status = DriverWorkflowOk; send_write_complete = true; };
+          Interrupted.keep_connected d outcome.send_write_complete;
+          outcome
         } else {
           lemma_client_driver_send_failed_status result.local_write_resp;
           lemma_client_driver_send_correct_from_local
@@ -523,7 +555,9 @@ fn run
             (Ghost.reveal 'sent0)
             sent1
             result.local_write_resp;
-          DriverWorkflowStepFailed
+          let outcome = { send_status = DriverWorkflowStepFailed; send_write_complete = true; };
+          Interrupted.keep_connected d outcome.send_write_complete;
+          outcome
         }
       }
     }
@@ -676,7 +710,9 @@ fn top_driver_send_key_update
                   kind == CT.LocalSendKeyUpdateRequested))
   returns result: local_write_result
   ensures exists* st1 network_out_bytes app_out_bytes.
-           top_driver_exactly d st1 'buffered 'pending_len **
+           Interrupted.top_after_write
+             (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+             d st1 'buffered 'pending_len **
            pts_to payload 'payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to app_out app_out_bytes **
@@ -692,11 +728,8 @@ fn top_driver_send_key_update
                   app_out_bytes /\
                  st1.CS.cs_model.CS.model_config ==
                    'st0.CS.cs_model.CS.model_config /\
-                 result.local_write_written ==
-                   result.local_write_resp.CT.network_out_len /\
-                 (result.local_write_resp.CT.status == CT.StepOk ==>
                  SZ.v result.local_write_written <=
-                 SZ.v result.local_write_resp.CT.network_out_len))
+                 SZ.v result.local_write_resp.CT.network_out_len)
 {
   lemma_send_key_update_local_input_wf
     'st0 kind (Ghost.reveal 'payload_bytes);
@@ -720,7 +753,8 @@ fn top_driver_send_key_update
       app_out
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
-    assert (top_buffered_driver_exactly
+    assert (Interrupted.after_write
+              (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
               (top_driver_as_buffered d)
               st1
               (Ghost.reveal 'buffered)
@@ -738,15 +772,8 @@ fn top_driver_send_key_update
     app_out_bytes;
   assert (pure (st1.CS.cs_model.CS.model_config ==
     'st0.CS.cs_model.CS.model_config));
-  rewrite
-    (top_buffered_driver_exactly
-      (top_driver_as_buffered d)
-      st1
-      (Ghost.reveal 'buffered)
-      (Ghost.reveal 'pending_len))
-    as
-    (top_driver_exactly
-      d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
+  Interrupted.top_write d
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
   result
 }
 
@@ -755,27 +782,33 @@ fn run_key_update
   (request:bool)
   requires client_driver_connected d 'st0 'received0 'sent0 **
            pure (CT.connection_control_not_failed 'st0)
-  returns status:driver_workflow_status
+  returns result:send_result
   ensures exists* st1 received1 sent1.
-          client_driver_connected d st1 received1 sent1 **
-          pure (client_driver_key_update_correct
+          Interrupted.connected_after_write result.send_write_complete d st1 received1 sent1 **
+          pure ((result.send_write_complete ==> client_driver_key_update_correct
                  'st0
                  st1
-                 status
+                 result.send_status
                  (if request
                   then CT.LocalSendKeyUpdateRequested
                   else CT.LocalSendKeyUpdate)
                  (Ghost.reveal 'sent0)
-                 sent1 /\
+                 sent1) /\
+                (not result.send_write_complete ==>
+                  result.send_status == DriverWorkflowStepFailed /\
+                  (exists resp. client_driver_local_write_correct
+                    'st0 st1 resp
+                    (if request then CT.LocalSendKeyUpdateRequested else CT.LocalSendKeyUpdate)
+                    B.empty 'st0.CS.cs_wire_log.CL.raw_sent st1.CS.cs_wire_log.CL.raw_sent)) /\
                 st1.CS.cs_model.CS.model_config ==
                   'st0.CS.cs_model.CS.model_config /\
                 client_driver_sent_log_exact 'st0 (Ghost.reveal 'sent0) /\
                 client_driver_received_log_accounted
                   'st0
                   (Ghost.reveal 'received0) /\
-                client_driver_sent_log_exact st1 sent1 /\
+                (result.send_write_complete ==> client_driver_sent_log_exact st1 sent1) /\
                 client_driver_received_log_accounted st1 received1 /\
-                (status == DriverWorkflowOk ==>
+                (result.send_status == DriverWorkflowOk ==>
                   CT.connection_control_not_failed st1))
 {
   let kind = key_update_kind request;
@@ -907,7 +940,8 @@ fn run_key_update
       driver_app_out_capacity;
   with st1 empty_payload1 network_out_bytes app_out_bytes.
     assert (
-      top_driver_exactly
+      Interrupted.top_after_write
+        (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
         td
         st1
         (BT.pending model)
@@ -924,6 +958,36 @@ fn run_key_update
   V.to_vec_pts_to d.client_driver_empty_payload;
   V.to_vec_pts_to d.client_driver_network_out;
   V.to_vec_pts_to d.client_driver_app_out;
+  fold (client_driver_buffers d);
+  let complete = SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len;
+  if not complete {
+    assert (pure (Seq.equal empty_payload1 B.empty));
+    Seq.lemma_eq_elim empty_payload1 B.empty;
+    lemma_local_event_wire_lengths 'st0 st1 result.local_write_resp
+      kind B.empty network_out_bytes app_out_bytes;
+    assert (pure (client_driver_local_write_correct
+      'st0 st1 result.local_write_resp kind B.empty
+      'st0.CS.cs_wire_log.CL.raw_sent st1.CS.cs_wire_log.CL.raw_sent));
+    rewrite (Interrupted.top_after_write
+      (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+      td st1 (BT.pending model) buffered_len)
+      as (Interrupted.top_after_write false td st1 (BT.pending model) buffered_len);
+    unfold (Interrupted.top_after_write false td st1 (BT.pending model) buffered_len);
+    rewrite (Interrupted.exactly (driver_as_buffered td.top_driver_core)
+      st1 (BT.pending model) buffered_len)
+      as (Interrupted.exactly (client_buffered_driver d concrete_channel)
+        st1 (BT.pending model) buffered_len);
+    Interrupted.package_top d concrete_channel;
+    Interrupted.facts d;
+    let outcome = {
+      send_status = DriverWorkflowStepFailed;
+      send_write_complete = false;
+    };
+    Interrupted.keep_interrupted d outcome.send_write_complete;
+    return outcome;
+  };
+  Interrupted.resume_top td
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
   unfold (top_driver_exactly
     td st1 (BT.pending model) buffered_len);
   unfold (driver_exactly
@@ -990,7 +1054,6 @@ fn run_key_update
     received1
     committed1
     sent1);
-  fold (client_driver_buffers d);
   fold (client_driver_connected_indexed
     d
     st1
@@ -1030,7 +1093,9 @@ fn run_key_update
       (Ghost.reveal 'sent0)
       sent1
       result.local_write_resp;
-    DriverWorkflowOk
+    let outcome = { send_status = DriverWorkflowOk; send_write_complete = true; };
+    Interrupted.keep_connected d outcome.send_write_complete;
+    outcome
   } else {
     lemma_client_driver_send_failed_status result.local_write_resp;
     lemma_client_driver_key_update_correct_from_local
@@ -1038,6 +1103,8 @@ fn run_key_update
       (Ghost.reveal 'sent0)
       sent1
       result.local_write_resp;
-    DriverWorkflowStepFailed
+    let outcome = { send_status = DriverWorkflowStepFailed; send_write_complete = true; };
+    Interrupted.keep_connected d outcome.send_write_complete;
+    outcome
   }
 }

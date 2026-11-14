@@ -158,6 +158,16 @@ let top_exactly
   exists* channel model committed buffered_len.
     top_indexed d st received sent channel model committed buffered_len
 
+noextract
+let connected_after_write
+  (complete:bool)
+  (d:DS.client_driver)
+  (st:CS.connection_state)
+  (received sent:B.bytes)
+  : slprop =
+  if complete then DS.client_driver_connected d st received sent
+  else top_exactly d st received sent
+
 ghost
 fn package_top (d:DS.client_driver) (channel:BT.t)
 requires
@@ -165,6 +175,45 @@ requires
   exactly (DS.client_buffered_driver d channel) 'st 'buffered 'buffered_len **
   DS.client_driver_buffers d
 ensures exists* received sent. top_exactly d 'st received sent
+
+ghost
+fn keep_connected (d:DS.client_driver) (complete:bool)
+requires DS.client_driver_connected d 'st 'received 'sent ** pure complete
+ensures connected_after_write complete d 'st 'received 'sent
+
+ghost
+fn resume_connected (d:DS.client_driver) (complete:bool)
+requires connected_after_write complete d 'st 'received 'sent ** pure complete
+ensures DS.client_driver_connected d 'st 'received 'sent
+
+ghost
+fn keep_interrupted (d:DS.client_driver) (complete:bool)
+requires top_exactly d 'st 'received 'sent ** pure (not complete)
+ensures connected_after_write complete d 'st 'received 'sent
+
+ghost
+fn open_interrupted (d:DS.client_driver) (complete:bool)
+requires connected_after_write complete d 'st 'received 'sent ** pure (not complete)
+ensures top_exactly d 'st 'received 'sent
+
+ghost
+fn facts (d:DS.client_driver)
+requires top_exactly d 'st 'received 'sent
+ensures top_exactly d 'st 'received 'sent **
+  pure (
+    DS.client_driver_received_log_accounted 'st 'received /\
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
+
+ghost
+fn recall_history (d:DS.client_driver)
+requires
+  top_exactly d 'st 'received 'sent **
+  DS.client_channel_snapshot d 'old_received 'old_sent 'old_log
+ensures
+  top_exactly d 'st 'received 'sent **
+  DS.client_channel_snapshot d 'old_received 'old_sent 'old_log **
+  pure (CPI.histories_ahead 'old_received 'old_sent 'received 'sent)
 
 fn close (d:DS.client_driver)
 requires top_exactly d 'st 'received 'sent

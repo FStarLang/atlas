@@ -3,11 +3,13 @@ module TLS13.Impl.Client.Driver.Interrupted
 #lang-pulse
 
 open Pulse.Lib.Pervasives
+open Pulse.Class.Duplicable
 
 module B = TLS13.Bytes
 module BT = Common.BufferedTCP
 module Box = Pulse.Lib.Box
 module CL = TLS13.ConnectionLog
+module CI = Common.ChannelImplementation
 module CS = TLS13.Spec.StateMachine
 module CPI = Common.ProtocolImplementation
 module Cleanup = TLS13.Impl.Client.Driver.Cleanup
@@ -153,6 +155,99 @@ ensures exists* received sent. top_exactly d 'st received sent
     'buffered_len model received committed sent);
   fold (top_indexed d 'st received sent channel model committed 'buffered_len);
   fold (top_exactly d 'st received sent);
+}
+
+ghost
+fn keep_connected (d:DS.client_driver) (complete:bool)
+requires DS.client_driver_connected d 'st 'received 'sent ** pure complete
+ensures connected_after_write complete d 'st 'received 'sent
+{
+  fold (connected_after_write true d 'st 'received 'sent);
+  rewrite (connected_after_write true d 'st 'received 'sent)
+    as (connected_after_write complete d 'st 'received 'sent);
+}
+
+ghost
+fn resume_connected (d:DS.client_driver) (complete:bool)
+requires connected_after_write complete d 'st 'received 'sent ** pure complete
+ensures DS.client_driver_connected d 'st 'received 'sent
+{
+  rewrite (connected_after_write complete d 'st 'received 'sent)
+    as (connected_after_write true d 'st 'received 'sent);
+  unfold (connected_after_write true d 'st 'received 'sent);
+}
+
+ghost
+fn keep_interrupted (d:DS.client_driver) (complete:bool)
+requires top_exactly d 'st 'received 'sent ** pure (not complete)
+ensures connected_after_write complete d 'st 'received 'sent
+{
+  fold (connected_after_write false d 'st 'received 'sent);
+  rewrite (connected_after_write false d 'st 'received 'sent)
+    as (connected_after_write complete d 'st 'received 'sent);
+}
+
+ghost
+fn open_interrupted (d:DS.client_driver) (complete:bool)
+requires connected_after_write complete d 'st 'received 'sent ** pure (not complete)
+ensures top_exactly d 'st 'received 'sent
+{
+  rewrite (connected_after_write complete d 'st 'received 'sent)
+    as (connected_after_write false d 'st 'received 'sent);
+  unfold (connected_after_write false d 'st 'received 'sent);
+}
+
+ghost
+fn facts (d:DS.client_driver)
+requires top_exactly d 'st 'received 'sent
+ensures top_exactly d 'st 'received 'sent **
+  pure (
+    DS.client_driver_received_log_accounted 'st 'received /\
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
+{
+  unfold (top_exactly d 'st 'received 'sent);
+  with channel model committed buffered_len.
+    unfold (top_indexed d 'st 'received 'sent channel model committed buffered_len);
+  unfold (indexed (DS.client_buffered_driver d channel) 'st
+    (BT.pending model) buffered_len model 'received committed 'sent);
+  DS.lemma_client_driver_wire_logs_match_received_accounted
+    'st 'received 'st.CS.cs_wire_log.CL.raw_sent (BT.pending model) buffered_len;
+  fold (indexed (DS.client_buffered_driver d channel) 'st
+    (BT.pending model) buffered_len model 'received committed 'sent);
+  fold (top_indexed d 'st 'received 'sent channel model committed buffered_len);
+  fold (top_exactly d 'st 'received 'sent);
+}
+
+ghost
+fn recall_history (d:DS.client_driver)
+requires
+  top_exactly d 'st 'received 'sent **
+  DS.client_channel_snapshot d 'old_received 'old_sent 'old_log
+ensures
+  top_exactly d 'st 'received 'sent **
+  DS.client_channel_snapshot d 'old_received 'old_sent 'old_log **
+  pure (CPI.histories_ahead 'old_received 'old_sent 'received 'sent)
+{
+  unfold (DS.client_channel_snapshot d 'old_received 'old_sent 'old_log);
+  with old_st. _;
+  dup (MR.snapshot d.DS.client_driver_tcp_history
+    (DS.wire_history 'old_received 'old_sent)) ();
+  unfold (top_exactly d 'st 'received 'sent);
+  with channel model committed buffered_len.
+    unfold (top_indexed d 'st 'received 'sent channel model committed buffered_len);
+  unfold (indexed (DS.client_buffered_driver d channel) 'st
+    (BT.pending model) buffered_len model 'received committed 'sent);
+  MR.recall_snapshot d.DS.client_driver_tcp_history #1.0R
+    #(DS.wire_history 'received 'sent)
+    #(DS.wire_history 'old_received 'old_sent);
+  CI.lemma_io_history_preorder_extends
+    (DS.wire_history 'old_received 'old_sent) (DS.wire_history 'received 'sent);
+  fold (indexed (DS.client_buffered_driver d channel) 'st
+    (BT.pending model) buffered_len model 'received committed 'sent);
+  fold (top_indexed d 'st 'received 'sent channel model committed buffered_len);
+  fold (top_exactly d 'st 'received 'sent);
+  fold (DS.client_channel_snapshot d 'old_received 'old_sent 'old_log);
 }
 
 fn close (d:DS.client_driver)

@@ -18,7 +18,7 @@ retain the actual physical receive history, and return `ConnectionFailed`.
 prefix of a four-byte input and failed writes. The full bridge currently
 has not yet passed verification in all higher-level TLS callers that still
 assume complete writes, including the server's raw
-local writers and the client application-data paths. Their ownership and failure propagation
+local writers and the client receive path. Their ownership and failure propagation
 must be updated before transferring
 security to complete endpoint executions including failure.
 
@@ -47,7 +47,7 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining raw-write sites, application workflows, and
+The remaining raw-write sites, receive workflows, and
 final endpoint security transfer are not yet adapted.
 
 The client `Driver.Core` local-action drain and handshake workflows now retain
@@ -64,7 +64,17 @@ interrupted transport without entering the peer-wait loop. Its status
 correctness predicate includes the bounded write count, so successful protocol
 processing alone no longer implies successful close-notify transmission.
 The complete close implementation is an explicit bridge verification root.
-Client application sends and receives remain pending.
+Client `Driver.Send` now returns a completion-indexed result for application
+data and both KeyUpdate forms. Incomplete sends retain the actual local
+protocol-step witness and strict physical prefix instead of pretending that
+protocol processing failed. Connected/interrupted ownership and monotonic
+history-recall helpers carry this distinction into the public driver.
+The public send and KeyUpdate wrappers close interrupted transports and
+return the existing workflow-failure status. A failed automatic KeyUpdate
+flush closes once and prevents the following send or receive. The channel's
+application log counts confirmed sends, not a partially transmitted record
+that the protocol state has already produced. Send and the complete public
+driver module verify; the underlying receive implementation is still pending.
 
 The server `Driver.BufferedHandshake` now handles bounded classical and hybrid
 ServerHello writes, returning the actual response/count and retaining
@@ -86,7 +96,7 @@ the interrupted ownership and complete entropy/signing trace to its caller.
 `BufferedAcceptTransportFailed`; normal branches retain their existing
 behavior. Both wrappers and the interrupted-ownership implementation verify,
 and the bridge build explicitly includes the accept implementation.
-The raw-driver writers and application workflows remain pending.
+The raw-driver writers and receive workflows remain pending.
 
 From the Atlas root, after `./setup.sh`:
 

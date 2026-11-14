@@ -22,6 +22,7 @@ module DNew = TLS13.Impl.Client.Driver.New
 module DR = TLS13.Impl.Client.Driver.Receive
 module DS = TLS13.Impl.Client.Driver.State
 module DSend = TLS13.Impl.Client.Driver.Send
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 module EAPI = TLS13.Spec.Endpoint.API
 module L = TLS13.Impl.Messages
 module SZ = FStar.SizeT
@@ -138,6 +139,43 @@ let channel_receive_reusable_runtime
   | DS.DriverWorkflowOutputBufferTooSmall -> true
   | _ -> false
 
+fn dispose_terminal
+  (d:client_driver)
+  (wire_received:Ghost.erased B.bytes)
+  (wire_sent:Ghost.erased B.bytes)
+  (app_log:Ghost.erased (CI.application_log B.bytes))
+  requires DS.client_channel_terminal d wire_received wire_sent app_log
+  ensures client_channel_closed d wire_received wire_sent app_log
+{
+  CChannel.open_terminal d wire_received wire_sent app_log;
+  DClose.abort d;
+  with st. assert (DS.client_driver_closed d st);
+  rewrite (DS.client_driver_closed d st) as (client_driver_closed d st);
+  fold (client_driver_is_closed d);
+  fold (client_channel_closed d wire_received wire_sent app_log);
+}
+
+fn dispose_interrupted
+  (d:client_driver)
+  (old_received old_sent:Ghost.erased B.bytes)
+  (old_log:Ghost.erased (CI.application_log B.bytes))
+  (st:Ghost.erased CS.connection_state)
+  (received sent:Ghost.erased B.bytes)
+requires
+  Interrupted.top_exactly d st received sent **
+  DS.client_channel_snapshot d old_received old_sent old_log
+ensures
+  client_channel_closed d received sent old_log **
+  pure (CPI.histories_ahead old_received old_sent received sent)
+{
+  Interrupted.recall_history d;
+  Interrupted.close d;
+  drop_ (DS.client_channel_snapshot d old_received old_sent old_log);
+  rewrite (DS.client_driver_closed d st) as (client_driver_closed d st);
+  fold (client_driver_is_closed d);
+  fold (client_channel_closed d received sent old_log);
+}
+
 (* Flush an outstanding mandated KeyUpdate reply (RFC 8446 4.6.3).
 
    The peer's [update_requested] sets [app_key_update_response_pending] during a
@@ -170,7 +208,7 @@ fn flush_key_update_response
              DS.client_channel_inv
                d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
            else
-             DS.client_channel_terminal
+             client_channel_closed
                d wire_received1 wire_sent1 (Ghost.reveal app_log0)) **
           pure (
             CPI.histories_ahead
@@ -190,10 +228,22 @@ fn flush_key_update_response
   assert (pure ((Ghost.reveal app_log0) == TChannel.application_log st0));
   let pending = DSend.query_key_update_response_pending d;
   if pending {
-    let status = DSend.run_key_update d false;
+    let sent = DSend.run_key_update d false;
+    let status = sent.DSend.send_status;
     with st1 transport_received1 transport_sent1.
-      assert (DS.client_driver_connected
+      assert (Interrupted.connected_after_write sent.DSend.send_write_complete
         d st1 transport_received1 transport_sent1);
+    if not sent.DSend.send_write_complete {
+      Interrupted.open_interrupted d sent.DSend.send_write_complete;
+      dispose_interrupted d wire_received0 wire_sent0 app_log0
+        (Ghost.hide st1) (Ghost.hide transport_received1) (Ghost.hide transport_sent1);
+      rewrite (client_channel_closed d transport_received1 transport_sent1 app_log0)
+        as (if channel_send_reusable status
+            then DS.client_channel_inv d transport_received1 transport_sent1 transport_received1 app_log0
+            else client_channel_closed d transport_received1 transport_sent1 app_log0);
+      return status;
+    };
+    Interrupted.resume_connected d sent.DSend.send_write_complete;
     DS.lemma_client_driver_key_update_preserves_app_log
       st0
       st1
@@ -237,7 +287,7 @@ fn flush_key_update_response
             then DS.client_channel_inv
               d transport_received1 transport_sent1 pending1
               (Ghost.reveal app_log0)
-            else DS.client_channel_terminal
+            else client_channel_closed
               d transport_received1 transport_sent1
               (Ghost.reveal app_log0));
       status
@@ -247,14 +297,16 @@ fn flush_key_update_response
         (Ghost.hide st1)
         (Ghost.hide transport_received1)
         (Ghost.hide transport_sent1);
-      rewrite (DS.client_channel_terminal
+      dispose_terminal d (Ghost.hide transport_received1) (Ghost.hide transport_sent1)
+        (Ghost.hide (TChannel.application_log st1));
+      rewrite (client_channel_closed
         d transport_received1 transport_sent1
         (TChannel.application_log st1))
         as (if channel_send_reusable status
             then DS.client_channel_inv
               d transport_received1 transport_sent1 transport_received1
               (Ghost.reveal app_log0)
-            else DS.client_channel_terminal
+            else client_channel_closed
               d transport_received1 transport_sent1
               (Ghost.reveal app_log0));
       status
@@ -292,45 +344,13 @@ fn flush_key_update_response
             (Ghost.reveal wire_sent0)
             pending1
             (Ghost.reveal app_log0)
-          else DS.client_channel_terminal
+          else client_channel_closed
             d
             (Ghost.reveal wire_received0)
             (Ghost.reveal wire_sent0)
             (Ghost.reveal app_log0));
     DS.DriverWorkflowOk
   }
-}
-
-(* Dispose a channel that a failed step left protocol-invalid.  There is nothing
-   graceful left to do with such an endpoint -- in particular no close_notify can
-   be sent -- so every failure path below funnels through here, which is what
-   makes [client_channel_closed] the driver's [CI.ci_terminal_inv]. *)
-fn dispose_terminal
-  (d:client_driver)
-  (wire_received:Ghost.erased B.bytes)
-  (wire_sent:Ghost.erased B.bytes)
-  (app_log:Ghost.erased (CI.application_log B.bytes))
-  requires DS.client_channel_terminal
-             d
-             (Ghost.reveal wire_received)
-             (Ghost.reveal wire_sent)
-             (Ghost.reveal app_log)
-  ensures client_channel_closed
-            d
-            (Ghost.reveal wire_received)
-            (Ghost.reveal wire_sent)
-            (Ghost.reveal app_log)
-{
-  CChannel.open_terminal d wire_received wire_sent app_log;
-  DClose.abort d;
-  with st. assert (DS.client_driver_closed d st);
-  rewrite (DS.client_driver_closed d st) as (client_driver_closed d st);
-  fold (client_driver_is_closed d);
-  fold (client_channel_closed
-    d
-    (Ghost.reveal wire_received)
-    (Ghost.reveal wire_sent)
-    (Ghost.reveal app_log));
 }
 
 fn send_after_key_update_flush
@@ -382,11 +402,25 @@ fn send_after_key_update_flush
       d st0 (Ghost.reveal wire_received0) (Ghost.reveal wire_sent0));
   assert (pure (CT.connection_control_not_failed st0));
   assert (pure ((Ghost.reveal app_log0) == TChannel.application_log st0));
-  let status = DSend.run d payload payload_len;
+  let sent = DSend.run d payload payload_len;
+  let status = sent.DSend.send_status;
   with st1 transport_received1 transport_sent1.
-    assert (DS.client_driver_connected
+    assert (Interrupted.connected_after_write sent.DSend.send_write_complete
       d st1 transport_received1 transport_sent1 **
       pts_to payload (Ghost.reveal payload_bytes));
+  if not sent.DSend.send_write_complete {
+    Interrupted.open_interrupted d sent.DSend.send_write_complete;
+    dispose_interrupted d wire_received0 wire_sent0 app_log0
+      (Ghost.hide st1) (Ghost.hide transport_received1) (Ghost.hide transport_sent1);
+    assert (pure (CI.send_transition channel_message_of_bytes channel_send_succeeded
+      status payload_bytes wire_received0 wire_sent0 app_log0
+      transport_received1 transport_sent1 app_log0));
+    rewrite (client_channel_closed d transport_received1 transport_sent1 app_log0)
+      as (client_channel_after_operation d (channel_send_reusable status)
+        transport_received1 transport_sent1 transport_received1 app_log0);
+    return status;
+  };
+  Interrupted.resume_connected d sent.DSend.send_write_complete;
   assert (pure (DS.client_driver_send_correct
     st0
     st1
@@ -544,7 +578,7 @@ fn send
               DS.client_channel_inv
                 d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
             else
-              DS.client_channel_terminal
+              client_channel_closed
                 d wire_received1 wire_sent1 (Ghost.reveal app_log0));
   let flushed = channel_send_reusable_runtime flush_status;
   assert (pure (flushed == channel_send_reusable flush_status));
@@ -554,7 +588,7 @@ fn send
                DS.client_channel_inv
                  d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
              else
-               DS.client_channel_terminal
+               client_channel_closed
                  d wire_received1 wire_sent1 (Ghost.reveal app_log0))
       as (DS.client_channel_inv
             d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0));
@@ -599,9 +633,9 @@ fn send
                DS.client_channel_inv
                  d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
              else
-               DS.client_channel_terminal
+               client_channel_closed
                  d wire_received1 wire_sent1 (Ghost.reveal app_log0))
-      as (DS.client_channel_terminal
+      as (client_channel_closed
             d wire_received1 wire_sent1 (Ghost.reveal app_log0));
     assert (pure (CI.send_transition
       channel_message_of_bytes
@@ -614,11 +648,6 @@ fn send
       wire_received1
       wire_sent1
       (Ghost.reveal app_log0)));
-    dispose_terminal
-      d
-      (Ghost.hide wire_received1)
-      (Ghost.hide wire_sent1)
-      app_log0;
     rewrite (client_channel_closed
       d wire_received1 wire_sent1 (Ghost.reveal app_log0))
       as (client_channel_after_operation
@@ -901,7 +930,7 @@ fn receive
               DS.client_channel_inv
                 d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
             else
-              DS.client_channel_terminal
+              client_channel_closed
                 d wire_received1 wire_sent1 (Ghost.reveal app_log0));
   let flushed = channel_send_reusable_runtime flush_status;
   assert (pure (flushed == channel_send_reusable flush_status));
@@ -911,7 +940,7 @@ fn receive
                DS.client_channel_inv
                  d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
              else
-               DS.client_channel_terminal
+               client_channel_closed
                  d wire_received1 wire_sent1 (Ghost.reveal app_log0))
       as (DS.client_channel_inv
             d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0));
@@ -959,9 +988,9 @@ fn receive
                DS.client_channel_inv
                  d wire_received1 wire_sent1 pending1 (Ghost.reveal app_log0)
              else
-               DS.client_channel_terminal
+               client_channel_closed
                  d wire_received1 wire_sent1 (Ghost.reveal app_log0))
-      as (DS.client_channel_terminal
+      as (client_channel_closed
             d wire_received1 wire_sent1 (Ghost.reveal app_log0));
     let result = {
       DS.client_receive_status = DS.DriverWorkflowStepFailed;
@@ -979,11 +1008,6 @@ fn receive
       wire_received1
       wire_sent1
       (Ghost.reveal app_log0)));
-    dispose_terminal
-      d
-      (Ghost.hide wire_received1)
-      (Ghost.hide wire_sent1)
-      app_log0;
     rewrite (client_channel_closed
       d wire_received1 wire_sent1 (Ghost.reveal app_log0))
       as (client_channel_after_operation
@@ -1038,10 +1062,21 @@ fn send_key_update
     assert (DS.client_driver_connected
       d st0 (Ghost.reveal wire_received0) (Ghost.reveal wire_sent0));
   assert (pure (CT.connection_control_not_failed st0));
-  let status = DSend.run_key_update d request;
+  let sent = DSend.run_key_update d request;
+  let status = sent.DSend.send_status;
   with st1 transport_received1 transport_sent1.
-    assert (DS.client_driver_connected
+    assert (Interrupted.connected_after_write sent.DSend.send_write_complete
       d st1 transport_received1 transport_sent1);
+  if not sent.DSend.send_write_complete {
+    Interrupted.open_interrupted d sent.DSend.send_write_complete;
+    dispose_interrupted d wire_received0 wire_sent0 app_log0
+      (Ghost.hide st1) (Ghost.hide transport_received1) (Ghost.hide transport_sent1);
+    rewrite (client_channel_closed d transport_received1 transport_sent1 app_log0)
+      as (client_channel_after_operation d (channel_send_reusable status)
+        transport_received1 transport_sent1 transport_received1 app_log0);
+    return status;
+  };
+  Interrupted.resume_connected d sent.DSend.send_write_complete;
   CChannel.recall_tcp_history
     d
     wire_received0
