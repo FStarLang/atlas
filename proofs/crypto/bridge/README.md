@@ -27,7 +27,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Constants` | Exact zero-secret encoding and equality of the model's labels with Atlas's labels. |
 | `Atlas.KeySchedule.Derivations` | All nine no-PSK schedule values equal encoded `TLS13.Keys` results: early secret, derived early salt, handshake secret, derived handshake salt, master secret, and both handshake/application traffic secrets. X25519 rejection remains `None`. |
 | `Atlas.KeySchedule.CoreLink` | `concrete_completed` relates actual structured-Core log rows to those Atlas values, using the existing Core provenance and store invariants. This is not a disconnected replacement evaluator. |
-| `Atlas.KeySchedule.Buffers` | A non-extracted Pulse harness calls the actual `TLS13.KeySchedule` operations and establishes that all seven output buffers contain the decoded model values. |
+| `Atlas.KeySchedule.Buffers` | Non-extracted Pulse harnesses call the actual `TLS13.KeySchedule` operations for all seven key buffers, and the actual Finished computation/serializer for the adaptive transcript callback. |
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
@@ -133,6 +133,11 @@ shared-secret buffer. Proving that an Atlas execution has assembled precisely
 these raw transcript prefixes and selected the right mode/share handles is
 still a separate obligation: the reachable-state theorem alone does not
 construct a structured-Core history or compile a probabilistic execution.
+The separate `Buffers.finished` harness calls `KeySchedule.finished_verify_data`
+and `Serializer.Handshake.serialize_finished_handshake_poc`, preserving the
+input key/hash buffers and relating the actual 36-byte output to
+`Finished.result`. It works for every 256-bit supplied key, rather than only
+the real schedule key. Its prefix digest remains an explicit input premise.
 
 The transcript adapter scans extension tag 41 (`pre_shared_key`) explicitly:
 Atlas's generated extension enum represents it as an **unknown extension**,

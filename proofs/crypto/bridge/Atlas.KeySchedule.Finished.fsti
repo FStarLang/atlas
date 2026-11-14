@@ -16,6 +16,9 @@ let append (before:B.bytes) (key:B.bytes) : GTot B.bytes =
 
 type builder = TLS.Types.bytes -> TLS.Secrets.secret -> TLS.Types.bytes
 
+let result (f:builder) (before:B.bytes) (key:SSProve.Word.word 256) : B.bytes =
+  E.to_bytes (f (E.from_bytes before) key)
+
 let realizes (limit:nat) (f:builder) : prop =
   forall (before:TLS.Types.bytes) (key:SSProve.Word.word 256).
     FStar.List.Tot.length before <= limit ==>
@@ -29,6 +32,13 @@ val length (before:B.bytes) (key:B.bytes)
 val correspondence (limit:nat) (f:builder{realizes limit f})
   (before:B.bytes{B.length before <= limit}) (key:C.secret)
   : Lemma (E.to_bytes (f (E.from_bytes before) (E.encode key)) == append before key)
+
+val serialized_correspondence (limit:nat) (f:builder{realizes limit f})
+  (before:B.bytes{B.length before <= limit}) (key:SSProve.Word.word 256) (wire:B.bytes)
+  : Lemma
+      (requires wire == W.serialize_handshake
+        (M.Finished (K.finished_verify_data (E.decode key) (C.sha256 before))))
+      (ensures B.append before wire == result f before key)
 
 // Quantifies over every 256-bit game output, not just the real handshake key.
 val preserves_hellos (limit:nat) (f:builder{realizes limit f})

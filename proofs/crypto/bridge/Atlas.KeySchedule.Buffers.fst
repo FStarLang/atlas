@@ -13,6 +13,15 @@ module P = TLS.Crypto
 module R = Atlas.KeySchedule.Primitives
 module D = Atlas.KeySchedule.Derivations
 module E = Atlas.KeySchedule.Encoding
+module F = Atlas.KeySchedule.Finished
+module V = Pulse.Lib.Vec
+module IM = TLS13.Impl.Messages
+module Ser = TLS13.Impl.Serializer.Handshake
+module K = TLS13.Keys
+module W = TLS13.Wire.Spec
+module M = TLS13.Messages
+module Sem = TLS13.Wire.Semantics
+module Seq = FStar.Seq
 
 // Verification harness: calls the actual implementation through its contracts.
 noextract
@@ -68,4 +77,55 @@ fn no_psk
   KS.server_handshake_traffic_secret handshake hello_hash server_handshake;
   KS.client_application_traffic_secret master finished_hash client_application;
   KS.server_application_traffic_secret master finished_hash server_application;
+}
+
+noextract
+fn finished
+  (limit:nat)
+  (#f:erased F.builder)
+  (#before:erased B.bytes)
+  (#key:erased (SSProve.Word.word 256))
+  (base:array U8.t)
+  (hash:array U8.t)
+  (verify:V.vec U8.t)
+  (wire:array U8.t)
+  requires
+    pts_to base (E.decode (Ghost.reveal key)) **
+    pts_to hash (C.sha256 (Ghost.reveal before)) **
+    V.pts_to verify 'old_verify **
+    pts_to wire 'old_wire **
+    pure (F.realizes limit (Ghost.reveal f) /\
+      B.length (Ghost.reveal before) <= limit /\
+      V.is_full_vec verify /\ V.length verify == 32 /\
+      B.length 'old_verify == 32 /\ B.length 'old_wire == 36)
+  ensures exists* wire_bytes.
+    pts_to base (E.decode (Ghost.reveal key)) **
+    pts_to hash (C.sha256 (Ghost.reveal before)) **
+    V.pts_to verify
+      (K.finished_verify_data (E.decode (Ghost.reveal key)) (C.sha256 (Ghost.reveal before))) **
+    pts_to wire wire_bytes **
+    pure (B.length wire_bytes == 36 /\
+      B.append (Ghost.reveal before) wire_bytes ==
+        F.result (Ghost.reveal f) (Ghost.reveal before) (Ghost.reveal key))
+{
+  V.to_array_pts_to verify;
+  KS.finished_verify_data base hash (V.vec_to_array verify);
+  V.to_vec_pts_to verify;
+  let lfin : IM.finished = { IM.finished_verify_data = verify };
+  let fin : erased TLS13.Wire.Generated.Finished.finished = Ghost.hide
+    (K.finished_verify_data (E.decode (Ghost.reveal key)) (C.sha256 (Ghost.reveal before)));
+  rewrite (V.pts_to verify (Ghost.reveal fin))
+    as (V.pts_to lfin.IM.finished_verify_data (Ghost.reveal fin));
+  fold (IM.is_valid_finished lfin (Ghost.reveal fin));
+  let _written = Ser.serialize_finished_handshake_poc #fin lfin wire 36sz;
+  with wire_bytes. assert (pts_to wire wire_bytes);
+  unfold (IM.is_valid_finished lfin (Ghost.reveal fin));
+  with verify_bytes. assert (V.pts_to lfin.IM.finished_verify_data verify_bytes);
+  rewrite (V.pts_to lfin.IM.finished_verify_data verify_bytes)
+    as (V.pts_to verify verify_bytes);
+  Seq.lemma_eq_elim verify_bytes (Sem.finished_verify_data (Ghost.reveal fin));
+  Seq.lemma_eq_elim wire_bytes (W.serialize_handshake (M.Finished (Ghost.reveal fin)));
+  F.serialized_correspondence limit (Ghost.reveal f) (Ghost.reveal before) (Ghost.reveal key) wire_bytes;
+  assert (pure (B.append (Ghost.reveal before) wire_bytes ==
+    F.result (Ghost.reveal f) (Ghost.reveal before) (Ghost.reveal key)));
 }

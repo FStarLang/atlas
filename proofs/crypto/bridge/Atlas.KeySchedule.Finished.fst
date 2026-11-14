@@ -40,6 +40,9 @@ let correspondence limit f before key =
   E.bytes_inverse before;
   E.decode_encode key
 
+let serialized_correspondence limit f before key wire =
+  E.bytes_inverse before
+
 let preserves_hellos limit f ch sh suffix key =
   let prefix = B.append (W.serialize_handshake (M.ClientHello ch))
     (W.serialize_handshake (M.ServerHello sh)) in
