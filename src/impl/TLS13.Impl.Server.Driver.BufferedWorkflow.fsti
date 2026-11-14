@@ -9,6 +9,7 @@ module B = TLS13.Bytes
 module CM = TLS13.Impl.ConnectionState.Model
 module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module RT = TLS13.Crypto.RandomTrace
@@ -25,6 +26,7 @@ type handshake_status =
   | HandshakeRandomFailed
   | HandshakeSelectionNotReady
   | HandshakeSentinelCollision
+  | HandshakeTransportFailed
 
 noeq type handshake_result = {
   handshake_status: handshake_status;
@@ -96,7 +98,7 @@ fn run_traced
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
       traced_handshake log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
         'history (SZ.v fuel) result.handshake_status 'st0 st1 **
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity
         buffered_after result.handshake_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
@@ -146,7 +148,7 @@ fn run
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d
         st1
         'certificate_chain

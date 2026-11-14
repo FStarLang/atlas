@@ -43,6 +43,16 @@ ensures after_write after d 'st 'certificate_chain 'credential_identity 'buffere
 }
 
 ghost
+fn resume (d:DS.buffered_driver) (complete:bool)
+requires after_write complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len ** pure complete
+ensures DS.buffered_driver_exactly d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len
+{
+  reindex d complete true;
+  unfold (after_write true d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+}
+
+ghost
 fn package_write (d:DS.buffered_driver) (complete:bool)
 requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
   'buffered 'buffered_len 'model 'received 'committed 'sent

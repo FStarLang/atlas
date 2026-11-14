@@ -14,6 +14,7 @@ module CS = TLS13.Spec.StateMachine
 module Crypto = TLS13.Crypto
 module CryptoSpec = TLS13.Crypto.Spec
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module BH = TLS13.Impl.Server.Driver.BufferedHandshake
 module BL = TLS13.Impl.Server.Driver.BufferedLocal
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
@@ -443,7 +444,7 @@ fn rec drive_handshake
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
       traced_handshake log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status 'st0 st1 **
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d
         st1
         'certificate_chain
@@ -465,6 +466,7 @@ fn rec drive_handshake
 {
   if (fuel = 0sz) {
     close_empty_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #'st0 (SZ.v fuel) HandshakeExhausted;
+    Interrupted.keep_live d true;
     ({
       handshake_status = HandshakeExhausted;
       handshake_pending_len = buffered_len;
@@ -478,6 +480,7 @@ fn rec drive_handshake
       assert (pure (
         'st0.CS.cs_model.CS.model_control == CS.ControlApplicationData));
       close_empty_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #'st0 (SZ.v fuel) HandshakeOk;
+      Interrupted.keep_live d true;
       ({
         handshake_status = HandshakeOk;
         handshake_pending_len = buffered_len;
@@ -486,6 +489,7 @@ fn rec drive_handshake
       let failed = snapshot.CR.snapshot_control_tag = 5uy;
       if failed {
         close_empty_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #'st0 (SZ.v fuel) HandshakeStepFailed;
+        Interrupted.keep_live d true;
         ({
           handshake_status = HandshakeStepFailed;
           handshake_pending_len = buffered_len;
@@ -552,11 +556,12 @@ fn rec drive_handshake
                       app_out
                       app_out_len;
                   with st_flight.
-                    assert (DS.buffered_driver_exactly d st_flight
+                    assert (Interrupted.after_write (flight <> BH.ServerFlightTransportFailed) d st_flight
                       'certificate_chain 'credential_identity 'buffered buffered_len);
                   payload_selection_source 'st0 st_flight material_bytes;
                   match flight {
                     BH.ServerFlightOk -> {
+                      Interrupted.resume d true;
                       let next_fuel = SZ.sub fuel 1sz;
                       assert (pure (SZ.v next_fuel < SZ.v fuel));
                       let result = drive_handshake #log
@@ -579,7 +584,16 @@ fn rec drive_handshake
                         (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
                       result
                     }
+                    BH.ServerFlightTransportFailed -> {
+                      close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                        #[Ghost.reveal draw] #'st0 #st_flight (SZ.v fuel) HandshakeTransportFailed;
+                      ({
+                        handshake_status = HandshakeTransportFailed;
+                        handshake_pending_len = buffered_len;
+                      })
+                    }
                     _ -> {
+                      Interrupted.reindex d (flight <> BH.ServerFlightTransportFailed) true;
                       close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight (SZ.v fuel) HandshakeStepFailed;
                       ({
@@ -605,11 +619,12 @@ fn rec drive_handshake
                       app_out
                       app_out_len;
                   with st_flight.
-                    assert (DS.buffered_driver_exactly d st_flight
+                    assert (Interrupted.after_write (flight <> BH.ServerFlightTransportFailed) d st_flight
                       'certificate_chain 'credential_identity 'buffered buffered_len);
                   payload_selection_source 'st0 st_flight material_bytes;
                   match flight {
                     BH.ServerFlightOk -> {
+                      Interrupted.resume d true;
                       let next_fuel = SZ.sub fuel 1sz;
                       assert (pure (SZ.v next_fuel < SZ.v fuel));
                       let result = drive_handshake #log
@@ -632,7 +647,16 @@ fn rec drive_handshake
                         (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
                       result
                     }
+                    BH.ServerFlightTransportFailed -> {
+                      close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                        #[Ghost.reveal draw] #'st0 #st_flight (SZ.v fuel) HandshakeTransportFailed;
+                      ({
+                        handshake_status = HandshakeTransportFailed;
+                        handshake_pending_len = buffered_len;
+                      })
+                    }
                     _ -> {
+                      Interrupted.reindex d (flight <> BH.ServerFlightTransportFailed) true;
                       close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight (SZ.v fuel) HandshakeStepFailed;
                       ({
@@ -645,6 +669,7 @@ fn rec drive_handshake
               } else {
                 close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                   #[Ghost.reveal draw] #'st0 #'st0 (SZ.v fuel) HandshakeSentinelCollision;
+                Interrupted.keep_live d true;
                 ({
                   handshake_status = HandshakeSentinelCollision;
                   handshake_pending_len = buffered_len;
@@ -653,6 +678,7 @@ fn rec drive_handshake
             } else {
               close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                 #[Ghost.reveal draw] #'st0 #'st0 (SZ.v fuel) HandshakeSelectionNotReady;
+              Interrupted.keep_live d true;
               ({
                 handshake_status = HandshakeSelectionNotReady;
                 handshake_pending_len = buffered_len;
@@ -661,6 +687,7 @@ fn rec drive_handshake
           } else {
             close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
               #[Ghost.reveal draw] #'st0 #'st0 (SZ.v fuel) HandshakeRandomFailed;
+            Interrupted.keep_live d true;
             ({
               handshake_status = HandshakeRandomFailed;
               handshake_pending_len = buffered_len;
@@ -677,10 +704,11 @@ fn rec drive_handshake
               app_out_len;
           summarize_local #log local;
           with st_local.
-            assert (DS.buffered_driver_exactly d st_local
+            assert (Interrupted.after_write (local <> BL.LocalTransportFailed) d st_local
               'certificate_chain 'credential_identity 'buffered buffered_len);
           match local {
             BL.LocalProcessed -> {
+              Interrupted.resume d true;
               unfold (local_source log 'credential_identity
                 (O.private_material d.DS.buffered_driver_credentials) 'history
                 'st0 st_local BL.LocalProcessed);
@@ -709,6 +737,7 @@ fn rec drive_handshake
               result
             }
             BL.LocalNotReady -> {
+              Interrupted.resume d true;
               unfold (local_source log 'credential_identity
                 (O.private_material d.DS.buffered_driver_credentials) 'history
                 'st0 st_local BL.LocalNotReady);
@@ -781,6 +810,7 @@ fn rec drive_handshake
                   close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                     #'st0 #st_network
                     (SZ.v fuel) HandshakeExhausted;
+                  Interrupted.keep_live d true;
                   ({
                     handshake_status = HandshakeExhausted;
                     handshake_pending_len =
@@ -792,6 +822,7 @@ fn rec drive_handshake
                   close_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                     #'st0 #st_network
                     (SZ.v fuel) HandshakeStepFailed;
+                  Interrupted.keep_live d true;
                   ({
                     handshake_status = HandshakeStepFailed;
                     handshake_pending_len =
@@ -800,7 +831,16 @@ fn rec drive_handshake
                 }
               }
             }
+            BL.LocalTransportFailed -> {
+              close_local_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
+                #'st0 #st_local BL.LocalTransportFailed (SZ.v fuel) HandshakeTransportFailed;
+              ({
+                handshake_status = HandshakeTransportFailed;
+                handshake_pending_len = buffered_len;
+              })
+            }
             _ -> {
+              Interrupted.reindex d (local <> BL.LocalTransportFailed) true;
               close_local_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #st_local local (SZ.v fuel) HandshakeStepFailed;
               ({
                 handshake_status = HandshakeStepFailed;
@@ -852,7 +892,7 @@ fn run_traced
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
       traced_handshake log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status 'st0 st1 **
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d
         st1
         'certificate_chain
@@ -873,6 +913,7 @@ fn run_traced
 {
   if (fuel = 0sz) {
     close_empty_draws #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #'st0 (SZ.v fuel) HandshakeExhausted;
+    Interrupted.keep_live d true;
     ({
       handshake_status = HandshakeExhausted;
       handshake_pending_len = buffered_len;
@@ -939,7 +980,7 @@ fn run
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity
         buffered_after result.handshake_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
@@ -960,7 +1001,7 @@ fn run
     app_out app_out_len buffered_len local_fuel fuel;
   with st1 buffered_after material_after network_out_bytes app_out_bytes.
     assert (
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity
         buffered_after result.handshake_pending_len **
       traced_handshake log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) [] (SZ.v fuel) result.handshake_status 'st0 st1 **

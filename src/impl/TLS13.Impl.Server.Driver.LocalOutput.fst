@@ -62,3 +62,14 @@ let lemma_zero_write_complete (resp:ST.server_response) (written:SZ.t)
         SZ.v written <= SZ.v resp.ST.network_out_len)
       (ensures SZ.eq written resp.ST.network_out_len)
   = ()
+
+let lemma_failed_empty
+  (st0 st1:CS.connection_state) (resp:ST.server_response)
+  (kind:ST.local_event_kind) (payload network_out app_out:B.bytes)
+  : Lemma
+      (requires ST.server_local_event_end_to_end_correct
+        st0 st1 resp kind payload network_out app_out)
+      (ensures resp.ST.status <> ST.StepOk ==> resp.ST.network_out_len == 0sz)
+  =
+  if resp.ST.status <> ST.StepOk then
+    assert (ST.unexpected_message_response st0 st1 resp network_out app_out)

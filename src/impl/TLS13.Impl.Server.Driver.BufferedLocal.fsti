@@ -7,6 +7,7 @@ open Pulse.Lib.Array.PtsTo
 
 module B = TLS13.Bytes
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module CS = TLS13.Spec.StateMachine
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
@@ -22,6 +23,7 @@ type local_status =
   | LocalStepFailed
   | LocalNotReady
   | LocalUnsupported
+  | LocalTransportFailed
 
 noeq type drain_result = {
   drain_last: local_status;
@@ -91,7 +93,7 @@ fn process_ready_empty_local_action_once_traced
     exists* st1 network_out_bytes app_out_bytes.
       traced_execution log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) 1 status **
-      DS.buffered_driver_exactly
+      Interrupted.after_write (status <> LocalTransportFailed)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -128,7 +130,7 @@ fn drain_ready_empty_local_actions_traced
     exists* st1 network_out_bytes app_out_bytes.
       traced_execution log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) result.drain_last **
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.drain_last <> LocalTransportFailed)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -165,7 +167,7 @@ fn process_ready_empty_local_action_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (status <> LocalTransportFailed)
         d
         st1
         'certificate_chain
@@ -206,7 +208,7 @@ fn drain_ready_empty_local_actions
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result.drain_last <> LocalTransportFailed)
         d
         st1
         'certificate_chain

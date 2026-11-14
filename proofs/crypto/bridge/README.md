@@ -17,7 +17,7 @@ retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
 prefix of a four-byte input and failed writes. The full bridge currently
 has not yet passed verification in all higher-level TLS callers that still
-assume complete writes, including the server's higher-level workflows/raw
+assume complete writes, including the server's top-level wrappers/raw
 local writers and the client application-data/close paths. Their ownership and failure propagation
 must be updated before transferring
 security to complete endpoint executions including failure.
@@ -47,7 +47,7 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining raw-write sites, higher-level server/application workflows, and
+The remaining raw-write sites, server top-level/application workflows, and
 final endpoint security transfer are not yet adapted.
 
 The client `Driver.Core` local-action drain and handshake workflows now retain
@@ -66,9 +66,16 @@ live/interrupted ownership. Its combined selection/derivation/send operations
 return `ServerFlightTransportFailed` on an incomplete write, without changing
 the protocol-produced state or credential provenance. `Driver.LocalOutput`
 proves that non-sending local operations, including shared-secret derivation,
-have zero-length writes. The complete buffered-handshake module verifies;
-propagation through `BufferedLocal`, `BufferedWorkflow`, and top-level cleanup
-is still pending.
+have zero-length writes.
+
+`BufferedLocal` and `BufferedWorkflow` also stop after incomplete writes, with
+explicit `LocalTransportFailed` and `HandshakeTransportFailed` outcomes.
+Their conditional ownership retains the exact physical prefix; their local
+execution journals, bounded entropy draws, selection provenance, and signing
+provenance remain intact. A transport failure does not fabricate a protocol
+error or discard a successfully executed local step. These complete modules
+verify together with `BufferedHandshake`. Server top-level cleanup integration
+and the raw-driver writers remain pending.
 
 From the Atlas root, after `./setup.sh`:
 
