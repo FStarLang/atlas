@@ -147,6 +147,60 @@ ensures
   }
 }
 
+ghost
+fn package_top (d:DS.top_server_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.top_server_driver_channel (Some channel) **
+  exactly (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len **
+  DS.top_server_driver_buffers d
+ensures exists* received sent.
+  top_after_write false d 'st 'certificate_chain 'credential_identity received sent
+{
+  unfold (exactly (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len);
+  with model received committed sent.
+    assert (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+      'credential_identity 'buffered 'buffered_len model received committed sent);
+  unfold (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len model received committed sent);
+  Seq.lemma_eq_elim (BT.pending model) 'buffered;
+  fold (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity (BT.pending model) 'buffered_len model received committed sent);
+  fold (top_indexed d 'st 'certificate_chain 'credential_identity received sent
+    channel model committed 'buffered_len);
+  fold (top_exactly d 'st 'certificate_chain 'credential_identity received sent);
+  fold (top_after_write false d 'st 'certificate_chain 'credential_identity received sent);
+}
+
+ghost
+fn keep_top_live (d:DS.top_server_driver) (complete:bool)
+requires DS.top_server_driver_connected
+  d 'st 'certificate_chain 'credential_identity 'received 'sent ** pure complete
+ensures top_after_write complete d 'st 'certificate_chain 'credential_identity 'received 'sent
+{
+  fold (top_after_write true d 'st 'certificate_chain 'credential_identity 'received 'sent);
+  rewrite (top_after_write true d 'st 'certificate_chain 'credential_identity 'received 'sent)
+    as (top_after_write complete d 'st 'certificate_chain 'credential_identity 'received 'sent);
+}
+
+ghost
+fn resume_top (d:DS.top_server_driver)
+requires top_after_write true d 'st 'certificate_chain 'credential_identity 'received 'sent
+ensures DS.top_server_driver_connected
+  d 'st 'certificate_chain 'credential_identity 'received 'sent
+{
+  unfold (top_after_write true d 'st 'certificate_chain 'credential_identity 'received 'sent);
+}
+
+ghost
+fn open_top_interrupted (d:DS.top_server_driver)
+requires top_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent
+ensures top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
+{
+  unfold (top_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent);
+}
+
 fn close (d:DS.top_server_driver)
 requires top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
 ensures

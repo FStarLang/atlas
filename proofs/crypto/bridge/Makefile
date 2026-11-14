@@ -19,6 +19,7 @@ FSTAR := SSPROVE_HOME="$(SSPROVE_HOME)" FSTAR_EXE="$(FSTAR_EXE)" bash ../tls/fst
 SOURCES := $(wildcard *.fst *.fsti) \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.Interrupted.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.Interrupted.fst \
+	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.BufferedAccept.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.BufferedTopHandshake.fst
 
 .depend: $(SOURCES) Makefile ../tls/fstar.sh

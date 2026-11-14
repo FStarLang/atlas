@@ -178,6 +178,46 @@ let top_exactly
     top_indexed d st certificate_chain credential_identity received sent
       channel model committed buffered_len
 
+noextract
+let top_after_write
+  (complete:bool)
+  (d:DS.top_server_driver)
+  (st:CS.connection_state)
+  (certificate_chain:B.bytes)
+  (credential_identity:CS.server_credential_identity)
+  (received sent:B.bytes)
+  : slprop =
+  if complete
+  then DS.top_server_driver_connected d st certificate_chain credential_identity received sent
+  else top_exactly d st certificate_chain credential_identity received sent
+
+ghost
+fn package_top (d:DS.top_server_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.top_server_driver_channel (Some channel) **
+  exactly (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len **
+  DS.top_server_driver_buffers d
+ensures exists* received sent.
+  top_after_write false d 'st 'certificate_chain 'credential_identity received sent
+
+ghost
+fn keep_top_live (d:DS.top_server_driver) (complete:bool)
+requires DS.top_server_driver_connected
+  d 'st 'certificate_chain 'credential_identity 'received 'sent ** pure complete
+ensures top_after_write complete d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+ghost
+fn resume_top (d:DS.top_server_driver)
+requires top_after_write true d 'st 'certificate_chain 'credential_identity 'received 'sent
+ensures DS.top_server_driver_connected
+  d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+ghost
+fn open_top_interrupted (d:DS.top_server_driver)
+requires top_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent
+ensures top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
+
 fn close (d:DS.top_server_driver)
 requires top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
 ensures

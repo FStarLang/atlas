@@ -8,6 +8,7 @@ module BW = TLS13.Impl.Server.Driver.BufferedWorkflow
 module CM = TLS13.Impl.ConnectionState.Model
 module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module SZ = FStar.SizeT
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
@@ -26,7 +27,7 @@ fn run_connected_traced
   returns status:BW.handshake_status
   ensures
     exists* st1 received1 sent1.
-      DS.top_server_driver_connected
+      Interrupted.top_after_write (status <> BW.HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity received1 sent1 **
       BW.traced_handshake log 'credential_identity
         (O.private_material d.DS.top_server_driver_credentials)
@@ -51,7 +52,7 @@ fn run_connected
   returns status:BW.handshake_status
   ensures
     exists* st1 received1 sent1.
-      DS.top_server_driver_connected
+      Interrupted.top_after_write (status <> BW.HandshakeTransportFailed)
         d
         st1
         'certificate_chain

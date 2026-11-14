@@ -13,6 +13,7 @@ module BW = TLS13.Impl.Server.Driver.BufferedWorkflow
 module CM = TLS13.Impl.ConnectionState.Model
 module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
 module U16 = FStar.UInt16
@@ -78,6 +79,7 @@ fn run
         BTH.run_connected d local_fuel network_fuel;
       match handshake {
         BW.HandshakeOk -> {
+          Interrupted.resume_top d;
           with st1 received1 sent1.
             assert (DS.top_server_driver_connected
               d
@@ -100,24 +102,37 @@ fn run
           BufferedAcceptOk
         }
         BW.HandshakeExhausted -> {
+          Interrupted.resume_top d;
           BTrans.close_transport_once d;
           BufferedAcceptExhausted
         }
         BW.HandshakeStepFailed -> {
+          Interrupted.resume_top d;
           BTrans.close_transport_once d;
           BufferedAcceptHandshakeFailed
         }
         BW.HandshakeRandomFailed -> {
+          Interrupted.resume_top d;
           BTrans.close_transport_once d;
           BufferedAcceptHandshakeFailed
         }
         BW.HandshakeSelectionNotReady -> {
+          Interrupted.resume_top d;
           BTrans.close_transport_once d;
           BufferedAcceptHandshakeFailed
         }
         BW.HandshakeSentinelCollision -> {
+          Interrupted.resume_top d;
           BTrans.close_transport_once d;
           BufferedAcceptHandshakeFailed
+        }
+        BW.HandshakeTransportFailed -> {
+          Interrupted.open_top_interrupted d;
+          Interrupted.close d;
+          with received sent.
+            assert (DS.top_server_driver_io_history_snapshot d received sent);
+          unfold (DS.top_server_driver_io_history_snapshot d received sent);
+          BufferedAcceptTransportFailed
         }
       }
     }

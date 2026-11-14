@@ -17,7 +17,7 @@ retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
 prefix of a four-byte input and failed writes. The full bridge currently
 has not yet passed verification in all higher-level TLS callers that still
-assume complete writes, including the server's top-level wrappers/raw
+assume complete writes, including the server's raw
 local writers and the client application-data/close paths. Their ownership and failure propagation
 must be updated before transferring
 security to complete endpoint executions including failure.
@@ -47,7 +47,7 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining raw-write sites, server top-level/application workflows, and
+The remaining raw-write sites, application workflows, and
 final endpoint security transfer are not yet adapted.
 
 The client `Driver.Core` local-action drain and handshake workflows now retain
@@ -74,8 +74,13 @@ Their conditional ownership retains the exact physical prefix; their local
 execution journals, bounded entropy draws, selection provenance, and signing
 provenance remain intact. A transport failure does not fabricate a protocol
 error or discard a successfully executed local step. These complete modules
-verify together with `BufferedHandshake`. Server top-level cleanup integration
-and the raw-driver writers remain pending.
+verify together with `BufferedHandshake`. `BufferedTopHandshake` now carries
+the interrupted ownership and complete entropy/signing trace to its caller.
+`BufferedAccept` closes that transport exactly once and reports
+`BufferedAcceptTransportFailed`; normal branches retain their existing
+behavior. Both wrappers and the interrupted-ownership implementation verify,
+and the bridge build explicitly includes the accept implementation.
+The raw-driver writers and application workflows remain pending.
 
 From the Atlas root, after `./setup.sh`:
 
