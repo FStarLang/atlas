@@ -90,8 +90,12 @@ to infer a suffix from list append. The legacy APIs use the same bodies and
 allocate/free only erased logs.
 `Client.Driver.BufferedNetwork.process_local_event_traced` preserves this
 same trace across actual channel writing and canonical-progress updates.
-Its response and wire-log guarantees are unchanged; the outer client action
-scheduler and recursive handshake loop still need the shared-log connection.
+Its response and wire-log guarantees are unchanged.
+`Client.Driver.Core.process_ready_internal_local_action_once_traced`
+connects the actual internal-action scheduler: processed actions retain their
+startup/unchanged-log classification, while no-op and external-payload choices
+leave the log untouched. The recursive client handshake and its authentication
+dispatch still need the shared-log connection.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns

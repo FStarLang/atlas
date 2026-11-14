@@ -46,6 +46,9 @@ module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module DS = TLS13.Impl.Client.Driver.State
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
+module HLocal = TLS13.Impl.Handle.Local
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -647,7 +650,20 @@ fn driver_copy_validated_peer_public_key
   copied_len
 }
 
-fn process_ready_internal_local_action_once
+#push-options "--z3rlimit 10"
+
+noextract
+let ready_action_trace
+  (history:RT.trace) (before after:CS.connection_state)
+  (result:ready_local_action_result) (final_history:RT.trace) : prop =
+  if result.ready_local_processed then
+    HLocal.local_event_trace history before after
+      result.ready_local_action.CT.next_local_kind result.ready_local_resp final_history
+  else
+    final_history == history
+
+fn process_ready_internal_local_action_once_traced
+  (#log:GR.ref RT.trace)
   (d:top_driver)
   (empty_payload:array U8.t)
   (network_out:array U8.t)
@@ -657,6 +673,7 @@ fn process_ready_internal_local_action_once
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires top_driver_exactly d 'st0 'buffered 'pending_len **
+          GR.pts_to log 'history **
           pts_to empty_payload 'empty_payload_bytes **
           pts_to network_out 'old_network_out **
           pts_to app_out 'old_app_out **
@@ -664,8 +681,10 @@ fn process_ready_internal_local_action_once
                 B.length 'old_network_out == SZ.v network_out_len /\
                 B.length 'old_app_out == SZ.v app_out_len)
   returns result: ready_local_action_result
-  ensures exists* st1 network_out_bytes app_out_bytes.
+  ensures exists* st1 network_out_bytes app_out_bytes final_history.
            top_driver_exactly d st1 'buffered 'pending_len **
+           GR.pts_to log final_history **
+           pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to app_out app_out_bytes **
@@ -822,7 +841,8 @@ fn process_ready_internal_local_action_once
           (Ghost.reveal 'buffered)
           (Ghost.reveal 'pending_len));
       let write_result =
-        BN.process_local_event
+        BN.process_local_event_traced
+          #log
           (top_driver_as_buffered d)
           action.CT.next_local_kind
           empty_payload
@@ -840,6 +860,9 @@ fn process_ready_internal_local_action_once
                 pts_to empty_payload 'empty_payload_bytes **
                 pts_to network_out network_out_bytes **
                 pts_to app_out app_out_bytes);
+      unfold (HLocal.traced_local_event log 'history 'st0 st1
+        action.CT.next_local_kind write_result.local_write_resp);
+      with final_history. assert (GR.pts_to log final_history);
       rewrite
         (top_buffered_driver_exactly
           (top_driver_as_buffered d)
@@ -888,6 +911,59 @@ fn process_ready_internal_local_action_once
     })
   }
 }
+
+fn process_ready_internal_local_action_once
+  (d:top_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (certificate_public_key_len:SZ.t)
+  (server_finished_payload_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires top_driver_exactly d 'st0 'buffered 'pending_len **
+          pts_to empty_payload 'empty_payload_bytes **
+          pts_to network_out 'old_network_out **
+          pts_to app_out 'old_app_out **
+          pure (B.length 'empty_payload_bytes == 0 /\
+                B.length 'old_network_out == SZ.v network_out_len /\
+                B.length 'old_app_out == SZ.v app_out_len)
+  returns result: ready_local_action_result
+  ensures exists* st1 network_out_bytes app_out_bytes.
+           top_driver_exactly d st1 'buffered 'pending_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out network_out_bytes **
+           pts_to app_out app_out_bytes **
+           pure (B.length network_out_bytes == SZ.v network_out_len /\
+                 B.length app_out_bytes == SZ.v app_out_len /\
+                 C.next_local_action_sound
+                   'st0 network_out_len certificate_public_key_len
+                   server_finished_payload_len result.ready_local_action /\
+                 (result.ready_local_processed ==>
+                  result.ready_local_action.CT.next_local_ready == true /\
+                  CT.local_event_end_to_end_correct 'st0 st1
+                    result.ready_local_resp result.ready_local_action.CT.next_local_kind
+                    (Ghost.reveal 'empty_payload_bytes) network_out_bytes app_out_bytes /\
+                  (result.ready_local_resp.CT.status == CT.StepOk ==>
+                   SZ.v result.ready_local_written <=
+                   SZ.v result.ready_local_resp.CT.network_out_len) /\
+                  True) /\
+                 (result.ready_local_processed \/
+                  result.ready_local_written == 0sz) /\
+                 st1.CS.cs_model.CS.model_config ==
+                   'st0.CS.cs_model.CS.model_config /\
+                 (result.ready_local_processed == false ==> st1 == 'st0))
+{
+  let log = GR.alloc #RT.trace [];
+  let result = process_ready_internal_local_action_once_traced #log d
+    empty_payload network_out network_out_len certificate_public_key_len
+    server_finished_payload_len app_out app_out_len;
+  with final_history. assert (GR.pts_to log final_history);
+  GR.free log;
+  result
+}
+
+#pop-options
 
 let lemma_ready_local_action_progress
   (st0 st1:CS.connection_state)
