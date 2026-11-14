@@ -41,6 +41,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.ClientEntropy` | The actual TCP connection harness retains complete successful startup draw-group provenance. Reachable X25519 checkpoints identify the advertised share and shared secret computed from the recorded client seed. The configured initial state has no prior start. |
 | `Atlas.KeySchedule.ServerEntropy` | Whole-server-run provenance identifies the actual successful 128-byte event supplying the selected random and seed; reachable X25519 checkpoints identify their public share and shared secret. The server initial state has no prior selection. |
+| `Atlas.KeySchedule.Signing` | A total realization of checked P-256 signing on 130-byte CertificateVerify inputs, an actual Pulse signing harness, and one-call observation equivalence and normalization under the conditional RNG law. Retains capacity and signing failures; not a whole-endpoint refinement. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 | `Atlas.KeySchedule.Checkpoints` | Accepted ClientHello parsing and supported ServerHello mode/share give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 | `Atlas.KeySchedule.ServerHello` | Atlas's actual send-path witness and resulting stored ServerHello have the no-PSK/SHA-256/X25519 profile and parse back correctly, under the existing sentinel/size/suite guards. |
@@ -184,6 +185,16 @@ distribution. The legacy signing API and server authentication caller preserve
 their existing contracts by explicitly forgetting the stronger trace predicate.
 Propagating this functional result through authentication state updates and
 public endpoint observations remains unfinished.
+`Signing.concrete` constructs an agreeing total callback on 130-byte
+CertificateVerify inputs and 32-byte nonces using proof-only finite tables.
+Its `sign` harness calls the actual public traced signer and identifies its
+optional output with this callback on the recorded event. `run_refines` and
+`run_normalized` give the corresponding no-call/one-call interpretation its
+conditional ideal-RNG observation law and total probability mass. Rejection
+remains `None`; successful signing is not obtained by conditioning away failed
+nonces or verifier failures. These are per-operation results, not a
+probabilistic interpretation of the complete authentication dispatcher or TCP
+endpoint.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
 and state update. Its `StepOk` response is equivalent to the signer returning
