@@ -454,7 +454,17 @@ writes reach the final logical sent history even when the protocol rejects.
 snapshot and entropy suffix. Its Pulse composition helper retains the final
 snapshot, proves the processed prefix reaches the intermediate logical history,
 and joins both journals without assuming a whole-execution correspondence.
-This mixed journal is not yet returned by the actual outer handshake loop.
+The actual bounded server workflow now retains this mixed journal, with at most
+twice its outer fuel in entries. Startup, network processing, and stopped
+refreshes are recorded at their real call sites. Local journals and both
+ServerHello flight observations are retained rather than discarded. The
+connected traced entrypoint exports the same journal using the driver's stable
+TCP-history reference. Its entropy projection is exactly the suffix in the
+existing RNG log, and transport failure is equivalent to an incomplete write.
+Snapshots witness physical histories at the recorded operations; they do not
+assert equality with an arbitrary later current channel history. Relating the
+complete endpoint's returned observations to a total public controller remains
+necessary before applying the probabilistic security theorem.
 `Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual
 handshake loop, including its refreshed 128-byte material, signing, and network
 processing. Its draw count is bounded by outer fuel. Every failed draw is

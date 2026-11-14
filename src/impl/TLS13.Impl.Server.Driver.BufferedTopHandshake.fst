@@ -18,6 +18,7 @@ module V = Pulse.Lib.Vec
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module O = TLS13.Impl.ServerCredentials
+module HTO = TLS13.Impl.Server.HandshakeTrace.Output
 
 fn run_connected_traced
   (#log:GR.ref RT.trace)
@@ -44,7 +45,7 @@ fn run_connected_traced
         'credential_identity
         received1
         sent1 **
-      BW.traced_handshake log 'credential_identity
+      BW.traced_handshake d.DS.top_server_driver_tcp_history log 'credential_identity
         (O.private_material d.DS.top_server_driver_credentials)
         'history (SZ.v network_fuel) status 'st0 st1 **
       pure (
@@ -296,10 +297,13 @@ fn run_connected
   with st1 received1 sent1.
     assert (Interrupted.top_after_write (status <> BW.HandshakeTransportFailed)
       d st1 'certificate_chain 'credential_identity received1 sent1);
-  unfold (BW.traced_handshake log 'credential_identity
+  unfold (BW.traced_handshake d.DS.top_server_driver_tcp_history log 'credential_identity
     (O.private_material d.DS.top_server_driver_credentials)
     [] (SZ.v network_fuel) status 'st0 st1);
   with draws. assert (GR.pts_to log (FStar.List.Tot.append [] draws));
+  unfold (HTO.outputs d.DS.top_server_driver_tcp_history 'st0 st1 'credential_identity
+    (O.private_material d.DS.top_server_driver_credentials) (2 * SZ.v network_fuel)
+    (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws);
   GR.free log;
   status
 }

@@ -29,7 +29,7 @@ fn run_connected_traced
     exists* st1 received1 sent1.
       Interrupted.top_after_write (status <> BW.HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity received1 sent1 **
-      BW.traced_handshake log 'credential_identity
+      BW.traced_handshake d.DS.top_server_driver_tcp_history log 'credential_identity
         (O.private_material d.DS.top_server_driver_credentials)
         'history (SZ.v network_fuel) status 'st0 st1 **
       pure (

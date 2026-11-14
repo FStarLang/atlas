@@ -18,6 +18,9 @@ module List = FStar.List.Tot
 module BH = TLS13.Impl.Server.Driver.BufferedHandshake
 module SigTrace = TLS13.Impl.Server.SignatureTrace
 module O = TLS13.Impl.ServerCredentials
+module CI = Common.ChannelImplementation
+module MR = Pulse.Lib.MonotonicGhostRef
+module HTO = TLS13.Impl.Server.HandshakeTrace.Output
 
 type handshake_status =
   | HandshakeOk
@@ -55,12 +58,14 @@ let selection_source
     BH.selected_material_from_payload after material)
 
 let traced_handshake
-  (log:GR.ref RT.trace) (identity secret:B.bytes)
+  (hist:MR.mref CI.io_history_preorder) (log:GR.ref RT.trace) (identity secret:B.bytes)
   (history:RT.trace) (fuel:nat) (last:handshake_status)
   (before after:CS.connection_state)
   : slprop =
   exists* draws.
     GR.pts_to log (List.append history draws) **
+    HTO.outputs hist before after identity secret (2 * fuel)
+      (last = HandshakeTransportFailed) (last = HandshakeOk) draws **
     pure (bounded_draws fuel last draws /\ selection_source before after draws /\
       SigTrace.source identity secret before after draws)
 
@@ -96,7 +101,7 @@ fn run_traced
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      traced_handshake log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+      traced_handshake d.DS.buffered_driver_tcp_history log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
         'history (SZ.v fuel) result.handshake_status 'st0 st1 **
       Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity
