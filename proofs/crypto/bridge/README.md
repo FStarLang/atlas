@@ -79,8 +79,13 @@ Failure preserves the original connection state and records no calls exactly
 when that readiness condition is false; otherwise it records the complete
 attempt with at least one failed draw. The legacy entrypoint
 uses this same body with an allocated/freed ghost log, preserving its API.
-The remaining endpoint drivers do not yet thread a shared trace through
-initialization, server refresh, and signing.
+`BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
+actual server initializer. It records exactly one 128-byte call and returns
+a driver exactly when that event succeeds, retaining the original credential
+and initial-state guarantees. Its legacy wrapper allocates/frees only a ghost
+log. This initial draw must remain in the trace even when the driver later
+discards its material and refreshes it. The endpoint drivers do not yet thread
+one shared trace through initialization, server refresh, and signing.
 
 `RandomTrace.per_call` states the external conditional law for one RNG call
 given its complete prior entropy history. Successful bytes are uniform and

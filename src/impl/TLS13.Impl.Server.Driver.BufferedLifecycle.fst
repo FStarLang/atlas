@@ -12,7 +12,6 @@ module CI = Common.ChannelImplementation
 module CR = TLS13.Impl.ConnectionState.Repr
 module CS = TLS13.Spec.StateMachine
 module CTypes = TLS13.Impl.CanonicalTypes
-module Crypto = TLS13.Crypto
 module DS = TLS13.Impl.Server.Driver.State
 module ES = TLS13.Spec.Endpoint.Server
 module IM = TLS13.Impl.Messages
@@ -26,6 +25,9 @@ module Seq = FStar.Seq
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module L = FStar.List.Tot
 
 inline_for_extraction
 fn free_top_server_driver_buffers
@@ -44,12 +46,14 @@ fn free_top_server_driver_buffers
   V.free d.top_server_driver_local_app_out
 }
 
-fn new_server_with_credentials
+fn new_server_with_credentials_traced
+  (#log:GR.ref RT.trace)
   (credentials:O.server_credentials)
   (certificate_chain:array U8.t)
   (certificate_chain_len:SZ.t)
   (#supported_profile_provider:erased SP.server_supported_profile_provider)
   requires
+    GR.pts_to log 'history **
     (exists* credential_identity.
       O.is_server_credentials
         credentials
@@ -61,7 +65,9 @@ fn new_server_with_credentials
       B.length 'certificate_chain_bytes <=
         Bounds.max_server_certificate_chain_len)
   returns result:option DS.top_server_driver
-  ensures
+  ensures exists* (event:RT.event).
+    GR.pts_to log (L.append (Ghost.reveal 'history) [event]) **
+    pure (event.RT.width == 128 /\ Some? event.RT.value == Some? result) **
     pts_to certificate_chain 'certificate_chain_bytes **
     (exists* credential_identity.
       O.is_server_credentials
@@ -96,7 +102,7 @@ fn new_server_with_credentials
   let material = V.alloc 0uy DS.driver_material_capacity;
   V.to_array_pts_to material;
   let material_ok =
-    Crypto.random_bytes
+    RT.random_bytes #log
       (V.vec_to_array material)
       DS.driver_material_capacity;
   with material_seed.
@@ -305,6 +311,65 @@ fn new_server_with_credentials
       (Ghost.reveal 'certificate_chain_bytes)
       credential_identity);
     Some d
+  }
+}
+
+fn new_server_with_credentials
+  (credentials:O.server_credentials)
+  (certificate_chain:array U8.t)
+  (certificate_chain_len:SZ.t)
+  (#supported_profile_provider:erased SP.server_supported_profile_provider)
+  requires
+    (exists* credential_identity.
+      O.is_server_credentials
+        credentials
+        (Ghost.reveal 'certificate_chain_bytes)
+        credential_identity) **
+    pts_to certificate_chain 'certificate_chain_bytes **
+    pure (
+      B.length 'certificate_chain_bytes == SZ.v certificate_chain_len /\
+      B.length 'certificate_chain_bytes <=
+        Bounds.max_server_certificate_chain_len)
+  returns result:option DS.top_server_driver
+  ensures
+    pts_to certificate_chain 'certificate_chain_bytes **
+    (exists* credential_identity.
+      O.is_server_credentials
+        credentials
+        (Ghost.reveal 'certificate_chain_bytes)
+        credential_identity **
+      (match result with
+       | Some d ->
+         DS.top_server_driver_live
+           d
+           (CR.server_initial_state
+             (Ghost.reveal 'certificate_chain_bytes)
+             credential_identity)
+           (Ghost.reveal 'certificate_chain_bytes)
+           credential_identity **
+         pure (
+           ST.server_state_correct
+             (CR.server_initial_state
+               (Ghost.reveal 'certificate_chain_bytes)
+               credential_identity) /\
+           ST.server_end_to_end_invariant
+             (CR.server_initial_state
+               (Ghost.reveal 'certificate_chain_bytes)
+               credential_identity))
+       | None -> emp))
+{
+  let log = GR.alloc ([] <: RT.trace);
+  let result = new_server_with_credentials_traced #log
+    credentials certificate_chain certificate_chain_len #supported_profile_provider;
+  match result {
+    Some d -> {
+      GR.free log;
+      Some d
+    }
+    None -> {
+      GR.free log;
+      None
+    }
   }
 }
 

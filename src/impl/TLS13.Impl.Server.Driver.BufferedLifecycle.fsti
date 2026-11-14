@@ -15,6 +15,57 @@ module SP = TLS13.Impl.Server.CanonicalProtocol
 module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module L = FStar.List.Tot
+
+fn new_server_with_credentials_traced
+  (#log:GR.ref RT.trace)
+  (credentials:O.server_credentials)
+  (certificate_chain:array U8.t)
+  (certificate_chain_len:SZ.t)
+  (#supported_profile_provider:erased SP.server_supported_profile_provider)
+  requires
+    GR.pts_to log 'history **
+    (exists* credential_identity.
+      O.is_server_credentials
+        credentials
+        (Ghost.reveal 'certificate_chain_bytes)
+        credential_identity) **
+    pts_to certificate_chain 'certificate_chain_bytes **
+    pure (
+      B.length 'certificate_chain_bytes == SZ.v certificate_chain_len /\
+      B.length 'certificate_chain_bytes <=
+        Bounds.max_server_certificate_chain_len)
+  returns result:option DS.top_server_driver
+  ensures exists* (event:RT.event).
+    GR.pts_to log (L.append (Ghost.reveal 'history) [event]) **
+    pure (event.RT.width == 128 /\ Some? event.RT.value == Some? result) **
+    pts_to certificate_chain 'certificate_chain_bytes **
+    (exists* credential_identity.
+      O.is_server_credentials
+        credentials
+        (Ghost.reveal 'certificate_chain_bytes)
+        credential_identity **
+      (match result with
+       | Some d ->
+         DS.top_server_driver_live
+           d
+           (CR.server_initial_state
+             (Ghost.reveal 'certificate_chain_bytes)
+             credential_identity)
+           (Ghost.reveal 'certificate_chain_bytes)
+           credential_identity **
+         pure (
+           ST.server_state_correct
+             (CR.server_initial_state
+               (Ghost.reveal 'certificate_chain_bytes)
+               credential_identity) /\
+           ST.server_end_to_end_invariant
+             (CR.server_initial_state
+               (Ghost.reveal 'certificate_chain_bytes)
+               credential_identity))
+       | None -> emp))
 
 fn new_server_with_credentials
   (credentials:O.server_credentials)
