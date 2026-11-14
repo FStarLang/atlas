@@ -18,6 +18,9 @@ module GR = Pulse.Lib.GhostReference
 module L = FStar.List.Tot
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
+module CS = TLS13.Spec.StateMachine
+module GCV = TLS13.Wire.Generated.CertificateVerify
+module SigTrace = TLS13.Impl.Server.SignatureTrace
 
 type message = B.bytes_of_len 130
 type nonce = B.bytes_of_len 32
@@ -55,6 +58,24 @@ val execution_refines (chain secret:B.bytes) (f:functions)
       (requires realizes chain secret f /\
         P.execution chain secret message capacity result draws)
       (ensures execution f message capacity result draws)
+
+let stored_execution (f:functions) (after:CS.connection_state)
+  (cv:GCV.certificateVerify) (draws:RT.trace) : prop =
+  cv.GCV.algorithm == T.Ecdsa_secp256r1_sha256 /\
+  exists (input:message) (randomness:nonce) (prefix suffix:RT.trace).
+    after.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input ==
+      Some input /\
+    f.sign input randomness == Some cv.GCV.signature /\
+    draws == L.append prefix ({ RT.width=32; RT.value=Some randomness } :: suffix)
+
+val stored_refines (identity secret:B.bytes) (f:functions)
+  (before after:CS.connection_state) (cv:GCV.certificateVerify) (draws:RT.trace)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        realizes identity secret f /\ SigTrace.source identity secret before after draws /\
+        before.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == None /\
+        after.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == Some cv)
+      (ensures stored_execution f after cv draws)
 
 let run (rng:R.source) (history:RT.trace) (f:functions)
   (message:message) (capacity:nat) : D.dist (option B.bytes) =

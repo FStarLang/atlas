@@ -23,6 +23,15 @@ module F = Atlas.KeySchedule.Finite
 module Entropy = Atlas.KeySchedule.Entropy
 module Seq = FStar.Seq
 module CL = TLS13.ConnectionLog
+module CS = TLS13.Spec.StateMachine
+module GCV = TLS13.Wire.Generated.CertificateVerify
+module SigTrace = TLS13.Impl.Server.SignatureTrace
+module LT = TLS13.Impl.Server.LocalTrace
+module S = TLS13.Impl.Server
+module SA = TLS13.Impl.Server.Auth
+module Tr = TLS13.Transcript
+module CVR = TLS13.Wire.Spec.Reveal.CertificateVerify
+module ID = FStar.IndefiniteDescription
 
 #set-options "--z3rlimit 10 --fuel 2 --ifuel 1"
 
@@ -43,6 +52,68 @@ let execution_refines chain secret f message capacity result draws =
   else match draws with
     | [event] -> (match event.RT.value with | None -> () | Some _ -> ())
     | _ -> ()
+
+private let input_length (before:CS.connection_state)
+  : Lemma (B.length (SA.signing_input before) == 130) =
+  let hash = Tr.hash before.CS.cs_model.CS.model_handshake.CS.hs_transcript in
+  CVR.lemma_serialize_server_certificate_verify_input_bytes hash;
+  CVR.lemma_serialize_server_certificate_verify_input_reveal hash
+
+private let successful_nonce (identity secret input signature:B.bytes) (draws:RT.trace)
+  : Lemma
+      (requires P.execution identity secret input 4096 (Some signature) draws)
+      (ensures exists (randomness:nonce).
+        draws == [{ RT.width=32; RT.value=Some randomness }] /\
+        P.sign identity secret input randomness == Some signature)
+=
+  match draws with
+  | [event] -> (match event.RT.value with | None -> () | Some _ -> ())
+  | _ -> ()
+
+private let origin_refines (identity secret:B.bytes) (f:functions)
+  (after:CS.connection_state) (cv:GCV.certificateVerify) (draws:RT.trace)
+  (origin:SigTrace.origin)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        realizes identity secret f /\ SigTrace.establishes identity secret after draws origin /\
+        after.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == Some cv)
+      (ensures stored_execution f after cv draws)
+=
+  let step = origin.SigTrace.operation in
+  let input = SA.signing_input step.LT.before in
+  assert (S.local_transition_draws step.LT.before step.LT.after identity secret
+    step.LT.kind step.LT.response step.LT.entropy);
+  assert (exists (len:SZ.t) (output:B.bytes).
+    O.signing_execution identity secret input 4096 output (Some len) step.LT.entropy /\
+    SA.signing_state step.LT.before step.LT.after identity output (Some len));
+  let len = ID.indefinite_description_ghost SZ.t
+    (fun len -> exists (output:B.bytes).
+      O.signing_execution identity secret input 4096 output (Some len) step.LT.entropy /\
+      SA.signing_state step.LT.before step.LT.after identity output (Some len)) in
+  let output = ID.indefinite_description_ghost B.bytes
+    (fun output ->
+      O.signing_execution identity secret input 4096 output (Some len) step.LT.entropy /\
+      SA.signing_state step.LT.before step.LT.after identity output (Some len)) in
+  assert (step.LT.after.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == Some cv);
+  assert (cv.GCV.algorithm == C.credential_signature_scheme identity /\
+    cv.GCV.signature == CL.raw_slice output 0 (SZ.v len) /\
+    step.LT.after.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input ==
+      Some input);
+  input_length step.LT.before;
+  successful_nonce identity secret input cv.GCV.signature step.LT.entropy;
+  let randomness = ID.indefinite_description_ghost nonce
+    (fun randomness ->
+      step.LT.entropy == [{ RT.width=32; RT.value=Some randomness }] /\
+      P.sign identity secret input randomness == Some cv.GCV.signature) in
+  assert (f.sign input randomness == Some cv.GCV.signature);
+  assert (draws == L.append origin.SigTrace.prefix
+    ({ RT.width=32; RT.value=Some randomness } :: origin.SigTrace.suffix))
+
+let stored_refines identity secret f before after cv draws =
+  assert (SigTrace.recorded identity secret after draws);
+  let origin = ID.indefinite_description_ghost SigTrace.origin
+    (SigTrace.establishes identity secret after draws) in
+  origin_refines identity secret f after cv draws origin
 
 private let run_unfold (rng:R.source) (history:RT.trace) (f:functions)
   (message:message) (capacity:nat) (test:option B.bytes -> Tot real)

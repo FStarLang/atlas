@@ -194,6 +194,14 @@ remains `None`; successful signing is not obtained by conditioning away failed
 nonces or verifier failures. These are per-operation results, not a
 probabilistic interpretation of the complete authentication dispatcher or TCP
 endpoint.
+`Signing.stored_refines` connects the whole server's signature-source contract
+to the same finite signing realization. If CertificateVerify was absent at
+entry and is present later under a P-256 credential, the final stored signature
+is exactly the callback's successful output for the stored 130-byte input and
+an actual successful 32-byte nonce event. Explicit prefix/suffix witnesses
+locate that event in the run's entropy suffix. This also applies when the run
+fails after signing. It does not infer uniformity of a retrospectively selected
+successful nonce, or remove failed attempts from the execution distribution.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
 and state update. Its functional trace names the exact CertificateVerify input
