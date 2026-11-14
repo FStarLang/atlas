@@ -6,7 +6,7 @@ Pulse key-schedule contracts to the real computations of the
 SHA-256, and a 32-byte accepted shared secret**, including the X25519 profile.
 It does not prove a probabilistic refinement of the Atlas state machine.
 
-**Transport integration in progress:** `common/Common.TCP.fsti` now gives
+**Bounded transport contracts:** `common/Common.TCP.fsti` now gives
 bounded counts and exact physical prefixes for both `read_full` and `write`,
 matching short transfers from `c_stubs/common_tcp_custard.c`.
 `Common.BufferedTCP.write` also exposes the bounded count.
@@ -17,9 +17,19 @@ retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
 prefix of a four-byte input and failed writes. The affected TLS writers now
 verify with bounded counts, including the server's legacy raw local writers.
-Full bridge integration and extracted endpoint regressions must still be
-rerun before transferring security to complete endpoint executions including
-failure.
+Complete bridge verification, the three exposure regressions, the root
+implementation build, extracted key-schedule bindings, and Atlas loopback
+regressions pass with these contracts. This repairs the transport prerequisite;
+it does not establish the remaining probabilistic endpoint correspondence.
+
+`make test-atlas-loopback` retains the successful application/KeyUpdate
+exchange and adds twelve short-write cases: application sends, KeyUpdates,
+and close-notify, on each endpoint, with zero-byte and one-byte prefixes.
+A linker wrapper sends the prefix through the real C transport and injects
+the short count at the extracted driver's external boundary. The tests
+require failure, exactly one close, rejection of subsequent sends, and no
+further reads or writes; the peer must not accept a truncated record.
+These complement the actual EOF/error tests in `make test-tcp-io`.
 
 The generic sample driver now accepts bounded write counts from its endpoint
 hooks, stops with `DriverRunTransportFailed` on a short write, and retains the

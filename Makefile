@@ -1548,6 +1548,8 @@ test/test_atlas_loopback: \
 	  c_stubs/common_tcp_stubs.c \
 	  test/unit/test_atlas_loopback.c \
 	  $(HACL_RANDOM_SOURCES) \
+	  -Wl,--wrap=Common_TCP_read,--wrap=Common_TCP_read_full \
+	  -Wl,--wrap=Common_TCP_write,--wrap=Common_TCP_close \
 	  $(LDFLAGS_COMMON) -o $@
 
 test-atlas-loopback: test/test_atlas_loopback \

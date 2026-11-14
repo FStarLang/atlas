@@ -28,6 +28,7 @@
 
 #include "tls13_client_driver.h"
 #include "tls13_server_driver.h"
+#include "common_tcp_custard.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -52,6 +53,77 @@
 #define SERVER_KEY_UPDATE_ROUNDS 4u
 
 static const uint8_t k_ping[] = {'p', 'i', 'n', 'g'};
+
+enum write_fault { NO_WRITE_FAULT, APPLICATION_WRITE, KEY_UPDATE_WRITE, CLOSE_WRITE };
+
+static bool fault_armed;
+static size_t fault_prefix;
+static size_t fault_written;
+static unsigned fault_writes;
+static unsigned fault_closes;
+
+size_t __real_Common_TCP_read(Common_TCP_channel ch, uint8_t *out, size_t len);
+size_t __real_Common_TCP_read_full(Common_TCP_channel ch, uint8_t *out, size_t len);
+size_t __real_Common_TCP_write(Common_TCP_channel ch, uint8_t *buf, size_t len);
+void __real_Common_TCP_close(Common_TCP_channel ch);
+
+static void unexpected_io(const char *operation) {
+  fprintf(stderr, "atlas short write: unexpected %s after arming fault\n", operation);
+  _exit(1);
+}
+
+size_t __wrap_Common_TCP_read(Common_TCP_channel ch, uint8_t *out, size_t len) {
+  if (fault_armed) {
+    unexpected_io("read");
+  }
+  return __real_Common_TCP_read(ch, out, len);
+}
+
+size_t __wrap_Common_TCP_read_full(Common_TCP_channel ch, uint8_t *out, size_t len) {
+  if (fault_armed) {
+    unexpected_io("read_full");
+  }
+  return __real_Common_TCP_read_full(ch, out, len);
+}
+
+size_t __wrap_Common_TCP_write(Common_TCP_channel ch, uint8_t *buf, size_t len) {
+  if (!fault_armed) {
+    return __real_Common_TCP_write(ch, buf, len);
+  }
+  if (++fault_writes != 1u || len <= fault_prefix) {
+    unexpected_io("additional or non-short write");
+  }
+  /* Deliver the prefix through the real transport, then inject a short count
+     at the external boundary consumed by the extracted Pulse driver. */
+  fault_written = __real_Common_TCP_write(ch, buf, fault_prefix);
+  return fault_written;
+}
+
+void __wrap_Common_TCP_close(Common_TCP_channel ch) {
+  if (fault_armed && ++fault_closes != 1u) {
+    unexpected_io("second close");
+  }
+  __real_Common_TCP_close(ch);
+}
+
+static void arm_write_fault(size_t prefix) {
+  fault_prefix = prefix;
+  fault_written = 0u;
+  fault_writes = 0u;
+  fault_closes = 0u;
+  fault_armed = true;
+}
+
+static int check_write_failure(int status) {
+  if (status == 0 || fault_writes != 1u || fault_written != fault_prefix ||
+      fault_closes != 1u) {
+    fprintf(stderr,
+            "atlas short write: status=%d writes=%u bytes=%zu/%zu closes=%u\n",
+            status, fault_writes, fault_written, fault_prefix, fault_closes);
+    return 1;
+  }
+  return 0;
+}
 
 static int read_file(const char *path, uint8_t **out, size_t *out_len) {
   FILE *f = fopen(path, "rb");
@@ -126,7 +198,10 @@ static int run_atlas_server(
     const uint8_t *certificate_chain,
     size_t certificate_chain_len,
     const uint8_t *private_key,
-    size_t private_key_len) {
+    size_t private_key_len,
+    enum write_fault fault,
+    bool peer_fault,
+    size_t prefix) {
   alarm(30);
   tls13_server_driver *server = NULL;
   uint8_t received[TLS13_SERVER_DRIVER_RECEIVE_BUFFER_SIZE] = {0};
@@ -168,6 +243,31 @@ static int run_atlas_server(
     }
   }
 
+  if (fault != NO_WRITE_FAULT) {
+    arm_write_fault(prefix);
+    int status = fault == APPLICATION_WRITE
+        ? tls13_server_driver_send_application_data(server, k_ping, sizeof k_ping)
+        : fault == KEY_UPDATE_WRITE
+        ? tls13_server_driver_send_key_update(server, true)
+        : tls13_server_driver_close(server, true);
+    rc = check_write_failure(status);
+    if (tls13_server_driver_send_key_update(server, true) == 0) {
+      fprintf(stderr, "atlas short write: server remained writable\n");
+      rc = 1;
+    }
+    goto done;
+  }
+  if (peer_fault) {
+    size_t received_len = 0;
+    if (tls13_server_driver_receive_application_data(
+            server, received, sizeof received, &received_len) == 0 ||
+        received_len != 0u) {
+      fprintf(stderr, "atlas short write: server accepted a truncated record\n");
+      goto done;
+    }
+    rc = 0;
+    goto done;
+  }
   if (tls13_server_driver_close(server, true) != 0) {
     fprintf(stderr, "atlas loopback: server close failed\n");
     goto failed;
@@ -187,7 +287,10 @@ done:
 static int run_atlas_client(
     uint16_t port,
     const uint8_t *trust_anchor,
-    size_t trust_anchor_len) {
+    size_t trust_anchor_len,
+    enum write_fault fault,
+    bool peer_fault,
+    size_t prefix) {
   alarm(30);
   tls13_client_driver *client = NULL;
   uint8_t received[TLS13_CLIENT_DRIVER_RECEIVE_BUFFER_SIZE] = {0};
@@ -241,6 +344,31 @@ static int run_atlas_client(
     }
   }
 
+  if (fault != NO_WRITE_FAULT) {
+    arm_write_fault(prefix);
+    int status = fault == APPLICATION_WRITE
+        ? tls13_client_driver_send_application_data(client, k_ping, sizeof k_ping)
+        : fault == KEY_UPDATE_WRITE
+        ? tls13_client_driver_send_key_update(client, true)
+        : tls13_client_driver_close(client, true);
+    rc = check_write_failure(status);
+    if (tls13_client_driver_send_key_update(client, true) == 0) {
+      fprintf(stderr, "atlas short write: client remained writable\n");
+      rc = 1;
+    }
+    goto done;
+  }
+  if (peer_fault) {
+    size_t received_len = 0;
+    if (tls13_client_driver_receive_application_data(
+            client, received, sizeof received, &received_len) == 0 ||
+        received_len != 0u) {
+      fprintf(stderr, "atlas short write: client accepted a truncated record\n");
+      goto done;
+    }
+    rc = 0;
+    goto done;
+  }
   if (tls13_client_driver_close(client, true) != 0) {
     fprintf(stderr, "atlas loopback: client close failed\n");
     goto failed;
@@ -257,35 +385,38 @@ done:
   return rc;
 }
 
-int main(void) {
-  uint8_t *certificate_chain = NULL;
-  uint8_t *private_key = NULL;
-  uint8_t *trust_anchor = NULL;
-  size_t certificate_chain_len = 0;
-  size_t private_key_len = 0;
-  size_t trust_anchor_len = 0;
+static int run_pair(
+    const uint8_t *certificate_chain,
+    size_t certificate_chain_len,
+    const uint8_t *private_key,
+    size_t private_key_len,
+    const uint8_t *trust_anchor,
+    size_t trust_anchor_len,
+    enum write_fault client_fault,
+    enum write_fault server_fault,
+    size_t prefix) {
   uint16_t port = 0;
-  int rc = 1;
-
-  if (read_file("test/certs/leaf.der", &certificate_chain, &certificate_chain_len) != 0 ||
-      read_file("test/certs/leaf.key", &private_key, &private_key_len) != 0 ||
-      read_file("test/certs/ca.pem", &trust_anchor, &trust_anchor_len) != 0 ||
-      reserve_loopback_port(&port) != 0) {
-    goto done;
+  fault_armed = false;
+  if (reserve_loopback_port(&port) != 0) {
+    return 1;
   }
 
+  fflush(stdout);
   pid_t child = fork();
   if (child < 0) {
     perror("fork");
-    goto done;
+    return 1;
   }
   if (child == 0) {
     int child_rc = run_atlas_server(
-        port, certificate_chain, certificate_chain_len, private_key, private_key_len);
+        port, certificate_chain, certificate_chain_len, private_key, private_key_len,
+        server_fault, client_fault != NO_WRITE_FAULT, prefix);
     _exit(child_rc == 0 ? 0 : 1);
   }
 
-  int client_rc = run_atlas_client(port, trust_anchor, trust_anchor_len);
+  int client_rc = run_atlas_client(
+      port, trust_anchor, trust_anchor_len,
+      client_fault, server_fault != NO_WRITE_FAULT, prefix);
   if (client_rc != 0) {
     /* Do not wait out the server's alarm: if the client gave up, the server is
        blocked on a peer that will never speak again. */
@@ -294,16 +425,53 @@ int main(void) {
   int status = 0;
   if (waitpid(child, &status, 0) < 0) {
     perror("waitpid");
-    goto done;
+    return 1;
   }
   if (client_rc == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-    printf("ATLAS client <-> ATLAS server loopback test passed "
-           "(%u application records, %u client + %u server KeyUpdates)\n",
-           ECHO_ROUNDS, CLIENT_KEY_UPDATE_ROUNDS, SERVER_KEY_UPDATE_ROUNDS);
-    rc = 0;
-  } else {
-    fprintf(stderr, "ATLAS client <-> ATLAS server loopback test failed\n");
+    if (client_fault == NO_WRITE_FAULT && server_fault == NO_WRITE_FAULT) {
+      printf("ATLAS client <-> ATLAS server loopback test passed "
+             "(%u application records, %u client + %u server KeyUpdates)\n",
+             ECHO_ROUNDS, CLIENT_KEY_UPDATE_ROUNDS, SERVER_KEY_UPDATE_ROUNDS);
+    } else {
+      printf("ATLAS short-write test passed (client=%d server=%d prefix=%zu)\n",
+             client_fault, server_fault, prefix);
+    }
+    return 0;
   }
+  fprintf(stderr, "ATLAS loopback failed (client=%d server=%d prefix=%zu)\n",
+          client_fault, server_fault, prefix);
+  return 1;
+}
+
+int main(void) {
+  uint8_t *certificate_chain = NULL;
+  uint8_t *private_key = NULL;
+  uint8_t *trust_anchor = NULL;
+  size_t certificate_chain_len = 0;
+  size_t private_key_len = 0;
+  size_t trust_anchor_len = 0;
+  int rc = 1;
+
+  if (read_file("test/certs/leaf.der", &certificate_chain, &certificate_chain_len) != 0 ||
+      read_file("test/certs/leaf.key", &private_key, &private_key_len) != 0 ||
+      read_file("test/certs/ca.pem", &trust_anchor, &trust_anchor_len) != 0) {
+    goto done;
+  }
+  if (run_pair(certificate_chain, certificate_chain_len, private_key, private_key_len,
+               trust_anchor, trust_anchor_len, NO_WRITE_FAULT, NO_WRITE_FAULT, 0u) != 0) {
+    goto done;
+  }
+  for (enum write_fault fault = APPLICATION_WRITE; fault <= CLOSE_WRITE; ++fault) {
+    for (size_t prefix = 0u; prefix <= 1u; ++prefix) {
+      if (run_pair(certificate_chain, certificate_chain_len, private_key, private_key_len,
+                   trust_anchor, trust_anchor_len, fault, NO_WRITE_FAULT, prefix) != 0 ||
+          run_pair(certificate_chain, certificate_chain_len, private_key, private_key_len,
+                   trust_anchor, trust_anchor_len, NO_WRITE_FAULT, fault, prefix) != 0) {
+        goto done;
+      }
+    }
+  }
+  rc = 0;
 
 done:
   free(certificate_chain);
