@@ -14,12 +14,16 @@ module Box = Pulse.Lib.Box
 module Seq = FStar.Seq
 module SZ = FStar.SizeT
 module V = Pulse.Lib.Vec
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
 
-fn run_connected
+fn run_connected_traced
+  (#log:GR.ref RT.trace)
   (d:DS.top_server_driver)
   (local_fuel:SZ.t)
   (network_fuel:SZ.t)
   requires
+    GR.pts_to log 'history **
     DS.top_server_driver_connected
       d
       'st0
@@ -38,6 +42,7 @@ fn run_connected
         'credential_identity
         received1
         sent1 **
+      BW.traced_handshake log 'history (SZ.v network_fuel) status 'st0 st1 **
       pure (
         status == BW.HandshakeOk ==>
         st1.CS.cs_model.CS.model_control == CS.ControlApplicationData)
@@ -144,7 +149,8 @@ fn run_connected
     (BT.pending model)
     concrete_buffered_len);
   let result =
-    BW.run
+    BW.run_traced
+      #log
       (DS.top_server_as_buffered d concrete_channel)
       (V.vec_to_array d.top_server_driver_empty_payload)
       (V.vec_to_array d.top_server_driver_material_payload)
@@ -243,4 +249,32 @@ fn run_connected
     received1
     sent1);
   result.BW.handshake_status
+}
+
+fn run_connected
+  (d:DS.top_server_driver)
+  (local_fuel:SZ.t)
+  (network_fuel:SZ.t)
+  requires
+    DS.top_server_driver_connected
+      d 'st0 'certificate_chain 'credential_identity 'received0 'sent0 **
+    pure (CM.can_start_server 'st0)
+  returns status:BW.handshake_status
+  ensures
+    exists* st1 received1 sent1.
+      DS.top_server_driver_connected
+        d st1 'certificate_chain 'credential_identity received1 sent1 **
+      pure (
+        status == BW.HandshakeOk ==>
+        st1.CS.cs_model.CS.model_control == CS.ControlApplicationData)
+{
+  let log = GR.alloc #RT.trace [];
+  let status = run_connected_traced #log d local_fuel network_fuel;
+  with st1 received1 sent1.
+    assert (DS.top_server_driver_connected
+      d st1 'certificate_chain 'credential_identity received1 sent1);
+  unfold (BW.traced_handshake log [] (SZ.v network_fuel) status 'st0 st1);
+  with draws. assert (GR.pts_to log (FStar.List.Tot.append [] draws));
+  GR.free log;
+  status
 }

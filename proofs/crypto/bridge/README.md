@@ -136,6 +136,9 @@ material comes from an actual successful 128-byte event in this execution's
 trace suffix. This invariant composes across refresh, local actions, network
 processing, and every recursive return, including failures. Starting with no
 selection rules out the unchanged case whenever a selection is present later.
+`BufferedTopHandshake.run_connected_traced` carries the same bounded trace
+and before/after selection provenance through the connected-driver wrapper
+and its vector/buffer ownership conversions.
 `ServerEntropy.source` extracts the selected classical private seed and
 server random as the `[32,64)` and `[0,32)` slices of such an event.
 `ServerEntropy.checkpoint` combines this producer fact with reachable
