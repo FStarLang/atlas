@@ -23,6 +23,7 @@ module KM = TLS13.Spec.StateMachine.KeyMaterial
 module Reachable = Atlas.KeySchedule.Reachable
 module D = Atlas.KeySchedule.Derivations
 module ST = TLS13.Impl.Server.Types
+module CT = TLS13.Impl.Client.Types
 module CL = TLS13.ConnectionLog
 module CPI = Common.ProtocolImplementation
 module History = Common.TCP.History
@@ -195,4 +196,44 @@ val server_write
           E.to_bytes observed.sent == CPI.output_prefix network written /\
           L.length observed.sent == SZ.v written /\
           observed.complete == SZ.eq written response.ST.network_out_len /\
+          History.bytes_exact_prefix (E.to_bytes observed.sent) raw_sent)))
+
+val client_response (limit:nat) (f:encoder) (epoch:R.epoch) (alg:C.aead_alg)
+  (sequence:nat) (traffic:C.secret)
+  (before after:CS.connection_state) (response:CT.client_response)
+  (kind:CT.local_event_kind) (msg:M.handshake_msg)
+  (payload raw_sent raw_received network application:B.bytes)
+  : Lemma
+      (requires 16640 <= limit /\ realizes limit alg sequence f /\
+        before.CS.cs_model.CS.model_record.CS.record_write ==
+          traffic_state epoch alg sequence traffic /\
+        not (CS.network_message_is_cleartext CL.Sent (M.TlsHandshake msg)) /\
+        CT.legal_local_response before after response kind payload
+          (CS.ConnNetworkEvent { CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg })
+          raw_sent raw_received network application)
+      (ensures CT.response_network_out response network ==
+        E.to_bytes (f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic)))
+
+val client_write
+  (limit:nat) (f:encoder) (epoch:R.epoch) (alg:C.aead_alg)
+  (sequence:nat) (traffic:C.secret)
+  (before after:CS.connection_state) (response:CT.client_response)
+  (kind:CT.local_event_kind) (msg:M.handshake_msg)
+  (payload raw_sent raw_received network application:B.bytes) (written:SZ.t)
+  : Lemma
+      (requires 16640 <= limit /\ realizes limit alg sequence f /\
+        before.CS.cs_model.CS.model_record.CS.record_write ==
+          traffic_state epoch alg sequence traffic /\
+        not (CS.network_message_is_cleartext CL.Sent (M.TlsHandshake msg)) /\
+        CT.legal_local_response before after response kind payload
+          (CS.ConnNetworkEvent { CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg })
+          raw_sent raw_received network application /\
+        SZ.v written <= SZ.v response.CT.network_out_len)
+      (ensures
+        (let wire = f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic) in
+         SZ.v written <= L.length wire /\
+         (let observed = observe_write wire (SZ.v written) in
+          E.to_bytes observed.sent == CPI.output_prefix network written /\
+          L.length observed.sent == SZ.v written /\
+          observed.complete == SZ.eq written response.CT.network_out_len /\
           History.bytes_exact_prefix (E.to_bytes observed.sent) raw_sent)))

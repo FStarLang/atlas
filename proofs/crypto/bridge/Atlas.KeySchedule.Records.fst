@@ -28,6 +28,7 @@ module KM = TLS13.Spec.StateMachine.KeyMaterial
 module Reachable = Atlas.KeySchedule.Reachable
 module D = Atlas.KeySchedule.Derivations
 module ST = TLS13.Impl.Server.Types
+module CT = TLS13.Impl.Client.Types
 module CL = TLS13.ConnectionLog
 module CPI = Common.ProtocolImplementation
 module History = Common.TCP.History
@@ -200,3 +201,20 @@ let server_write limit f epoch alg sequence traffic before after response kind m
   let wire = f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic) in
   write_correspondence wire network response.ST.network_out_len written;
   Seq.lemma_eq_elim (ST.response_network_out response network) raw_sent
+
+let client_response limit f epoch alg sequence traffic before after response kind msg
+    payload raw_sent raw_received network application =
+  assert (Canon.sent_single_protected_message_seal_from
+    (traffic_state epoch alg sequence traffic) (M.TlsHandshake msg) raw_sent);
+  sealed_serialized (traffic_state epoch alg sequence traffic) msg raw_sent;
+  serialized_correspondence epoch alg sequence traffic msg raw_sent;
+  correspondence limit alg sequence f (W.serialize_handshake msg) traffic;
+  Seq.lemma_eq_elim (CT.response_network_out response network) raw_sent
+
+let client_write limit f epoch alg sequence traffic before after response kind msg
+    payload raw_sent raw_received network application written =
+  client_response limit f epoch alg sequence traffic before after response kind msg
+    payload raw_sent raw_received network application;
+  let wire = f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic) in
+  write_correspondence wire network response.CT.network_out_len written;
+  Seq.lemma_eq_elim (CT.response_network_out response network) raw_sent

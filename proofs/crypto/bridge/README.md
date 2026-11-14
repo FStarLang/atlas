@@ -53,7 +53,14 @@ prefix and an already-updated history reference; they do not assume that a
 write completed. The prefix lemma is shared with the generic protocol driver.
 Normal live-driver ownership remains unchanged. Both `Driver.BufferedNetwork`
 modules now use this ownership for local writes and retain their existing
-entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
+entropy/protocol-response correspondence. Their traced and untraced local
+write interfaces additionally retain a duplicable snapshot taken at the
+actual post-write point. Its sent history is the entry sent history followed
+by exactly the returned-count prefix of the produced output, including
+incomplete writes. This is stronger than merely retaining an unspecified
+strict prefix or proving history growth. Collecting these per-operation
+snapshots into whole-execution public observations remains separate.
+Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
 The final endpoint security transfer remains unfinished.
@@ -197,7 +204,8 @@ handshake response's actual output prefix with the same traffic-output encoder.
 `observe_write` takes only these public packet bytes and a bounded returned
 count. `write_correspondence` proves exact agreement with the transport's
 physical prefix and completion flag, including zero and partial transfers.
-`server_write` composes this with the actual protected-handshake response:
+`server_write` and `client_write` compose this with each endpoint's actual
+protected-handshake response:
 the observation is precisely the written prefix, not the entire generated
 packet. This remains a per-operation correspondence; whole-endpoint control
 flow and observation refinement are not yet established.

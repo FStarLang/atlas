@@ -26,6 +26,9 @@ module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
+module CL = TLS13.ConnectionLog
+module CPI = Common.ProtocolImplementation
+module MR = Pulse.Lib.MonotonicGhostRef
 
 noeq type network_read_result = {
   network_read_len: SZ.t;
@@ -133,7 +136,7 @@ fn process_local_event_traced
         (Ghost.reveal 'certificate_chain) (Ghost.reveal 'credential_identity))
   returns result:local_write_result
   ensures
-    exists* st1 network_out_bytes app_out_bytes.
+    exists* st1 network_out_bytes app_out_bytes received.
       S.traced_local_transition log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
       Interrupted.after_write
@@ -142,6 +145,10 @@ fn process_local_event_traced
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
+      MR.snapshot d.DS.buffered_driver_tcp_history
+        (DS.server_driver_history received
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes result.local_write_written))) **
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
@@ -189,7 +196,7 @@ fn process_local_event
         (Ghost.reveal 'credential_identity))
   returns result:local_write_result
   ensures
-    exists* st1 network_out_bytes app_out_bytes.
+    exists* st1 network_out_bytes app_out_bytes received.
       Interrupted.after_write
         (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
         d
@@ -201,6 +208,10 @@ fn process_local_event
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
+      MR.snapshot d.DS.buffered_driver_tcp_history
+        (DS.server_driver_history received
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes result.local_write_written))) **
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
