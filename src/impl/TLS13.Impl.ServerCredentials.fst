@@ -25,6 +25,7 @@ module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module L = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
+module E = TLS13.Crypto.ECDSAEncoding
 
 inline_for_extraction noextract unfold let ( +^ ) = SZ.add
 inline_for_extraction noextract unfold let ( -^ ) = SZ.sub
@@ -294,13 +295,43 @@ fn server_credentials_clone (creds:server_credentials)
 
 (** {2 Signing} *)
 
+#push-options "--z3rlimit 10 --fuel 1 --ifuel 1"
+let der_padding_threshold (b:U8.t)
+  : Lemma (U8.gte b 0x80uy == (U8.v b >= 128))
+= assert_norm (U8.v 0x80uy == 128)
+
+let copy_der_byte
+  (src dst:B.bytes)
+  (original:B.bytes{B.length original == B.length dst})
+  (src_off dst_off:nat)
+  (n:nat{src_off + n <= B.length src /\ dst_off + n <= B.length dst})
+  (j:nat{j < n})
+  (lo:nat{lo <= dst_off})
+  : Lemma
+      (requires
+        (forall (k:nat). k < j ==>
+          Seq.index dst (dst_off + k) == Seq.index src (src_off + k)) /\
+        (forall (k:nat). k < B.length dst /\ (k < lo \/ dst_off + n <= k) ==>
+          Seq.index dst k == Seq.index original k))
+      (ensures (
+        let next = Seq.upd dst (dst_off + j) (Seq.index src (src_off + j)) in
+        (forall (k:nat). k < j + 1 ==>
+          Seq.index next (dst_off + k) == Seq.index src (src_off + k)) /\
+        (forall (k:nat). k < B.length dst /\ (k < lo \/ dst_off + n <= k) ==>
+          Seq.index next k == Seq.index original k)))
+= ()
+#pop-options
+
 (* The first byte of the minimal encoding of the big-endian 32-byte integer
    at [raw[off ..]]. *)
 fn int_start (raw:array U8.t) (off:SZ.t)
   requires pts_to raw 'r **
            pure (Seq.length 'r == 64 /\ (SZ.v off == 0 \/ SZ.v off == 32))
   returns i:SZ.t
-  ensures pts_to raw 'r ** pure (SZ.v i < 32)
+  ensures pts_to raw 'r **
+    pure (Seq.length 'r == 64 /\ (SZ.v off == 0 \/ SZ.v off == 32) /\
+      SZ.v i < 32 /\
+      E.first_at (Seq.slice 'r (SZ.v off) (SZ.v off + 32)) (SZ.v i))
 {
   let mut i = 0sz;
   while (
@@ -312,18 +343,23 @@ fn int_start (raw:array U8.t) (off:SZ.t)
       false
     })
   invariant exists* (vi:SZ.t).
-    pts_to i vi ** pts_to raw 'r ** pure (SZ.v vi <= 31)
+    pts_to i vi ** pts_to raw 'r **
+    pure (SZ.v vi <= 31 /\
+      (forall (j:nat). j < SZ.v vi ==> Seq.index 'r (SZ.v off + j) == 0uy))
   decreases (31 - SZ.v (!i))
   {
     let vi = !i;
     i := vi +^ 1sz;
   };
-  !i
+  let result = !i;
+  assert (pure (E.first_at
+    (Seq.slice 'r (SZ.v off) (SZ.v off + 32)) (SZ.v result)));
+  result
 }
 
 (* Writes the DER INTEGER for the 32-byte integer at [raw[off ..]] at
    [out[pos ..]], returning the position after it. *)
-#push-options "--z3rlimit 40"
+#push-options "--z3rlimit 10"
 fn write_der_int
   (raw:array U8.t)
   (off:SZ.t)
@@ -338,14 +374,27 @@ fn write_der_int
   ensures exists* o.
           pts_to raw 'r **
           pts_to out o **
-          pure (B.length o == SZ.v cap /\
-                SZ.v pos + 3 <= SZ.v next /\ SZ.v next <= SZ.v pos + 35)
+          pure (Seq.length 'r == 64 /\ (SZ.v off == 0 \/ SZ.v off == 32) /\
+                B.length 'o == SZ.v cap /\ B.length o == SZ.v cap /\
+                SZ.v pos + 3 <= SZ.v next /\ SZ.v next <= SZ.v pos + 35 /\
+                SZ.v next == SZ.v pos +
+                  B.length (E.integer (Seq.slice 'r (SZ.v off) (SZ.v off + 32))) /\
+                Seq.equal (CL.raw_slice o (SZ.v pos) (SZ.v next))
+                  (E.integer (Seq.slice 'r (SZ.v off) (SZ.v off + 32))) /\
+                (forall (k:nat). k < SZ.v cap /\ (k < SZ.v pos \/ SZ.v next <= k) ==>
+                  Seq.index o k == Seq.index 'o k))
 {
   let i = int_start raw off;
+  E.first_matches (Seq.slice 'r (SZ.v off) (SZ.v off + 32)) (SZ.v i);
   let b = raw.(off +^ i);
+  der_padding_threshold b;
   let pad = (if U8.gte b 0x80uy then 1sz else 0sz);
+  assert (pure (SZ.v pad ==
+    E.padding (Seq.slice 'r (SZ.v off) (SZ.v off + 32)) (SZ.v i)));
   let n = 32sz -^ i;
   let int_len = n +^ pad;
+  FStar.Math.Lemmas.small_mod (SZ.v int_len) (pow2 8);
+  FStar.Math.Lemmas.small_mod (SZ.v int_len) (pow2 32);
   out.(pos) <- 0x02uy;
   out.(pos +^ 1sz) <- Cast.uint32_to_uint8 (SZ.sizet_to_uint32 int_len);
   out.(pos +^ 2sz) <- 0uy;
@@ -354,15 +403,30 @@ fn write_der_int
   while (let vj = !j; SZ.lt vj n)
   invariant exists* (vj:SZ.t) (o:Seq.seq U8.t).
     pts_to j vj ** pts_to out o ** pts_to raw 'r **
-    pure (SZ.v vj <= SZ.v n /\ Seq.length o == SZ.v cap)
+    pure (SZ.v vj <= SZ.v n /\ Seq.length o == SZ.v cap /\
+      Seq.index o (SZ.v pos) == 0x02uy /\
+      Seq.index o (SZ.v pos + 1) == U8.uint_to_t (SZ.v int_len) /\
+      (SZ.v pad == 1 ==> Seq.index o (SZ.v pos + 2) == 0uy) /\
+      (forall (k:nat). k < SZ.v vj ==>
+        Seq.index o (SZ.v start + k) == Seq.index 'r (SZ.v off + SZ.v i + k)) /\
+      (forall (k:nat). k < SZ.v cap /\
+        (k < SZ.v pos \/ SZ.v start + SZ.v n <= k) ==>
+        Seq.index o k == Seq.index 'o k))
   decreases (SZ.v n - SZ.v (!j))
   {
     let vj = !j;
     let x = raw.(off +^ i +^ vj);
+    with before. assert (pts_to out before);
+    copy_der_byte 'r before 'o
+      (SZ.v off + SZ.v i) (SZ.v start) (SZ.v n) (SZ.v vj) (SZ.v pos);
     out.(start +^ vj) <- x;
     j := vj +^ 1sz;
   };
-  start +^ n
+  let next = start +^ n;
+  with bytes. assert (pts_to out bytes);
+  E.integer_matches (Seq.slice 'r (SZ.v off) (SZ.v off + 32)) bytes (SZ.v pos);
+  E.integer_layout (Seq.slice 'r (SZ.v off) (SZ.v off + 32));
+  next
 }
 #pop-options
 
@@ -376,12 +440,19 @@ fn ecdsa_der_encode (raw:array U8.t) (out:array U8.t) (cap:SZ.t)
   ensures exists* o.
           pts_to raw 'r **
           pts_to out o **
-          pure (B.length o == SZ.v cap /\ SZ.v len <= SZ.v cap)
+          pure (Seq.length 'r == 64 /\
+            B.length o == SZ.v cap /\ SZ.v len <= SZ.v cap /\
+            SZ.v len == B.length (E.encode 'r) /\
+            Seq.equal (CL.raw_slice o 0 (SZ.v len)) (E.encode 'r))
 {
   out.(0sz) <- 0x30uy;
   let p1 = write_der_int raw 0sz out 2sz cap;
   let p2 = write_der_int raw 32sz out p1 cap;
+  FStar.Math.Lemmas.small_mod (SZ.v p2 - 2) (pow2 8);
+  FStar.Math.Lemmas.small_mod (SZ.v p2 - 2) (pow2 32);
   out.(1sz) <- Cast.uint32_to_uint8 (SZ.sizet_to_uint32 (p2 -^ 2sz));
+  with bytes. assert (pts_to out bytes);
+  E.encode_matches 'r bytes;
   p2
 }
 

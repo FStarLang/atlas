@@ -153,9 +153,17 @@ RSA/P-256 signing proofs verify with rlimit 10.
 `Crypto.sign_ecdsa_secp256r1_sha256` additionally exposes the exact optional
 raw signature from hacl-pulse's P-256 specification, including invalid
 scalar/nonce and length failures. A successful result is exactly `r || s`,
-not merely some signature accepted by the verifier. Connecting this result
-through DER encoding and the credential's stored private material remains
-necessary for a complete nonce-to-public-signature correspondence.
+not merely some signature accepted by the verifier.
+`Crypto.ECDSAEncoding` defines its canonical DER wire encoding. The actual
+`ServerCredentials` encoder now proves exact equality to that encoding:
+the zero scan finds the first required scalar byte, each INTEGER copy
+preserves its surrounding buffer, and the final SEQUENCE contains exactly
+the two encoded scalars. This covers zero scalars, leading zero bytes, and
+the extra zero padding required for a high first bit, with total length
+between 8 and 72 bytes. The runtime encoder is unchanged; the new proofs
+use rlimit 10. Propagating these exact results through the credential's
+stored private material and the public signing API remains necessary for
+a complete nonce-to-public-signature correspondence.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
 and state update. Its `StepOk` response is equivalent to the signer returning
