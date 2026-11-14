@@ -23,9 +23,16 @@ hooks, stops with `DriverRunTransportFailed` on a short write, and retains the
 actual sent prefix separately from the protocol-produced history. The Calc,
 TFTP, and YMODEM adapters preserve those distinct histories through cleanup.
 The extracted Calc regression exercises this failure path against the actual
-C transport. This prepares those callers for the write-contract correction;
-the buffered TLS drivers still require a corresponding interrupted-transport
-ownership path.
+C transport. This prepares those callers for the write-contract correction.
+
+The client and server `Driver.Interrupted` modules provide separate ownership
+for a physically sent strict prefix of the protocol-produced wire log. They
+retain the actual post-processing connection state, canonical progress,
+receive accounting, and server credentials. Their close operations preserve
+an exact physical-history snapshot while following the existing endpoint
+cleanup discipline. Normal live-driver ownership remains unchanged. These
+operations are not yet wired into the TLS write paths, so they do not by
+themselves close the external write-contract gap.
 
 From the Atlas root, after `./setup.sh`:
 

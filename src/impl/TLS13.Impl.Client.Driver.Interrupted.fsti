@@ -1,0 +1,83 @@
+module TLS13.Impl.Client.Driver.Interrupted
+
+#lang-pulse
+
+open Pulse.Lib.Pervasives
+
+module B = TLS13.Bytes
+module BT = Common.BufferedTCP
+module Box = Pulse.Lib.Box
+module C = TLS13.Impl.Client
+module CL = TLS13.ConnectionLog
+module CS = TLS13.Spec.StateMachine
+module DS = TLS13.Impl.Client.Driver.State
+module H = Common.TCP.History
+module MR = Pulse.Lib.MonotonicGhostRef
+module Seq = FStar.Seq
+module SZ = FStar.SizeT
+
+noextract
+let indexed
+  (d:DS.buffered_driver)
+  (st:CS.connection_state)
+  (buffered:B.bytes)
+  (buffered_len:SZ.t)
+  (model:BT.phys_buffer)
+  (received committed sent:B.bytes)
+  : slprop =
+  C.connection_exactly d.DS.buffered_driver_client st **
+  DS.buffered_driver_canonical_progress d st **
+  BT.is_buffered d.DS.buffered_driver_channel model received committed sent **
+  MR.pts_to d.DS.buffered_driver_tcp_history #1.0R (DS.wire_history received sent) **
+  pure (
+    BT.same_storage d.DS.buffered_driver_channel d.DS.buffered_driver_storage /\
+    BT.capacity model == SZ.v DS.driver_rx_capacity /\
+    Seq.equal (BT.pending model) buffered /\
+    DS.client_driver_wire_logs_match_witness st received
+      st.CS.cs_wire_log.CL.raw_sent committed buffered buffered_len /\
+    H.bytes_exact_prefix sent st.CS.cs_wire_log.CL.raw_sent /\
+    B.length sent < B.length st.CS.cs_wire_log.CL.raw_sent)
+
+noextract
+let exactly
+  (d:DS.buffered_driver)
+  (st:CS.connection_state)
+  (buffered:B.bytes)
+  (buffered_len:SZ.t)
+  : slprop =
+  exists* model received committed sent.
+    indexed d st buffered buffered_len model received committed sent
+
+noextract
+let top_indexed
+  (d:DS.client_driver)
+  (st:CS.connection_state)
+  (received sent:B.bytes)
+  (channel:BT.t)
+  (model:BT.phys_buffer)
+  (committed:B.bytes)
+  (buffered_len:SZ.t)
+  : slprop =
+  Box.pts_to d.DS.client_driver_channel (Some channel) **
+  indexed (DS.client_buffered_driver d channel) st
+    (BT.pending model) buffered_len model received committed sent **
+  DS.client_driver_buffers d **
+  pure (SZ.v buffered_len == B.length (BT.pending model))
+
+noextract
+let top_exactly
+  (d:DS.client_driver)
+  (st:CS.connection_state)
+  (received sent:B.bytes)
+  : slprop =
+  exists* channel model committed buffered_len.
+    top_indexed d st received sent channel model committed buffered_len
+
+fn close (d:DS.client_driver)
+requires top_exactly d 'st 'received 'sent
+ensures
+  DS.client_driver_closed d 'st **
+  MR.snapshot d.DS.client_driver_tcp_history (DS.wire_history 'received 'sent) **
+  pure (
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
