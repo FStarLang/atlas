@@ -233,6 +233,10 @@ steps other than signing preserve both the stored CertificateVerify and its
 signing-input snapshot. The legality and server-role premises matter: sending
 CertificateVerify must use the stored value, and client-only receive/verify
 events are excluded. Failed signing also preserves these fields.
+The network-byte correctness and consumed-prefix contracts imply the same
+preservation property, including decode errors, received fatal alerts, and
+stuttering outcomes. The actual `BufferedNetwork.drive` exposes it through
+buffered reads and every return, including fuel exhaustion.
 `LocalTrace.signature_source_follows` consequently shows that a final
 signature/input pair is either unchanged from entry or comes from a successful
 signing entry in the actual journal; a failed attempt cannot serve as its

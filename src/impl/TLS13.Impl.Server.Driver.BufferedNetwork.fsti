@@ -13,6 +13,7 @@ module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module DS = TLS13.Impl.Server.Driver.State
 module S = TLS13.Impl.Server
+module Sig = TLS13.Impl.Server.SignaturePreservation
 module O = TLS13.Impl.ServerCredentials
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
@@ -316,6 +317,7 @@ fn drive
           'st0.CS.cs_model.CS.model_config /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+        Sig.same 'st0 st1 /\
         ST.server_end_to_end_invariant st1 /\
         completed_drive_correct
           'st0

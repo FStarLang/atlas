@@ -25,6 +25,7 @@ module List = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
 module Seq = FStar.Seq
 module S = TLS13.Impl.Server
+module Sig = TLS13.Impl.Server.SignaturePreservation
 module SP = TLS13.Impl.Server.CanonicalProtocol
 module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
@@ -103,6 +104,7 @@ let lemma_result_valid_preserves
           before.endpoint_connection.CS.cs_model.CS.model_config /\
         after.endpoint_connection.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           before.endpoint_connection.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+        Sig.same before.endpoint_connection after.endpoint_connection /\
         ST.server_end_to_end_invariant after.endpoint_connection)
 =
   let response =
@@ -115,7 +117,9 @@ let lemma_result_valid_preserves
     response
     prefix
     after.endpoint_network_out
-    after.endpoint_app_out
+    after.endpoint_app_out;
+  Sig.network before.endpoint_connection after.endpoint_connection
+    response prefix after.endpoint_network_out after.endpoint_app_out
 
 let lemma_needmore_transition
   (decision:BS.classification unit ST.server_status)
@@ -1802,6 +1806,7 @@ fn drive
           'st0.CS.cs_model.CS.model_config /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+        Sig.same 'st0 st1 /\
         ST.server_end_to_end_invariant st1 /\
         completed_drive_correct
           'st0

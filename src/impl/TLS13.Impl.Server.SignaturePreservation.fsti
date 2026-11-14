@@ -41,3 +41,11 @@ val local (before after:CS.connection_state) (resp:ST.server_response)
         before.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint /\
         ST.server_local_event_end_to_end_correct before after resp kind payload network_out app_out)
       (ensures same before after)
+
+val network (before after:CS.connection_state) (resp:ST.server_buffer_response)
+  (input network_out app_out:B.bytes)
+  : Lemma
+      (requires ST.server_network_bytes_end_to_end_correct
+        before after resp input network_out app_out /\
+        ST.server_network_consumed_input_projection before after resp input network_out app_out)
+      (ensures same before after)
