@@ -20,6 +20,11 @@ fn abort
   requires client_driver_connected d 'st0 'received0 'sent0
   ensures client_driver_closed d 'st0
 
+(**
+  An incomplete close_notify write reports StepFailed and closes immediately,
+  without waiting for the peer. Protocol-produced bytes remain distinct from
+  the transport's actual sent prefix.
+**)
 fn run
   (d:client_driver)
   (wait_for_peer:bool)

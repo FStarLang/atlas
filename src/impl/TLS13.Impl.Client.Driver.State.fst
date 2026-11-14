@@ -246,10 +246,15 @@ let client_driver_close_status_correct
   (wait_for_peer:bool)
   (status:driver_workflow_status)
   (resp:CT.client_response)
+  (written:SZ.t)
   : prop =
-  (resp.CT.status <> CT.StepOk ==> status == DriverWorkflowStepFailed) /\
-  (resp.CT.status == CT.StepOk /\ wait_for_peer == false ==>
-    status == DriverWorkflowClosed)
+  SZ.v written <= SZ.v resp.CT.network_out_len /\
+  (if written <> resp.CT.network_out_len
+   then status == DriverWorkflowStepFailed
+   else
+     (resp.CT.status <> CT.StepOk ==> status == DriverWorkflowStepFailed) /\
+     (resp.CT.status == CT.StepOk /\ wait_for_peer == false ==>
+       status == DriverWorkflowClosed))
 
 noextract
 let client_driver_close_correct
@@ -258,7 +263,7 @@ let client_driver_close_correct
   (status:driver_workflow_status)
   (wait_for_peer:bool)
   : prop =
-  exists resp.
+  exists resp written.
     client_driver_local_write_correct
       st0
       st_close_notify
@@ -267,7 +272,7 @@ let client_driver_close_correct
       B.empty
       st0.CS.cs_wire_log.CL.raw_sent
       st_close_notify.CS.cs_wire_log.CL.raw_sent /\
-    client_driver_close_status_correct wait_for_peer status resp
+    client_driver_close_status_correct wait_for_peer status resp written
 
 type client_receive_result = {
   client_receive_status: driver_workflow_status;

@@ -15,6 +15,7 @@ module CR = TLS13.Impl.ConnectionState.Repr
 module CS = TLS13.Spec.StateMachine
 module CT = TLS13.Impl.Client.Types
 module DCleanup = TLS13.Impl.Client.Driver.Cleanup
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 module L = TLS13.Impl.Messages
 module Box = Pulse.Lib.Box
 module Seq = FStar.Seq
@@ -31,6 +32,7 @@ noeq
 type close_workflow_result = {
   close_workflow_status: driver_workflow_status;
   close_workflow_pending_len: SZ.t;
+  close_workflow_write_complete: bool;
 }
 
 let lemma_control_snapshot_closed
@@ -71,7 +73,9 @@ fn top_driver_send_close_notify
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      top_driver_exactly d st1 'buffered 'pending_len **
+      Interrupted.top_after_write
+        (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+        d st1 'buffered 'pending_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -88,8 +92,8 @@ fn top_driver_send_close_notify
           app_out_bytes /\
         st1.CS.cs_model.CS.model_config ==
           'st0.CS.cs_model.CS.model_config /\
-        result.local_write_written ==
-          result.local_write_resp.CT.network_out_len)
+        SZ.v result.local_write_written <=
+          SZ.v result.local_write_resp.CT.network_out_len)
 {
   assert (pure (CT.local_input_wf
     'st0
@@ -116,7 +120,8 @@ fn top_driver_send_close_notify
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
     assert (
-      top_buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
         (top_driver_as_buffered d)
         st1
         (Ghost.reveal 'buffered)
@@ -132,15 +137,8 @@ fn top_driver_send_close_notify
     (Ghost.reveal 'empty_payload_bytes)
     network_out_bytes
     app_out_bytes;
-  rewrite
-    (top_buffered_driver_exactly
-      (top_driver_as_buffered d)
-      st1
-      (Ghost.reveal 'buffered)
-      (Ghost.reveal 'pending_len))
-    as
-    (top_driver_exactly
-      d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
+  Interrupted.top_write d
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
   result
 }
 
@@ -174,6 +172,7 @@ fn rec await_peer_close_notify
           SZ.v result.close_workflow_pending_len /\
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        result.close_workflow_write_complete /\
         st1.CS.cs_model.CS.model_config ==
           'st0.CS.cs_model.CS.model_config)
   decreases (SZ.v fuel)
@@ -182,6 +181,7 @@ fn rec await_peer_close_notify
     ({
       close_workflow_status = DriverWorkflowExhausted;
       close_workflow_pending_len = buffered_len;
+      close_workflow_write_complete = true;
     })
   } else {
     unfold (top_driver_exactly d 'st0 'buffered buffered_len);
@@ -194,6 +194,7 @@ fn rec await_peer_close_notify
       ({
         close_workflow_status = DriverWorkflowClosed;
         close_workflow_pending_len = buffered_len;
+        close_workflow_write_complete = true;
       })
     } else {
       let network =
@@ -218,6 +219,7 @@ fn rec await_peer_close_notify
         BS.DriveExhausted -> {
           let result = {
             close_workflow_status = DriverWorkflowExhausted;
+            close_workflow_write_complete = true;
             close_workflow_pending_len =
               network.BN.completed_drive_pending_len;
           };
@@ -239,6 +241,7 @@ fn rec await_peer_close_notify
           assert (pure False);
           ({
             close_workflow_status = DriverWorkflowStepFailed;
+            close_workflow_write_complete = true;
             close_workflow_pending_len =
               network.BN.completed_drive_pending_len;
           })
@@ -247,6 +250,7 @@ fn rec await_peer_close_notify
           assert (pure False);
           ({
             close_workflow_status = DriverWorkflowStepFailed;
+            close_workflow_write_complete = true;
             close_workflow_pending_len =
               network.BN.completed_drive_pending_len;
           })
@@ -254,6 +258,7 @@ fn rec await_peer_close_notify
         BS.DriveReject _ _ _ -> {
           let result = {
             close_workflow_status = DriverWorkflowStepFailed;
+            close_workflow_write_complete = true;
             close_workflow_pending_len =
               network.BN.completed_drive_pending_len;
           };
@@ -313,7 +318,7 @@ fn driver_close_workflow
   returns result:close_workflow_result
   ensures
     exists* st1 buffered_after network_out_bytes app_out_bytes.
-      top_driver_exactly
+      Interrupted.top_after_write result.close_workflow_write_complete
         d st1 buffered_after result.close_workflow_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -342,7 +347,9 @@ fn driver_close_workflow
       app_out_len;
   with st_close network_out_close app_out_close.
     assert (
-      top_driver_exactly d st_close 'buffered buffered_len **
+      Interrupted.top_after_write
+        (SZ.eq close_result.local_write_written close_result.local_write_resp.CT.network_out_len)
+        d st_close 'buffered buffered_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_close **
       pts_to app_out app_out_close);
@@ -368,16 +375,38 @@ fn driver_close_workflow
     B.empty
     'st0.CS.cs_wire_log.CL.raw_sent
     st_close.CS.cs_wire_log.CL.raw_sent));
+  let complete = SZ.eq close_result.local_write_written close_result.local_write_resp.CT.network_out_len;
+  if not complete {
+    let result = {
+      close_workflow_status = DriverWorkflowStepFailed;
+      close_workflow_pending_len = buffered_len;
+      close_workflow_write_complete = false;
+    };
+    assert (pure (client_driver_close_status_correct
+      wait_for_peer result.close_workflow_status
+      close_result.local_write_resp close_result.local_write_written));
+    assert (pure (client_driver_close_correct
+      'st0 st_close result.close_workflow_status wait_for_peer));
+    rewrite (Interrupted.top_after_write
+      (SZ.eq close_result.local_write_written close_result.local_write_resp.CT.network_out_len)
+      d st_close 'buffered buffered_len)
+      as (Interrupted.top_after_write result.close_workflow_write_complete
+        d st_close 'buffered result.close_workflow_pending_len);
+    return result;
+  };
+  Interrupted.resume_top d
+    (SZ.eq close_result.local_write_written close_result.local_write_resp.CT.network_out_len);
   let close_ok = close_result.local_write_resp.CT.status = CT.StepOk;
   if (close_ok = false) {
     let result = {
       close_workflow_status = DriverWorkflowStepFailed;
       close_workflow_pending_len = buffered_len;
+      close_workflow_write_complete = true;
     };
     assert (pure (client_driver_close_status_correct
       wait_for_peer
       result.close_workflow_status
-      close_result.local_write_resp));
+      close_result.local_write_resp close_result.local_write_written));
     assert (pure (client_driver_close_correct
       'st0
       st_close
@@ -388,16 +417,18 @@ fn driver_close_workflow
       as
       (top_driver_exactly
         d st_close 'buffered result.close_workflow_pending_len);
+    Interrupted.keep_top_live d result.close_workflow_write_complete;
     result
   } else if (wait_for_peer = false) {
     let result = {
       close_workflow_status = DriverWorkflowClosed;
       close_workflow_pending_len = buffered_len;
+      close_workflow_write_complete = true;
     };
     assert (pure (client_driver_close_status_correct
       wait_for_peer
       result.close_workflow_status
-      close_result.local_write_resp));
+      close_result.local_write_resp close_result.local_write_written));
     assert (pure (client_driver_close_correct
       'st0
       st_close
@@ -408,6 +439,7 @@ fn driver_close_workflow
       as
       (top_driver_exactly
         d st_close 'buffered result.close_workflow_pending_len);
+    Interrupted.keep_top_live d result.close_workflow_write_complete;
     result
   } else {
     let waited =
@@ -428,12 +460,13 @@ fn driver_close_workflow
     assert (pure (client_driver_close_status_correct
       wait_for_peer
       waited.close_workflow_status
-      close_result.local_write_resp));
+      close_result.local_write_resp close_result.local_write_written));
     assert (pure (client_driver_close_correct
       'st0
       st_close
       waited.close_workflow_status
       wait_for_peer));
+    Interrupted.keep_top_live d waited.close_workflow_write_complete;
     waited
   }
 }
@@ -623,7 +656,7 @@ fn run
       fuel;
   with st1 buffered_after network_out_bytes app_out_bytes.
     assert (
-      top_driver_exactly
+      Interrupted.top_after_write workflow.close_workflow_write_complete
         td st1 buffered_after workflow.close_workflow_pending_len **
       pts_to
         (V.vec_to_array d.client_driver_empty_payload)
@@ -637,6 +670,23 @@ fn run
   V.to_vec_pts_to d.client_driver_empty_payload;
   V.to_vec_pts_to d.client_driver_network_out;
   V.to_vec_pts_to d.client_driver_app_out;
+  fold (client_driver_buffers d);
+  if not workflow.close_workflow_write_complete {
+    rewrite (Interrupted.top_after_write workflow.close_workflow_write_complete
+      td st1 buffered_after workflow.close_workflow_pending_len)
+      as (Interrupted.top_after_write false
+        td st1 buffered_after workflow.close_workflow_pending_len);
+    unfold (Interrupted.top_after_write false
+      td st1 buffered_after workflow.close_workflow_pending_len);
+    rewrite (Interrupted.exactly (driver_as_buffered td.top_driver_core)
+      st1 buffered_after workflow.close_workflow_pending_len)
+      as (Interrupted.exactly (client_buffered_driver d concrete_channel)
+        st1 buffered_after workflow.close_workflow_pending_len);
+    Interrupted.package_top d concrete_channel;
+    Interrupted.close d;
+    return workflow.close_workflow_status;
+  };
+  Interrupted.resume_top td workflow.close_workflow_write_complete;
   unfold (top_driver_exactly
     td st1 buffered_after workflow.close_workflow_pending_len);
   unfold (driver_exactly
@@ -691,7 +741,6 @@ fn run
     received1
     committed1
     sent1);
-  fold (client_driver_buffers d);
   fold (client_driver_connected_indexed
     d
     st1

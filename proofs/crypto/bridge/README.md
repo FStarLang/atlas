@@ -18,7 +18,7 @@ retain the actual physical receive history, and return `ConnectionFailed`.
 prefix of a four-byte input and failed writes. The full bridge currently
 has not yet passed verification in all higher-level TLS callers that still
 assume complete writes, including the server's raw
-local writers and the client application-data/close paths. Their ownership and failure propagation
+local writers and the client application-data paths. Their ownership and failure propagation
 must be updated before transferring
 security to complete endpoint executions including failure.
 
@@ -58,7 +58,13 @@ written count. Non-sending certificate validation and signature verification
 recover normal ownership using `Driver.LocalOutput`. `Driver.Connect` closes
 interrupted transports and returns failure rather than attempting further
 handshake I/O. Both complete modules verify against the bounded contract.
-This does not yet cover client application sends, receives, or close-notify.
+`Driver.Close` now preserves conditional ownership through close-notify too.
+An incomplete write returns `DriverWorkflowStepFailed` and closes the
+interrupted transport without entering the peer-wait loop. Its status
+correctness predicate includes the bounded write count, so successful protocol
+processing alone no longer implies successful close-notify transmission.
+The complete close implementation is an explicit bridge verification root.
+Client application sends and receives remain pending.
 
 The server `Driver.BufferedHandshake` now handles bounded classical and hybrid
 ServerHello writes, returning the actual response/count and retaining
