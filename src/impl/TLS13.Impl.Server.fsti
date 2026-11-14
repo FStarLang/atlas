@@ -40,6 +40,7 @@ module GCert = TLS13.Wire.Generated.Certificate
 module GCV = TLS13.Wire.Generated.CertificateVerify
 module GFin = TLS13.Wire.Generated.Finished
 module SS = TLS13.Impl.Server.Send
+module SA = TLS13.Impl.Server.Auth
 module GNG = TLS13.Wire.Generated.NamedGroup
 
 type server = CR.connection_state
@@ -2003,6 +2004,33 @@ let traced_local_event
     GR.pts_to log (List.append history draws) **
     pure (local_event_draws kind resp draws)
 
+let local_transition_draws
+  (before after:CS.connection_state) (identity secret:B.bytes)
+  (kind:ST.local_event_kind) (resp:ST.server_response) (draws:RT.trace) : prop =
+  local_event_draws kind resp draws /\
+  (kind == ST.LocalSignCertificateVerify ==>
+    exists (result:option SZ.t) (output:B.bytes).
+      O.signing_execution identity secret (SA.signing_input before) 4096 output result draws /\
+      SA.signing_state before after identity output result /\
+        B.length output == 4096 /\
+        (forall len. result == Some len ==> SZ.v len <= 4096) /\
+        resp.ST.status == (if Some? result then ST.StepOk else ST.IllegalTransition) /\
+        SZ.v resp.ST.network_out_len == 0 /\ SZ.v resp.ST.app_out_len == 0)
+
+let traced_local_transition
+  (log:GR.ref RT.trace) (history:RT.trace)
+  (before after:CS.connection_state) (identity secret:B.bytes)
+  (kind:ST.local_event_kind) (resp:ST.server_response) : slprop =
+  exists* draws.
+    GR.pts_to log (List.append history draws) **
+    pure (local_transition_draws before after identity secret kind resp draws)
+
+ghost fn forget_local_transition
+  (#log:GR.ref RT.trace)
+  (kind:ST.local_event_kind) (resp:ST.server_response)
+  requires traced_local_transition log 'history 'before 'after 'identity 'secret kind resp
+  ensures traced_local_event log 'history kind resp
+
 fn process_local_event_with_credentials_traced
   (#log:GR.ref RT.trace)
   (s:server)
@@ -2065,13 +2093,17 @@ fn process_local_event_with_credentials_traced
   returns resp:ST.server_response
   ensures exists* st1 network_out_bytes app_out_bytes.
           connection_exactly s st1 **
-          traced_local_event log (Ghost.reveal 'history) kind resp **
+          traced_local_transition log (Ghost.reveal 'history) 'st0 st1
+            'credential_identity (O.private_material creds) kind resp **
           O.is_server_credentials creds 'certificate_chain 'credential_identity **
           pts_to payload 'payload_bytes **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                (kind == ST.LocalSignCertificateVerify ==>
+                  network_out_bytes == Ghost.reveal 'old_network_out /\
+                  app_out_bytes == Ghost.reveal 'old_app_out) /\
                 ST.server_local_event_end_to_end_correct
                   'st0 st1 resp kind (Ghost.reveal 'payload_bytes)
                   network_out_bytes app_out_bytes)

@@ -202,9 +202,14 @@ computed from the entry transcript, rather than an unrelated signed message.
 and updated state; rejection gives the exact unexpected-message failed state.
 The response is `StepOk` exactly for a returned signature and
 `IllegalTransition` otherwise. Both cases return zero output lengths and
-leave the network/application buffers unchanged. The legacy authentication
-wrapper and outer server dispatcher explicitly forget the stronger trace to
-preserve their current interfaces.
+leave the network/application buffers unchanged. The outer server credential
+dispatcher retains these facts in `traced_local_transition`: for P-256, its actual
+entropy suffix determines the signature and exact signing-state transition, including
+rejection, while non-signing actions record no draws. Its signing branch also
+preserves both output buffers exactly. Legacy authentication and dispatcher
+wrappers explicitly forget the stronger trace. The buffered network wrapper
+currently forgets its functional component; the full controller/observation
+correspondence is still unfinished.
 The same log now crosses `Server.process_local_event_with_credentials_traced`
 and `Server.Driver.BufferedNetwork.process_local_event_traced`, including the
 actual channel write and canonical-progress update. Their shared trace

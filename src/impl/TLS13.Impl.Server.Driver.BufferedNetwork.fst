@@ -1170,6 +1170,7 @@ fn read
               network_out_len
               app_out
               app_out_len;
+          S.forget_local_transition #log kind resp;
           with st1 network_out_bytes app_out_bytes.
             assert (
               S.connection_exactly s st1 **
