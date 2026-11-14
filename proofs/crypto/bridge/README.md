@@ -32,6 +32,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
 | `Atlas.KeySchedule.DH` | Instantiates the structured Core's total DH interface with encoded X25519 seeds and shares. The completion agrees exactly on honest generated peers; equal public shares preserve the shared secret even when raw private seeds differ. |
+| `Atlas.KeySchedule.DHExecution` | The actual Core `Generate` interpreter, twice in sequence, has exactly the independent raw-seed distribution, including its exponent-store updates. `Combine` submits the exact honest shared key even if the second public share overwrites the first exponent. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 
@@ -58,6 +59,11 @@ unreachable for honest generated peers; this is **not** an arbitrary-peer,
 rejection-preserving implementation. Clamping is not injective:
 `public_collision_consistent` handles equal public shares without assuming
 equal raw seeds, which matters when Core overwrites its exponent store.
+`DHExecution` proves these facts about `TLS.Core.generate` and
+`TLS.Core.combine`, interpreted by the existing stopped oracle semantics and
+component handler. Its expectation equality includes the resulting Core state,
+not just the public-share marginal. It is a Core-side execution building block,
+not a probabilistic interpretation of the Pulse client or server.
 
 `CoreLink.concrete_completed` has explicit premises: the completed rows are
 present, direct, SHA-256-tagged, and have the specified parent/transcript

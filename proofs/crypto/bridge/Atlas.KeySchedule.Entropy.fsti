@@ -18,6 +18,12 @@ val normalized (n:nat) : Lemma (D.mass (sample n) == 1.0R)
 val uniform_point (n:nat) (target:B.bytes_of_len n)
   : Lemma (D.probability (sample n) (fun bytes -> bytes = target) == W.point_mass (8*n))
 
+val independent_joint_expectation (n m:nat)
+  (test:B.bytes_of_len n -> B.bytes_of_len m -> Tot real)
+  : Lemma
+      (D.expect (independent n m) (fun (x,y) -> test x y) ==
+       D.expect (sample n) (fun x -> D.expect (sample m) (test x)))
+
 val independent_expectation (n m:nat)
   (left:B.bytes_of_len n -> Tot real) (right:B.bytes_of_len m -> Tot real)
   : Lemma

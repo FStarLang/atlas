@@ -26,6 +26,19 @@ let uniform_point n target =
     (D.indicator (fun bits -> bits = E.encode target));
   W.uniform_point (E.encode target)
 
+let independent_joint_expectation n m test =
+  let continuation = fun x -> D.map (fun y -> x,y) (sample m) in
+  let paired = fun (x,y) -> test x y in
+  let inner (x:B.bytes_of_len n) : Lemma
+    (D.expect (continuation x) paired == D.expect (sample m) (test x)) =
+    D.expect_map (sample m) (fun y -> x,y) paired;
+    D.expect_ext (sample m) (fun y -> paired (x,y)) (test x) in
+  FStar.Classical.forall_intro inner;
+  D.expect_bind (sample n) continuation paired;
+  D.expect_ext (sample n)
+    (fun x -> D.expect (continuation x) paired)
+    (fun x -> D.expect (sample m) (test x))
+
 let independent_expectation n m left right =
   let continuation = fun x -> D.map (fun y -> x,y) (sample m) in
   let test = fun pair -> left (fst pair) *. right (snd pair) in
