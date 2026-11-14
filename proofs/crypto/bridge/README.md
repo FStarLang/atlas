@@ -28,6 +28,14 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Derivations` | All nine no-PSK schedule values equal encoded `TLS13.Keys` results: early secret, derived early salt, handshake secret, derived handshake salt, master secret, and both handshake/application traffic secrets. X25519 rejection remains `None`. |
 | `Atlas.KeySchedule.CoreLink` | `concrete_completed` relates actual structured-Core log rows to those Atlas values, using the existing Core provenance and store invariants. This is not a disconnected replacement evaluator. |
 | `Atlas.KeySchedule.Buffers` | A non-extracted Pulse harness calls the actual `TLS13.KeySchedule` operations and establishes that all seven output buffers contain the decoded model values. |
+| `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
+| `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling of two independent 32-byte seeds and agreement of both option-valued results. |
+
+`X25519.run` models an internal exchange, not its public observation: its
+results include shared secrets. It neither conditions on success nor replaces
+rejection with a zero key. Normalization counts rejected outcomes as well as
+accepted ones; it does not prove that honest exchanges always succeed.
+The finite realization is proof-only, like the primitive realization.
 
 `CoreLink.concrete_completed` has explicit premises: the completed rows are
 present, direct, SHA-256-tagged, and have the specified parent/transcript
@@ -73,7 +81,8 @@ The structured `TLS.Security.bound` now supports both selected-PSK and no-PSK
 transcripts. This bridge establishes exact real computations, not primitive
 security assumptions or probability preservation. Remaining obligations include
 RFC mode/share parsing, state-machine checkpoint/transcript correspondence,
-RNG distributions, a probabilistic execution/observation model, consistent
+refinement of the actual RNG to the ideal entropy model, a probabilistic
+execution/observation model, consistent
 replacement of keys **and their uses**, and composition with the idealization
 theorem. The accepted-X25519 branch is connected at its shared-secret boundary;
 the model's total DH interface has not been instantiated with an
