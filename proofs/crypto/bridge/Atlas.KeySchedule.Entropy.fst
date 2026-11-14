@@ -1,0 +1,42 @@
+module Atlas.KeySchedule.Entropy
+
+open FStar.Real
+module B = TLS13.Bytes
+module D = SSProve.Distribution
+module W = SSProve.Word
+module E = Atlas.KeySchedule.Encoding
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let normalized n =
+  W.uniform_mass (8*n);
+  D.expect_map #(W.word (8*n)) #(B.bytes_of_len n)
+    (W.uniform (8*n)) (fun bits -> E.decode bits) (fun _ -> 1.0R)
+
+let uniform_point n target =
+  let same (bits:W.word (8*n)) : Lemma
+      ((E.decode bits = target) == (bits = E.encode target)) =
+    E.encode_decode bits;
+    E.decode_encode target in
+  FStar.Classical.forall_intro same;
+  D.expect_map #(W.word (8*n)) #(B.bytes_of_len n)
+    (W.uniform (8*n)) (fun bits -> E.decode bits) (D.indicator (fun bytes -> bytes = target));
+  D.expect_ext (W.uniform (8*n))
+    (fun bits -> D.indicator (fun bytes -> bytes = target) (E.decode bits))
+    (D.indicator (fun bits -> bits = E.encode target));
+  W.uniform_point (E.encode target)
+
+let independent_expectation n m left right =
+  let continuation = fun x -> D.map (fun y -> x,y) (sample m) in
+  let test = fun pair -> left (fst pair) *. right (snd pair) in
+  let inner (x:B.bytes_of_len n) : Lemma
+      (D.expect (continuation x) test == left x *. D.expect (sample m) right) =
+    D.expect_map (sample m) (fun y -> x,y) test;
+    D.expect_ext (sample m) (fun y -> test (x,y)) (fun y -> left x *. right y);
+    D.expect_scale (sample m) (left x) right in
+  FStar.Classical.forall_intro inner;
+  D.expect_bind (sample n) continuation test;
+  D.expect_ext (sample n)
+    (fun x -> D.expect (continuation x) test)
+    (fun x -> D.expect (sample m) right *. left x);
+  D.expect_scale (sample n) (D.expect (sample m) right) left
