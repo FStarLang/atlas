@@ -181,10 +181,9 @@ failure, raw-signing failure, verifier rejection, and successful canonical DER
 output separately. It does not assume that the private key matches the
 certificate. The exact functional clause is conditional on the P-256 scheme;
 RSA retains signature validity and draw classification, not an exact signing
-distribution. The legacy signing API and server authentication caller preserve
-their existing contracts by explicitly forgetting the stronger trace predicate.
-Propagating this functional result through authentication state updates and
-public endpoint observations remains unfinished.
+distribution. The legacy signing API preserves its existing contract by
+explicitly forgetting the stronger trace predicate. Propagation through public
+endpoint observations remains unfinished.
 `Signing.concrete` constructs an agreeing total callback on 130-byte
 CertificateVerify inputs and 32-byte nonces using proof-only finite tables.
 Its `sign` harness calls the actual public traced signer and identifies its
@@ -197,9 +196,15 @@ probabilistic interpretation of the complete authentication dispatcher or TCP
 endpoint.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
-and state update. Its `StepOk` response is equivalent to the signer returning
-a signature. The failure helper now exposes its exact failed state and
-`IllegalTransition` status, rather than only a general legal-response property.
+and state update. Its functional trace names the exact CertificateVerify input
+computed from the entry transcript, rather than an unrelated signed message.
+`signing_state` connects successful output to the exact stored CertificateVerify
+and updated state; rejection gives the exact unexpected-message failed state.
+The response is `StepOk` exactly for a returned signature and
+`IllegalTransition` otherwise. Both cases return zero output lengths and
+leave the network/application buffers unchanged. The legacy authentication
+wrapper and outer server dispatcher explicitly forget the stronger trace to
+preserve their current interfaces.
 The same log now crosses `Server.process_local_event_with_credentials_traced`
 and `Server.Driver.BufferedNetwork.process_local_event_traced`, including the
 actual channel write and canonical-progress update. Their shared trace

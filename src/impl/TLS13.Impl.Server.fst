@@ -3443,8 +3443,9 @@ fn process_local_event_with_credentials_traced
       rewrite (connection_exactly s 'st0) as (SA.connection_exactly s 'st0);
       let resp = SA.process_sign_certificate_verify_traced #log
         s creds network_out network_out_len app_out app_out_len;
-      with sign_result st1 network_out_bytes app_out_bytes.
-        assert (SA.connection_exactly s st1 **
+      with sign_result signature_bytes st1 network_out_bytes app_out_bytes. _;
+      O.forget_signature_trace #log sign_result;
+      assert (SA.connection_exactly s st1 **
                 O.traced_signing log (Ghost.reveal 'history) sign_result **
                 pts_to network_out network_out_bytes **
                 pts_to app_out app_out_bytes);

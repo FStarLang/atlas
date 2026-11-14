@@ -34,6 +34,7 @@ module V = Pulse.Lib.Vec
 module W = TLS13.Wire.Spec
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module CL = TLS13.ConnectionLog
 
 fn process_local_unexpected_message
   (s:server)
@@ -61,6 +62,9 @@ fn process_local_unexpected_message
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
                 resp.ST.status == ST.IllegalTransition /\
+                SZ.v resp.ST.network_out_len == 0 /\ SZ.v resp.ST.app_out_len == 0 /\
+                network_out_bytes == Ghost.reveal 'old_network_out /\
+                app_out_bytes == Ghost.reveal 'old_app_out /\
                 st1 == CM.local_fail_state 'st0 CM.tls_unexpected_message_error /\
                 ST.server_local_event_end_to_end_correct
                   'st0
@@ -146,6 +150,17 @@ fn process_local_unexpected_message
   resp
 }
 
+#push-options "--z3rlimit 10"
+let signing_state_some (before:CS.connection_state) (identity output:B.bytes)
+  (len:SZ.t) (cv:GCV.certificateVerify)
+  : Lemma
+      (requires cv.GCV.algorithm == CryptoSpec.credential_signature_scheme identity /\
+        cv.GCV.signature == CL.raw_slice output 0 (SZ.v len))
+      (ensures signing_state before (CM.signed_certificate_verify_state before cv)
+        identity output (Some len))
+= ()
+#pop-options
+
 fn process_sign_certificate_verify_traced
   (#log:GR.ref RT.trace)
   (s:server)
@@ -182,14 +197,23 @@ fn process_sign_certificate_verify_traced
                         (Ghost.reveal 'credential_identity))
                   | None -> False))
   returns resp:ST.server_response
-  ensures exists* (sign_result:option SZ.t) st1 network_out_bytes app_out_bytes.
+  ensures exists* (sign_result:option SZ.t) signature_bytes st1 network_out_bytes app_out_bytes.
           connection_exactly s st1 **
-          O.traced_signing log (Ghost.reveal 'history) sign_result **
+          O.traced_signature log (Ghost.reveal 'history)
+            (Ghost.reveal 'credential_identity) (O.private_material creds)
+            (signing_input 'st0) 4096 signature_bytes sign_result **
           O.is_server_credentials creds 'certificate_chain 'credential_identity **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                B.length signature_bytes == 4096 /\
+                (forall len. sign_result == Some len ==> SZ.v len <= 4096) /\
+                signing_state 'st0 st1 'credential_identity signature_bytes sign_result /\
+                resp.ST.status == (if Some? sign_result then ST.StepOk else ST.IllegalTransition) /\
+                SZ.v resp.ST.network_out_len == 0 /\ SZ.v resp.ST.app_out_len == 0 /\
+                network_out_bytes == Ghost.reveal 'old_network_out /\
+                app_out_bytes == Ghost.reveal 'old_app_out /\
                 Some? sign_result == (resp.ST.status = ST.StepOk) /\
                 ST.server_local_event_end_to_end_correct
                   'st0
@@ -283,7 +307,11 @@ fn process_sign_certificate_verify_traced
       130sz
       (V.vec_to_array signature_vec)
       4096sz;
-  O.forget_signature_trace #log sign_result;
+  with signed_bytes. assert (pts_to (V.vec_to_array signature_vec) signed_bytes);
+  rewrite (O.traced_signature log 'history 'credential_identity (O.private_material creds)
+    (CL.raw_slice certificate_verify_input_bytes 0 130) 4096 signed_bytes sign_result)
+    as (O.traced_signature log 'history 'credential_identity (O.private_material creds)
+      (signing_input 'st0) 4096 signed_bytes sign_result);
   match sign_result {
     None -> {
       V.to_vec_pts_to signature_vec;
@@ -344,6 +372,7 @@ fn process_sign_certificate_verify_traced
             (Ghost.reveal 'credential_identity);
         GCV.signature = (Ghost.reveal signature <: GCV.certificateVerify_signature);
       });
+      signing_state_some 'st0 'credential_identity signature_bytes signature_len cv;
       let lcv = {
         IM.certificate_verify_scheme = scheme_code;
         IM.certificate_verify_signature = signature_vec;
@@ -520,7 +549,8 @@ fn process_sign_certificate_verify
   let log = GR.alloc ([] <: RT.trace);
   let resp = process_sign_certificate_verify_traced #log
     s creds network_out network_out_len app_out app_out_len;
-  with sign_result st1 network_out_bytes app_out_bytes. _;
+  with sign_result signature_bytes st1 network_out_bytes app_out_bytes. _;
+  O.forget_signature_trace #log sign_result;
   unfold (O.traced_signing log [] sign_result);
   with draws. _;
   GR.free log;

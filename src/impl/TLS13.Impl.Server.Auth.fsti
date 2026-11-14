@@ -31,11 +31,26 @@ module V = Pulse.Lib.Vec
 module W = TLS13.Wire.Spec
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module CL = TLS13.ConnectionLog
+module GCV = TLS13.Wire.Generated.CertificateVerify
 
 type server = CR.connection_state
 
 let connection_exactly (s:server) (st:CS.connection_state) : slprop =
   CR.connection_exactly s st
+
+let signing_input (st:CS.connection_state) : GTot B.bytes =
+  H.certificate_verify_input (Tr.hash st.CS.cs_model.CS.model_handshake.CS.hs_transcript)
+
+let signing_state (before after:CS.connection_state) (identity output:B.bytes)
+  (result:option SZ.t) : prop =
+  match result with
+  | None -> after == CM.local_fail_state before CM.tls_unexpected_message_error
+  | Some len ->
+    exists (cv:GCV.certificateVerify).
+      cv.GCV.algorithm == CryptoSpec.credential_signature_scheme identity /\
+      cv.GCV.signature == CL.raw_slice output 0 (SZ.v len) /\
+      after == CM.signed_certificate_verify_state before cv
 
 fn process_local_unexpected_message
   (s:server)
@@ -63,6 +78,9 @@ fn process_local_unexpected_message
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
                 resp.ST.status == ST.IllegalTransition /\
+                SZ.v resp.ST.network_out_len == 0 /\ SZ.v resp.ST.app_out_len == 0 /\
+                network_out_bytes == Ghost.reveal 'old_network_out /\
+                app_out_bytes == Ghost.reveal 'old_app_out /\
                 st1 == CM.local_fail_state 'st0 CM.tls_unexpected_message_error /\
                 ST.server_local_event_end_to_end_correct
                   'st0
@@ -109,14 +127,23 @@ fn process_sign_certificate_verify_traced
                         (Ghost.reveal 'credential_identity))
                   | None -> False))
   returns resp:ST.server_response
-  ensures exists* (sign_result:option SZ.t) st1 network_out_bytes app_out_bytes.
+  ensures exists* (sign_result:option SZ.t) signature_bytes st1 network_out_bytes app_out_bytes.
           connection_exactly s st1 **
-          O.traced_signing log (Ghost.reveal 'history) sign_result **
+          O.traced_signature log (Ghost.reveal 'history)
+            (Ghost.reveal 'credential_identity) (O.private_material creds)
+            (signing_input 'st0) 4096 signature_bytes sign_result **
           O.is_server_credentials creds 'certificate_chain 'credential_identity **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                B.length signature_bytes == 4096 /\
+                (forall len. sign_result == Some len ==> SZ.v len <= 4096) /\
+                signing_state 'st0 st1 'credential_identity signature_bytes sign_result /\
+                resp.ST.status == (if Some? sign_result then ST.StepOk else ST.IllegalTransition) /\
+                SZ.v resp.ST.network_out_len == 0 /\ SZ.v resp.ST.app_out_len == 0 /\
+                network_out_bytes == Ghost.reveal 'old_network_out /\
+                app_out_bytes == Ghost.reveal 'old_app_out /\
                 Some? sign_result == (resp.ST.status = ST.StepOk) /\
                 ST.server_local_event_end_to_end_correct
                   'st0 st1 resp ST.LocalSignCertificateVerify B.empty
