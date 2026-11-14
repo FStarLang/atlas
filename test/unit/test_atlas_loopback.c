@@ -54,13 +54,24 @@
 
 static const uint8_t k_ping[] = {'p', 'i', 'n', 'g'};
 
-enum write_fault { NO_WRITE_FAULT, APPLICATION_WRITE, KEY_UPDATE_WRITE, CLOSE_WRITE };
+enum write_fault {
+  NO_WRITE_FAULT, APPLICATION_WRITE, KEY_UPDATE_WRITE, CLOSE_WRITE,
+  HELLO_WRITE, PROTECTED_HANDSHAKE_WRITE
+};
 
 static bool fault_armed;
+static bool handshake_started;
+static enum write_fault handshake_fault;
 static size_t fault_prefix;
 static size_t fault_written;
 static unsigned fault_writes;
 static unsigned fault_closes;
+
+static bool is_handshake_fault(enum write_fault fault) {
+  return fault == HELLO_WRITE || fault == PROTECTED_HANDSHAKE_WRITE;
+}
+
+static void arm_write_fault(size_t prefix);
 
 size_t __real_Common_TCP_read(Common_TCP_channel ch, uint8_t *out, size_t len);
 size_t __real_Common_TCP_read_full(Common_TCP_channel ch, uint8_t *out, size_t len);
@@ -87,6 +98,12 @@ size_t __wrap_Common_TCP_read_full(Common_TCP_channel ch, uint8_t *out, size_t l
 }
 
 size_t __wrap_Common_TCP_write(Common_TCP_channel ch, uint8_t *buf, size_t len) {
+  handshake_started = true;
+  if (!fault_armed && len >= 5u &&
+      ((handshake_fault == HELLO_WRITE && buf[0] == 22u) ||
+       (handshake_fault == PROTECTED_HANDSHAKE_WRITE && buf[0] == 23u))) {
+    arm_write_fault(fault_prefix);
+  }
   if (!fault_armed) {
     return __real_Common_TCP_write(ch, buf, len);
   }
@@ -115,7 +132,7 @@ static void arm_write_fault(size_t prefix) {
 }
 
 static int check_write_failure(int status) {
-  if (status == 0 || fault_writes != 1u || fault_written != fault_prefix ||
+  if (!fault_armed || status == 0 || fault_writes != 1u || fault_written != fault_prefix ||
       fault_closes != 1u) {
     fprintf(stderr,
             "atlas short write: status=%d writes=%u bytes=%zu/%zu closes=%u\n",
@@ -200,21 +217,31 @@ static int run_atlas_server(
     const uint8_t *private_key,
     size_t private_key_len,
     enum write_fault fault,
-    bool peer_fault,
+    enum write_fault peer_fault,
     size_t prefix) {
   alarm(30);
   tls13_server_driver *server = NULL;
   uint8_t received[TLS13_SERVER_DRIVER_RECEIVE_BUFFER_SIZE] = {0};
   int rc = 1;
 
-  if (tls13_server_driver_accept(
+  handshake_fault = fault;
+  int accept_rc = tls13_server_driver_accept(
           &server,
           "127.0.0.1",
           port,
           certificate_chain,
           certificate_chain_len,
           private_key,
-          private_key_len) != 0) {
+          private_key_len);
+  if (is_handshake_fault(fault) || is_handshake_fault(peer_fault)) {
+    if (accept_rc == 0 || server != NULL) {
+      fprintf(stderr, "atlas short write: server accepted a truncated handshake\n");
+    } else {
+      rc = is_handshake_fault(fault) ? check_write_failure(accept_rc) : 0;
+    }
+    goto done;
+  }
+  if (accept_rc != 0) {
     fprintf(stderr, "atlas loopback: verified server failed during accept\n");
     goto done;
   }
@@ -257,7 +284,7 @@ static int run_atlas_server(
     }
     goto done;
   }
-  if (peer_fault) {
+  if (peer_fault != NO_WRITE_FAULT) {
     size_t received_len = 0;
     if (tls13_server_driver_receive_application_data(
             server, received, sizeof received, &received_len) == 0 ||
@@ -289,31 +316,38 @@ static int run_atlas_client(
     const uint8_t *trust_anchor,
     size_t trust_anchor_len,
     enum write_fault fault,
-    bool peer_fault,
+    enum write_fault peer_fault,
     size_t prefix) {
   alarm(30);
   tls13_client_driver *client = NULL;
   uint8_t received[TLS13_CLIENT_DRIVER_RECEIVE_BUFFER_SIZE] = {0};
   char connect_error[256] = {0};
   int rc = 1;
+  handshake_fault = fault;
 
   /* The verified client driver owns its socket: it binds, connects and
      handshakes inside one call, so there is no connected fd to hand it and no
      way to wait for the peer's listen() from out here.  Retry the whole
      connect for a bounded window instead.
-     Retrying cannot mask a handshake failure: the server serves exactly one
-     connection and then exits, so a genuine rejection leaves nothing listening
-     and the next attempt fails immediately -- and the server's own non-zero
-     exit status fails the test regardless of what the client concludes. */
+     Retry only before any handshake write. Once connected, a rejection or
+     injected short write must not cause another connection attempt. */
   int connect_rc = 1;
   for (unsigned attempt = 0; attempt < 100u; ++attempt) {
     connect_rc = tls13_client_driver_connect_reporting(
         &client, "127.0.0.1", port, "localhost", trust_anchor, trust_anchor_len,
         0u, connect_error, sizeof connect_error);
-    if (connect_rc == 0) {
+    if (connect_rc == 0 || handshake_started) {
       break;
     }
     usleep(20000);
+  }
+  if (is_handshake_fault(fault) || is_handshake_fault(peer_fault)) {
+    if (connect_rc == 0 || client != NULL) {
+      fprintf(stderr, "atlas short write: client accepted a truncated handshake\n");
+    } else {
+      rc = is_handshake_fault(fault) ? check_write_failure(connect_rc) : 0;
+    }
+    goto done;
   }
   if (connect_rc != 0) {
     fprintf(stderr, "atlas loopback: verified client failed to connect: %s\n",
@@ -358,7 +392,7 @@ static int run_atlas_client(
     }
     goto done;
   }
-  if (peer_fault) {
+  if (peer_fault != NO_WRITE_FAULT) {
     size_t received_len = 0;
     if (tls13_client_driver_receive_application_data(
             client, received, sizeof received, &received_len) == 0 ||
@@ -397,6 +431,9 @@ static int run_pair(
     size_t prefix) {
   uint16_t port = 0;
   fault_armed = false;
+  handshake_started = false;
+  handshake_fault = NO_WRITE_FAULT;
+  fault_prefix = prefix;
   if (reserve_loopback_port(&port) != 0) {
     return 1;
   }
@@ -410,13 +447,13 @@ static int run_pair(
   if (child == 0) {
     int child_rc = run_atlas_server(
         port, certificate_chain, certificate_chain_len, private_key, private_key_len,
-        server_fault, client_fault != NO_WRITE_FAULT, prefix);
+        server_fault, client_fault, prefix);
     _exit(child_rc == 0 ? 0 : 1);
   }
 
   int client_rc = run_atlas_client(
       port, trust_anchor, trust_anchor_len,
-      client_fault, server_fault != NO_WRITE_FAULT, prefix);
+      client_fault, server_fault, prefix);
   if (client_rc != 0) {
     /* Do not wait out the server's alarm: if the client gave up, the server is
        blocked on a peer that will never speak again. */
@@ -461,7 +498,7 @@ int main(void) {
                trust_anchor, trust_anchor_len, NO_WRITE_FAULT, NO_WRITE_FAULT, 0u) != 0) {
     goto done;
   }
-  for (enum write_fault fault = APPLICATION_WRITE; fault <= CLOSE_WRITE; ++fault) {
+  for (enum write_fault fault = APPLICATION_WRITE; fault <= PROTECTED_HANDSHAKE_WRITE; ++fault) {
     for (size_t prefix = 0u; prefix <= 1u; ++prefix) {
       if (run_pair(certificate_chain, certificate_chain_len, private_key, private_key_len,
                    trust_anchor, trust_anchor_len, fault, NO_WRITE_FAULT, prefix) != 0 ||

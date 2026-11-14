@@ -29,6 +29,13 @@ A linker wrapper sends the prefix through the real C transport and injects
 the short count at the extracted driver's external boundary. The tests
 require failure, exactly one close, rejection of subsequent sends, and no
 further reads or writes; the peer must not accept a truncated record.
+Eight additional cases interrupt the Hello or first protected-handshake
+record on either endpoint, again at zero-byte and one-byte prefixes. These
+require a failed public handshake with no returned driver, exactly one close,
+no subsequent I/O or connection retry, and rejection by the peer. Faults arm
+at the selected record's actual write, so preceding handshake reads remain
+allowed. In particular, the server protected-record case exercises the
+automatic local-action dispatcher's terminal transport-failure branch.
 These complement the actual EOF/error tests in `make test-tcp-io`.
 
 The generic sample driver now accepts bounded write counts from its endpoint
