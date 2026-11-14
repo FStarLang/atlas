@@ -87,6 +87,19 @@ log. This initial draw must remain in the trace even when the driver later
 discards its material and refreshes it. The endpoint drivers do not yet thread
 one shared trace through initialization, server refresh, and signing.
 
+`ServerCredentials.sign_certificate_verify_traced` records the actual
+RSA-PSS salt or P-256 nonce call. Its trace is empty or contains one 32-byte
+event; a returned signature requires a successful event. A successful draw
+can still be followed by signing or certificate-verification failure, and
+those branches retain the draw rather than relabeling it as an RNG failure.
+The signature-validity contract and legacy API are preserved. The modified
+RSA/P-256 signing proofs verify with rlimit 10.
+`Server.Auth.process_sign_certificate_verify_traced` carries that same log
+through the actual transcript hashing, signature-input construction, signing,
+and state update. Its `StepOk` response is equivalent to the signer returning
+a signature. The failure helper now exposes its exact failed state and
+`IllegalTransition` status, rather than only a general legal-response property.
+
 `RandomTrace.per_call` states the external conditional law for one RNG call
 given its complete prior entropy history. Successful bytes are uniform and
 fresh; the failure policy sees only prior call widths and success flags.

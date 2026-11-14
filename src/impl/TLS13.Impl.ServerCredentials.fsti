@@ -28,6 +28,9 @@ module SZ = FStar.SizeT
 module T = TLS13.Types
 module U16 = FStar.UInt16
 module U8 = FStar.UInt8
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module L = FStar.List.Tot
 
 val server_credentials : Type0
 
@@ -63,6 +66,50 @@ fn server_credentials_clone (creds:server_credentials)
   returns clone: server_credentials
   ensures is_server_credentials creds 'certificate_chain 'credential_identity **
           is_server_credentials clone 'certificate_chain 'credential_identity
+
+let signing_draws (result:option SZ.t) (draws:RT.trace) : prop =
+  match draws with
+  | [] -> None? result
+  | [event] -> event.RT.width == 32 /\ (Some? result ==> Some? event.RT.value)
+  | _ -> False
+
+let traced_signing (log:GR.ref RT.trace) (history:RT.trace)
+  (result:option SZ.t) : slprop =
+  exists* draws.
+    GR.pts_to log (L.append history draws) ** pure (signing_draws result draws)
+
+fn sign_certificate_verify_traced
+  (#log:GR.ref RT.trace)
+  (creds:server_credentials)
+  (input:array U8.t)
+  (input_len:SZ.t)
+  (signature:array U8.t)
+  (signature_capacity:SZ.t)
+  requires is_server_credentials creds 'certificate_chain 'credential_identity **
+           GR.pts_to log 'history **
+           pts_to input 'input_bytes **
+           pts_to signature 'old_signature **
+           pure (SZ.v input_len <= B.length 'input_bytes /\
+                 B.length 'old_signature == SZ.v signature_capacity)
+  returns result: option SZ.t
+  ensures exists* signature_bytes.
+          is_server_credentials creds 'certificate_chain 'credential_identity **
+          traced_signing log (Ghost.reveal 'history) result **
+          pts_to input 'input_bytes **
+          pts_to signature signature_bytes **
+          pure (SZ.v input_len <= B.length (Ghost.reveal 'input_bytes) /\
+                B.length signature_bytes == SZ.v signature_capacity /\
+                (match result with
+                 | Some signature_len ->
+                   SZ.v signature_len <= SZ.v signature_capacity /\
+                   SZ.v signature_len <= B.length signature_bytes /\
+                   C.verify_signature
+                     (C.credential_signature_scheme
+                       (Ghost.reveal 'credential_identity))
+                     (Ghost.reveal 'credential_identity)
+                     (Seq.slice (Ghost.reveal 'input_bytes) 0 (SZ.v input_len))
+                     (Seq.slice signature_bytes 0 (SZ.v signature_len))
+                 | None -> True))
 
 fn sign_certificate_verify
   (creds:server_credentials)

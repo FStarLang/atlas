@@ -21,6 +21,10 @@ module T = TLS13.Types
 module U16 = FStar.UInt16
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module L = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
 
 inline_for_extraction noextract unfold let ( +^ ) = SZ.add
 inline_for_extraction noextract unfold let ( -^ ) = SZ.sub
@@ -420,8 +424,25 @@ let checked_signed
     (ensures signed chain input input_len sg cap (Some len))
   = raw_slice_full chain (B.length chain)
 
-#push-options "--z3rlimit 60"
+ghost fn close_signing_trace
+  (#log:GR.ref RT.trace)
+  (#history:erased RT.trace)
+  (draws:RT.trace)
+  (result:option SZ.t)
+  requires GR.pts_to log (L.append (Ghost.reveal history) draws) **
+    pure (signing_draws result draws)
+  ensures traced_signing log (Ghost.reveal history) result
+{
+  introduce exists* (suffix:RT.trace).
+    GR.pts_to log (L.append (Ghost.reveal history) suffix) **
+    pure (signing_draws result suffix)
+    with draws;
+  fold (traced_signing log (Ghost.reveal history) result)
+}
+
+#push-options "--z3rlimit 10"
 fn sign_rsa
+  (#log:GR.ref RT.trace)
   (chain:array U8.t)
   (chain_len:SZ.t)
   (secret:array U8.t)
@@ -431,6 +452,7 @@ fn sign_rsa
   (signature:array U8.t)
   (signature_capacity:SZ.t)
   requires pts_to chain 'chain_bytes **
+           GR.pts_to log 'history **
            pts_to secret 'secret_bytes **
            pts_to input 'input_bytes **
            pts_to signature 'old_signature **
@@ -441,6 +463,7 @@ fn sign_rsa
                  C.credential_signature_scheme 'chain_bytes == T.Rsa_pss_rsae_sha256)
   returns result: option SZ.t
   ensures exists* signature_bytes.
+          traced_signing log (Ghost.reveal 'history) result **
           pts_to chain 'chain_bytes **
           pts_to secret 'secret_bytes **
           pts_to input 'input_bytes **
@@ -448,6 +471,7 @@ fn sign_rsa
           pure (signed 'chain_bytes 'input_bytes input_len
                   signature_bytes signature_capacity result)
 {
+  LP.append_l_nil (Ghost.reveal 'history);
   let mut pk = [| 0uy; raw_key_capacity |];
   let mut exponent = [| 0uy; raw_key_capacity |];
   let mut lens = [| 0sz; 2sz |];
@@ -457,7 +481,8 @@ fn sign_rsa
       chain chain_len pk raw_key_capacity exponent raw_key_capacity lens;
   let modulus_len = lens.(0sz);
   if (k = 1uy && SZ.lte modulus_len signature_capacity) {
-    let got = Cr.random_bytes salt 32sz;
+    let got = RT.random_bytes #log salt 32sz;
+    with salt_bytes. assert (pts_to salt salt_bytes);
     if got {
       let ok =
         Cr.sign_rsa_pss_rsae_sha256
@@ -471,24 +496,34 @@ fn sign_rsa
           with sg. assert (pts_to signature sg);
           checked_signed 'chain_bytes 'input_bytes input_len sg
             signature_capacity modulus_len T.Rsa_pss_rsae_sha256;
+          close_signing_trace #log #'history
+            [RT.recorded 32 got salt_bytes] (Some modulus_len);
           Some modulus_len
         } else {
+          close_signing_trace #log #'history
+            [RT.recorded 32 got salt_bytes] (None #SZ.t);
           None #SZ.t
         }
       } else {
+        close_signing_trace #log #'history
+          [RT.recorded 32 got salt_bytes] (None #SZ.t);
         None #SZ.t
       }
     } else {
+      close_signing_trace #log #'history
+        [RT.recorded 32 got salt_bytes] (None #SZ.t);
       None #SZ.t
     }
   } else {
+    close_signing_trace #log #'history [] (None #SZ.t);
     None #SZ.t
   }
 }
 #pop-options
 
-#push-options "--z3rlimit 60"
+#push-options "--z3rlimit 10"
 fn sign_p256
+  (#log:GR.ref RT.trace)
   (chain:array U8.t)
   (chain_len:SZ.t)
   (secret:array U8.t)
@@ -497,6 +532,7 @@ fn sign_p256
   (signature:array U8.t)
   (signature_capacity:SZ.t)
   requires pts_to chain 'chain_bytes **
+           GR.pts_to log 'history **
            pts_to secret 'secret_bytes **
            pts_to input 'input_bytes **
            pts_to signature 'old_signature **
@@ -507,6 +543,7 @@ fn sign_p256
                  C.credential_signature_scheme 'chain_bytes == T.Ecdsa_secp256r1_sha256)
   returns result: option SZ.t
   ensures exists* signature_bytes.
+          traced_signing log (Ghost.reveal 'history) result **
           pts_to chain 'chain_bytes **
           pts_to secret 'secret_bytes **
           pts_to input 'input_bytes **
@@ -514,10 +551,12 @@ fn sign_p256
           pure (signed 'chain_bytes 'input_bytes input_len
                   signature_bytes signature_capacity result)
 {
+  LP.append_l_nil (Ghost.reveal 'history);
   let mut nonce = [| 0uy; 32sz |];
   let mut raw = [| 0uy; 64sz |];
   if (SZ.gte signature_capacity 72sz) {
-    let got = Cr.random_bytes nonce 32sz;
+    let got = RT.random_bytes #log nonce 32sz;
+    with nonce_bytes. assert (pts_to nonce nonce_bytes);
     if got {
       let ok = Cr.sign_ecdsa_secp256r1_sha256 secret nonce input input_len raw;
       if ok {
@@ -530,24 +569,34 @@ fn sign_p256
           with sg. assert (pts_to signature sg);
           checked_signed 'chain_bytes 'input_bytes input_len sg
             signature_capacity len T.Ecdsa_secp256r1_sha256;
+          close_signing_trace #log #'history
+            [RT.recorded 32 got nonce_bytes] (Some len);
           Some len
         } else {
+          close_signing_trace #log #'history
+            [RT.recorded 32 got nonce_bytes] (None #SZ.t);
           None #SZ.t
         }
       } else {
+        close_signing_trace #log #'history
+          [RT.recorded 32 got nonce_bytes] (None #SZ.t);
         None #SZ.t
       }
     } else {
+      close_signing_trace #log #'history
+        [RT.recorded 32 got nonce_bytes] (None #SZ.t);
       None #SZ.t
     }
   } else {
+    close_signing_trace #log #'history [] (None #SZ.t);
     None #SZ.t
   }
 }
 #pop-options
 
-#push-options "--z3rlimit 40"
+#push-options "--z3rlimit 10"
 fn sign_with
+  (#log:GR.ref RT.trace)
   (c:server_credentials)
   (chain:array U8.t)
   (secret:array U8.t)
@@ -556,6 +605,7 @@ fn sign_with
   (signature:array U8.t)
   (signature_capacity:SZ.t)
   requires pts_to chain 'chain_bytes **
+           GR.pts_to log 'history **
            pts_to secret 'secret_bytes **
            pts_to input 'input_bytes **
            pts_to signature 'old_signature **
@@ -564,6 +614,7 @@ fn sign_with
                  B.length 'old_signature == SZ.v signature_capacity)
   returns result: option SZ.t
   ensures exists* signature_bytes.
+          traced_signing log (Ghost.reveal 'history) result **
           pts_to chain 'chain_bytes **
           pts_to secret 'secret_bytes **
           pts_to input 'input_bytes **
@@ -573,14 +624,59 @@ fn sign_with
 {
   C.lemma_credential_signature_scheme_def 'chain_bytes;
   if (c.kind = 1uy) {
-    sign_rsa chain c.chain_len secret c.secret_len input input_len
+    sign_rsa #log chain c.chain_len secret c.secret_len input input_len
       signature signature_capacity
   } else {
-    sign_p256 chain c.chain_len secret input input_len
+    sign_p256 #log chain c.chain_len secret input input_len
       signature signature_capacity
   }
 }
 #pop-options
+
+fn sign_certificate_verify_traced
+  (#log:GR.ref RT.trace)
+  (creds:server_credentials)
+  (input:array U8.t)
+  (input_len:SZ.t)
+  (signature:array U8.t)
+  (signature_capacity:SZ.t)
+  requires is_server_credentials creds 'certificate_chain 'credential_identity **
+           GR.pts_to log 'history **
+           pts_to input 'input_bytes **
+           pts_to signature 'old_signature **
+           pure (SZ.v input_len <= B.length 'input_bytes /\
+                 B.length 'old_signature == SZ.v signature_capacity)
+  returns result: option SZ.t
+  ensures exists* signature_bytes.
+          is_server_credentials creds 'certificate_chain 'credential_identity **
+          traced_signing log (Ghost.reveal 'history) result **
+          pts_to input 'input_bytes **
+          pts_to signature signature_bytes **
+          pure (SZ.v input_len <= B.length (Ghost.reveal 'input_bytes) /\
+                B.length signature_bytes == SZ.v signature_capacity /\
+                (match result with
+                 | Some signature_len ->
+                   SZ.v signature_len <= SZ.v signature_capacity /\
+                   SZ.v signature_len <= B.length signature_bytes /\
+                   C.verify_signature
+                     (C.credential_signature_scheme
+                       (Ghost.reveal 'credential_identity))
+                     (Ghost.reveal 'credential_identity)
+                     (Seq.slice (Ghost.reveal 'input_bytes) 0 (SZ.v input_len))
+                     (Seq.slice signature_bytes 0 (SZ.v signature_len))
+                 | None -> True))
+{
+  unfold (is_server_credentials creds 'certificate_chain 'credential_identity);
+  V.to_array_pts_to creds.chain;
+  V.to_array_pts_to creds.secret;
+  let result =
+    sign_with #log creds (V.vec_to_array creds.chain) (V.vec_to_array creds.secret)
+      input input_len signature signature_capacity;
+  V.to_vec_pts_to creds.chain;
+  V.to_vec_pts_to creds.secret;
+  fold (is_server_credentials creds 'certificate_chain 'credential_identity);
+  result
+}
 
 fn sign_certificate_verify
   (creds:server_credentials)
@@ -612,15 +708,12 @@ fn sign_certificate_verify
                      (Seq.slice signature_bytes 0 (SZ.v signature_len))
                  | None -> True))
 {
-  unfold (is_server_credentials creds 'certificate_chain 'credential_identity);
-  V.to_array_pts_to creds.chain;
-  V.to_array_pts_to creds.secret;
-  let result =
-    sign_with creds (V.vec_to_array creds.chain) (V.vec_to_array creds.secret)
-      input input_len signature signature_capacity;
-  V.to_vec_pts_to creds.chain;
-  V.to_vec_pts_to creds.secret;
-  fold (is_server_credentials creds 'certificate_chain 'credential_identity);
+  let log = GR.alloc ([] <: RT.trace);
+  let result = sign_certificate_verify_traced #log
+    creds input input_len signature signature_capacity;
+  unfold (traced_signing log [] result);
+  with draws. _;
+  GR.free log;
   result
 }
 
