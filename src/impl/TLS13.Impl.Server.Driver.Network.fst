@@ -328,7 +328,9 @@ let lemma_legal_response_for_event_preserves_supported_profile_selection
          | CS.ConnLocalEvent (CS.LocalFail _) -> True
          | _ -> False))
       (ensures
-        server_driver_supported_profile_selection st1 credential_identity)
+        server_driver_supported_profile_selection st1 credential_identity /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 =
   assert (CS.legal_connection_delta
     st0
@@ -405,7 +407,9 @@ let lemma_legal_network_response_preserves_supported_profile_selection
           app_out /\
         server_driver_supported_profile_selection st0 credential_identity)
       (ensures
-        server_driver_supported_profile_selection st1 credential_identity)
+        server_driver_supported_profile_selection st1 credential_identity /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 =
   assert (ST.legal_response_for_event
     st0
@@ -439,7 +443,9 @@ let lemma_server_driver_network_process_correct_preserves_supported_profile_sele
         server_driver_network_process_correct st0 st1 resp sent sent' /\
         server_driver_supported_profile_selection st0 credential_identity)
       (ensures
-        server_driver_supported_profile_selection st1 credential_identity)
+        server_driver_supported_profile_selection st1 credential_identity /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 =
   let input =
     ID.indefinite_description_ghost

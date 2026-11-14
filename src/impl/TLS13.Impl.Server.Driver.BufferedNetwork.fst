@@ -87,7 +87,9 @@ let result_valid
     buffer_resp
     (Ghost.reveal result.buffered_network_read.network_read_prefix)
     after.endpoint_network_out
-    after.endpoint_app_out
+    after.endpoint_app_out /\
+  after.endpoint_connection.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+    before.endpoint_connection.CS.cs_model.CS.model_handshake.CS.hs_server_selection
 
 let lemma_result_valid_preserves
   (e:endpoint)
@@ -99,6 +101,8 @@ let lemma_result_valid_preserves
       (ensures
         after.endpoint_connection.CS.cs_model.CS.model_config ==
           before.endpoint_connection.CS.cs_model.CS.model_config /\
+        after.endpoint_connection.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          before.endpoint_connection.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
         ST.server_end_to_end_invariant after.endpoint_connection)
 =
   let response =
@@ -1785,6 +1789,8 @@ fn drive
         B.length app_out_bytes == SZ.v app_out_capacity /\
         st1.CS.cs_model.CS.model_config ==
           'st0.CS.cs_model.CS.model_config /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
         ST.server_end_to_end_invariant st1 /\
         completed_drive_correct
           'st0

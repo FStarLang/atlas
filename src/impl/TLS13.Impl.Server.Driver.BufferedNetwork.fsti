@@ -309,6 +309,8 @@ fn drive
         B.length app_out_bytes == SZ.v app_out_capacity /\
         st1.CS.cs_model.CS.model_config ==
           'st0.CS.cs_model.CS.model_config /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
         ST.server_end_to_end_invariant st1 /\
         completed_drive_correct
           'st0

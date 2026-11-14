@@ -127,6 +127,9 @@ Buffered local-event processing also preserves the exact stored server
 selection, including its random and private-share material, not only the
 supported-profile predicate. This exposes the existing preservation argument
 needed to carry entropy provenance through subsequent local actions.
+Buffered network driving now preserves that exact selection as well, through
+the verified stream endpoint's result relation, including decoding failures,
+received alerts, and exhaustion.
 
 `RandomTrace.per_call` states the external conditional law for one RNG call
 given its complete prior entropy history. Successful bytes are uniform and
