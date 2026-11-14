@@ -559,6 +559,7 @@ fn rec drive_handshake
                   with st_flight.
                     assert (Interrupted.after_write (flight <> BH.ServerFlightTransportFailed) d st_flight
                       'certificate_chain 'credential_identity 'buffered buffered_len);
+                  unfold (BH.flight_observation d 'st0 st_flight flight);
                   payload_selection_source 'st0 st_flight material_bytes;
                   match flight {
                     BH.ServerFlightOk -> {
@@ -622,6 +623,7 @@ fn rec drive_handshake
                   with st_flight.
                     assert (Interrupted.after_write (flight <> BH.ServerFlightTransportFailed) d st_flight
                       'certificate_chain 'credential_identity 'buffered buffered_len);
+                  unfold (BH.flight_observation d 'st0 st_flight flight);
                   payload_selection_source 'st0 st_flight material_bytes;
                   match flight {
                     BH.ServerFlightOk -> {

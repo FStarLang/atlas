@@ -121,6 +121,16 @@ return `ServerFlightTransportFailed` on an incomplete write, without changing
 the protocol-produced state or credential provenance. `Driver.LocalOutput`
 proves that non-sending local operations, including shared-secret derivation,
 have zero-length writes.
+Both ServerHello write sites additionally retain the actual output buffer,
+bounded count, end-to-end response relation, and exact post-write TCP snapshot.
+The combined classical and hybrid flights preserve a `flight_observation`:
+the requested prefix accounts for the entire logical sent-history change,
+while the actual-count prefix accounts for the physical snapshot.
+`ServerFlightTransportFailed` is equivalent to an incomplete write; derivation
+and readiness failures record zero output. Selection and derivation explicitly
+preserve sent history. The outer workflow currently forgets this flight
+observation, just as it summarizes the local-action journal. These operational
+facts do not extend the cryptographic reduction's selected-X25519 scope.
 
 `BufferedLocal` and `BufferedWorkflow` also stop after incomplete writes, with
 explicit `LocalTransportFailed` and `HandshakeTransportFailed` outcomes.

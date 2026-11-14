@@ -25,12 +25,40 @@ module T = TLS13.Types
 module U8 = FStar.UInt8
 module GSHbody = TLS13.Wire.Generated.ServerHello_body
 module GNG = TLS13.Wire.Generated.NamedGroup
+module MR = Pulse.Lib.MonotonicGhostRef
+module CPI = Common.ProtocolImplementation
 
 type server_flight_result =
   | ServerFlightOk
   | ServerFlightDeriveFailed
   | ServerFlightSendNotReady
   | ServerFlightTransportFailed
+
+noeq type flight_output = {
+  network: B.bytes;
+  requested: SZ.t;
+  written: SZ.t;
+}
+
+let flight_output_correct (before after:CS.connection_state)
+  (result:server_flight_result) (output:flight_output) : prop =
+  SZ.v output.written <= SZ.v output.requested /\
+  SZ.v output.requested <= B.length output.network /\
+  Seq.equal after.CS.cs_wire_log.CL.raw_sent
+    (B.append before.CS.cs_wire_log.CL.raw_sent
+      (CPI.output_prefix output.network output.requested)) /\
+  (result == ServerFlightTransportFailed <==> not (SZ.eq output.written output.requested)) /\
+  (result <> ServerFlightOk /\ result <> ServerFlightTransportFailed ==> output.requested == 0sz)
+
+let flight_observation (d:DS.buffered_driver) (before after:CS.connection_state)
+  (result:server_flight_result) : slprop =
+  exists* received sent.
+    MR.snapshot d.DS.buffered_driver_tcp_history
+      (DS.server_driver_history received sent) **
+    pure (exists (output:flight_output).
+      flight_output_correct before after result output /\
+      sent == B.append before.CS.cs_wire_log.CL.raw_sent
+        (CPI.output_prefix output.network output.written))
 
 noextract
 let selected_material_from_payload (st:CS.connection_state) (payload:B.bytes) : prop =
@@ -270,6 +298,7 @@ fn select_default_server_parameters_from_payload_once
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_wire_log.CL.raw_sent == 'st0.CS.cs_wire_log.CL.raw_sent /\
         selection_from_payload_correct
           'st0
           st1
@@ -316,7 +345,11 @@ fn send_server_hello_from_payload_once
            (M.TlsHandshake (M.ServerHello sh)))))
   returns result:BN.local_write_result
   ensures
-    exists* st1 app_out_bytes.
+    exists* st1 app_out_bytes network_out_bytes received.
+      MR.snapshot d.DS.buffered_driver_tcp_history
+        (DS.server_driver_history received
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes result.BN.local_write_written))) **
       Interrupted.after_write
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d
@@ -330,6 +363,9 @@ fn send_server_hello_from_payload_once
       pure (
         B.length app_out_bytes == SZ.v app_out_len /\
         SZ.v result.BN.local_write_written <= SZ.v result.BN.local_write_resp.ST.network_out_len /\
+        SZ.v result.BN.local_write_resp.ST.network_out_len <= B.length network_out_bytes /\
+        ST.server_local_event_end_to_end_correct 'st0 st1 result.BN.local_write_resp
+          ST.LocalSendServerHello 'payload_bytes network_out_bytes app_out_bytes /\
         server_hello_from_payload_correct
           'st0
           st1
@@ -395,6 +431,7 @@ fn derive_shared_secret_from_payload_once
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_wire_log.CL.raw_sent == 'st0.CS.cs_wire_log.CL.raw_sent /\
         ST.server_local_event_end_to_end_correct
           'st0
           st1
@@ -460,6 +497,7 @@ fn select_derive_send_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
+      flight_observation d 'st0 st1 result **
       Interrupted.after_write (result <> ServerFlightTransportFailed)
         d
         st1
@@ -555,6 +593,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
+      flight_observation d 'st0 st1 result **
       Interrupted.after_write (result <> ServerFlightTransportFailed)
         d
         st1
