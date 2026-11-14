@@ -7,6 +7,10 @@ open Pulse.Lib.Array.PtsTo
 
 module B = TLS13.Bytes
 module DS = TLS13.Impl.Server.Driver.State
+module CS = TLS13.Spec.StateMachine
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module List = FStar.List.Tot
 module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
@@ -21,6 +25,95 @@ noeq type drain_result = {
   drain_last: local_status;
   drain_exhausted: bool;
 }
+
+let rec finished_draws (last:local_status) (draws:RT.trace) : Tot prop =
+  match draws with
+  | [] -> True
+  | event::rest ->
+    event.RT.width == 32 /\
+    (if Some? event.RT.value then finished_draws last rest
+     else rest == [] /\ last == LocalStepFailed)
+
+let bounded_draws (fuel:nat) (last:local_status) (draws:RT.trace) : prop =
+  List.length draws <= fuel /\ finished_draws last draws
+
+let traced_actions
+  (log:GR.ref RT.trace) (history:RT.trace) (fuel:nat) (last:local_status)
+  : slprop =
+  exists* draws.
+    GR.pts_to log (List.append history draws) **
+    pure (bounded_draws fuel last draws)
+
+fn process_ready_empty_local_action_once_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      16645 <= SZ.v network_out_len)
+  returns status:local_status
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      traced_actions log (Ghost.reveal 'history) 1 status **
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
+
+fn drain_ready_empty_local_actions_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  (fuel:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      16645 <= SZ.v network_out_len)
+  returns result:drain_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      traced_actions log (Ghost.reveal 'history) (SZ.v fuel) result.drain_last **
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
 fn process_ready_empty_local_action_once
   (d:DS.buffered_driver)

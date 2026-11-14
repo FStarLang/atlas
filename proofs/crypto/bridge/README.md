@@ -105,8 +105,12 @@ actual channel write and canonical-progress update. Their shared trace
 predicate records no draws for non-signing actions and retains the signer's
 draw/result relationship for CertificateVerify. Legacy entry points allocate
 and release an erased log around these same bodies. Automatic local-action
-draining, handshake-loop refresh, and the outer client driver still need to
-carry the shared log; this is not yet whole-endpoint execution refinement.
+processing and fuel-bounded draining now share that log too: each action draws
+at most once, every draw has width 32, and any failed RNG event is the final
+event and entails `LocalStepFailed`. Exhaustion is retained separately from
+success. These operations preserve the exact stored server selection.
+Handshake-loop refresh and the outer client driver still need to carry the
+shared log; this is not yet whole-endpoint execution refinement.
 Buffered local-event processing also preserves the exact stored server
 selection, including its random and private-share material, not only the
 supported-profile predicate. This exposes the existing preservation argument
