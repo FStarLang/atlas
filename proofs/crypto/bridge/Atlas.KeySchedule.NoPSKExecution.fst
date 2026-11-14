@@ -195,12 +195,18 @@ let materialized p s x y shared hello finished r =
   expand_expected p s6 SHT (Plan.address r.handshake) hello r.server_handshake e2.key;
   remember p s6 e6;
   let s7 = Plan.advance p s6 e6 in
+  assert ((s7.stores CHT).keys (Plan.address r.client_handshake) == Some e5.key /\
+    (s7.stores SHT).keys (Plan.address r.server_handshake) == Some e6.key);
   expand_expected p s7 CAT (Plan.address r.master) finished r.client_application e4.key;
   remember p s7 e7;
   let s8 = Plan.advance p s7 e7 in
+  assert ((s8.stores CAT).keys (Plan.address r.client_application) == Some e7.key);
   expand_expected p s8 SAT (Plan.address r.master) finished r.server_application e4.key;
   remember p s8 e8;
   let s9 = Plan.advance p s8 e8 in
+  Execution.installed_frame p s8 (Plan.handle e8) e8.key CAT;
+  assert ((s9.stores CAT).keys (Plan.address r.client_application) == Some e7.key /\
+    (s9.stores SAT).keys (Plan.address r.server_application) == Some e8.key);
   prepend_ready p s7 e7 [e8];
   prepend_ready p s6 e6 [e7;e8];
   prepend_ready p s5 e5 [e6;e7;e8];
@@ -214,6 +220,14 @@ let materialized p s x y shared hello finished r =
   assert (Plan.finish p s (witnesses r m) == s9)
     by (FStar.Tactics.norm [delta_only [`%witnesses; `%Plan.finish]; iota; zeta];
         FStar.Tactics.smt ());
+  assert (witnesses r m == L.append (handshake_witnesses r m) (application_witnesses r m))
+    by (FStar.Tactics.norm [delta_only [`%witnesses; `%handshake_witnesses;
+          `%application_witnesses; `%L.splitAt; `%L.append; `%fst; `%snd]; iota; zeta; primops]);
+  Plan.split p s (handshake_witnesses r m) (application_witnesses r m);
+  assert (Plan.finish p s (handshake_witnesses r m) == s7)
+    by (FStar.Tactics.norm [delta_only [`%handshake_witnesses; `%witnesses;
+          `%L.splitAt; `%Plan.finish; `%fst]; iota; zeta; primops]; FStar.Tactics.smt ());
+  assert (phases_ready p s r m);
   assert (Link.ready s9 (rows r m))
     by (FStar.Tactics.norm [delta_only [`%Link.ready; `%rows; `%row]; iota; zeta];
         FStar.Tactics.smt ());

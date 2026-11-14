@@ -65,6 +65,28 @@ let witnesses (r:nodes) (m:Material.material) : list Plan.entry =
    {Plan.operation=r.client_application; Plan.key={K.value=m.client_application; K.honest=true}};
    {Plan.operation=r.server_application; Plan.key={K.value=m.server_application; K.honest=true}}]
 
+let handshake_witnesses (r:nodes) (m:Material.material) : list Plan.entry =
+  fst (L.splitAt 7 (witnesses r m))
+
+let application_witnesses (r:nodes) (m:Material.material) : list Plan.entry =
+  snd (L.splitAt 7 (witnesses r m))
+
+let phases_ready (p:C.primitives) (s:B.state) (r:nodes) (m:Material.material) : prop =
+  let first = handshake_witnesses r m in
+  let second = application_witnesses r m in
+  let middle = Plan.finish p s first in
+  let final = Plan.finish p middle second in
+  Plan.ready p s first /\ Plan.ready p middle second /\
+  final == Plan.finish p s (witnesses r m) /\
+  (middle.stores CHT).keys (Plan.address r.client_handshake) ==
+    Some {K.value=m.client_handshake; K.honest=true} /\
+  (middle.stores SHT).keys (Plan.address r.server_handshake) ==
+    Some {K.value=m.server_handshake; K.honest=true} /\
+  (final.stores CAT).keys (Plan.address r.client_application) ==
+    Some {K.value=m.client_application; K.honest=true} /\
+  (final.stores SAT).keys (Plan.address r.server_application) ==
+    Some {K.value=m.server_application; K.honest=true}
+
 let row (#n:name) (op:named n) (value:S.secret) (honest:bool) : Log.entry n =
   {Log.source=Plan.address op; Log.target=Plan.address op; Log.value=value; Log.honest=honest}
 
@@ -121,6 +143,7 @@ val materialized (p:C.primitives) (s:B.state) (x y:nat) (shared:W.word 256)
          let es = witnesses r m in
          let next = Plan.finish p s es in
          Plan.ready p s es /\
+         phases_ready p s r m /\
          Link.ready next (rows r m) /\
          Link.layout (H.dh_handle x y) hello finished (rows r m) /\
          Link.roots next (H.dh_handle x y) {K.value=shared; K.honest=true}))

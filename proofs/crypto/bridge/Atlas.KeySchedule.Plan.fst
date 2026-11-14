@@ -13,6 +13,11 @@ module Execution = Atlas.KeySchedule.DerivationExecution
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
+let rec split p s first second =
+  match first with
+  | [] -> ()
+  | e::rest -> split p (advance p s e) rest second
+
 let rec operation_member e entries =
   match entries with
   | [] -> ()
@@ -75,25 +80,28 @@ let rec run_checked p parse dh s entries =
     run_checked p parse dh next rest
 
 #push-options "--fuel 0 --ifuel 0"
-let linked_checked p parse dh s entries test =
-  run_checked p parse dh s entries;
-  assert (D.expect (D.Return (E.Normal ((),finish p s entries))) test ==
-    test (E.Normal ((),finish p s entries))) by (FStar.Tactics.trefl ());
-  E.run_link (program (operations entries)) (Check.front parse) (handler p dh) s test;
-  E.run_link (O.link (program (operations entries)) (Check.front parse))
+let interpret_checked #a p parse dh s code test =
+  E.run_link code (Check.front parse) (handler p dh) s test;
+  E.run_link (O.link code (Check.front parse))
     (Core.implementation dh false 0) (B.step p Core.real_policy) s test;
-  SSProve.Access.run_link_composition (program (operations entries))
+  SSProve.Access.run_link_composition code
     (Check.front parse) (Core.implementation dh false 0) (B.step p Core.real_policy) s test;
-  assert (E.run (O.link (program (operations entries)) (Check.front parse)) (handler p dh) s ==
-    E.run (O.link (program (operations entries)) (Check.front parse))
+  assert (E.run (O.link code (Check.front parse)) (handler p dh) s ==
+    E.run (O.link code (Check.front parse))
       (fun q state -> E.run (Core.implementation dh false 0 q) (B.step p Core.real_policy) state) s)
     by (FStar.Tactics.trefl ());
-  assert (E.run (program (operations entries)) (checked_handler p parse dh) s ==
-    E.run (program (operations entries))
+  assert (E.run code (checked_handler p parse dh) s ==
+    E.run code
       (fun q state -> E.run (Check.front parse q) (handler p dh) state) s)
     by (FStar.Tactics.trefl ());
-  assert (O.link (program (operations entries)) (Check.implementation parse dh false 0) ==
-    O.link (program (operations entries))
+  assert (O.link code (Check.implementation parse dh false 0) ==
+    O.link code
       (fun q -> O.link (Check.front parse q) (Core.implementation dh false 0)))
     by (FStar.Tactics.trefl ())
+
+let linked_checked p parse dh s entries test =
+  run_checked p parse dh s entries;
+  interpret_checked p parse dh s (program (operations entries)) test;
+  assert (D.expect (D.Return (E.Normal ((),finish p s entries))) test ==
+    test (E.Normal ((),finish p s entries))) by (FStar.Tactics.trefl ())
 #pop-options
