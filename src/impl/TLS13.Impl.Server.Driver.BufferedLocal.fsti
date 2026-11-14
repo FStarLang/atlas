@@ -17,6 +17,8 @@ module LT = TLS13.Impl.Server.LocalTrace
 module O = TLS13.Impl.ServerCredentials
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
+module CL = TLS13.ConnectionLog
+module MR = Pulse.Lib.MonotonicGhostRef
 
 type local_status =
   | LocalProcessed
@@ -24,6 +26,12 @@ type local_status =
   | LocalNotReady
   | LocalUnsupported
   | LocalTransportFailed
+
+inline_for_extraction
+let write_status (resp:ST.server_response) (written:SZ.t) : local_status =
+  if SZ.eq written resp.ST.network_out_len
+  then (if resp.ST.status = ST.StepOk then LocalProcessed else LocalStepFailed)
+  else LocalTransportFailed
 
 noeq type drain_result = {
   drain_last: local_status;
@@ -52,20 +60,23 @@ let execution
   (before after:CS.connection_state) (identity secret:B.bytes)
   (fuel:nat) (last:local_status) (steps:list LT.step) : prop =
   LT.follows identity secret before after steps /\ LT.ordered steps /\
+  (last <> LocalTransportFailed <==> LT.complete steps) /\
   (last == LocalProcessed ==> LT.successful steps) /\
   List.length steps <= fuel /\ bounded_draws fuel last (LT.draws steps)
 
 let traced_execution
-  (log:GR.ref RT.trace) (history:RT.trace)
+  (d:DS.buffered_driver) (log:GR.ref RT.trace) (history:RT.trace)
   (before after:CS.connection_state) (identity secret:B.bytes)
   (fuel:nat) (last:local_status) : slprop =
-  exists* steps.
+  exists* steps received.
     GR.pts_to log (List.append history (LT.draws steps)) **
+    MR.snapshot d.DS.buffered_driver_tcp_history
+      (DS.server_driver_history received (LT.sent before.CS.cs_wire_log.CL.raw_sent steps)) **
     pure (execution before after identity secret fuel last steps)
 
 ghost fn forget_execution
-  (#log:GR.ref RT.trace) (fuel:nat) (last:local_status)
-  requires traced_execution log 'history 'before 'after 'identity 'secret fuel last
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:local_status)
+  requires traced_execution d log 'history 'before 'after 'identity 'secret fuel last
   ensures traced_actions log 'history fuel last
 
 fn process_ready_empty_local_action_once_traced
@@ -91,7 +102,7 @@ fn process_ready_empty_local_action_once_traced
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution log 'history 'st0 st1 'credential_identity
+      traced_execution d log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) 1 status **
       Interrupted.after_write (status <> LocalTransportFailed)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
@@ -128,7 +139,7 @@ fn drain_ready_empty_local_actions_traced
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution log 'history 'st0 st1 'credential_identity
+      traced_execution d log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) result.drain_last **
       Interrupted.after_write (result.drain_last <> LocalTransportFailed)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **

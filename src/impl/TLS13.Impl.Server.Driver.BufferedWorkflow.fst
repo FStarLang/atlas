@@ -128,11 +128,12 @@ let local_source
 
 ghost fn summarize_local
   (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
   (local:BL.local_status)
-  requires BL.traced_execution log 'history 'before 'after 'identity 'secret 1 local
+  requires BL.traced_execution d log 'history 'before 'after 'identity 'secret 1 local
   ensures local_source log 'identity 'secret 'history 'before 'after local
 {
-  unfold (BL.traced_execution log 'history 'before 'after 'identity 'secret 1 local);
+  unfold (BL.traced_execution d log 'history 'before 'after 'identity 'secret 1 local);
   with steps. _;
   SigTrace.from_journal 'identity 'secret 'before 'after steps;
   introduce exists* (draws:RT.trace).
@@ -702,7 +703,7 @@ fn rec drive_handshake
               network_out_len
               app_out
               app_out_len;
-          summarize_local #log local;
+          summarize_local #log d local;
           with st_local.
             assert (Interrupted.after_write (local <> BL.LocalTransportFailed) d st_local
               'certificate_chain 'credential_identity 'buffered buffered_len);

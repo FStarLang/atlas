@@ -10,6 +10,11 @@ module S = TLS13.Impl.Server
 module SA = TLS13.Impl.Server.Auth
 module CM = TLS13.Impl.ConnectionState.Model
 module ID = FStar.IndefiniteDescription
+module SZ = FStar.SizeT
+module CPI = Common.ProtocolImplementation
+module CL = TLS13.ConnectionLog
+module DS = TLS13.Impl.Server.Driver.State
+module Seq = FStar.Seq
 
 #set-options "--z3rlimit 10 --fuel 2 --ifuel 1"
 
@@ -49,3 +54,24 @@ let rec append identity secret before middle after left right =
     append identity secret s.after middle after rest right;
     LP.append_assoc s.entropy (draws rest) (draws right);
     LP.append_length left right
+
+let rec sent_append initial left right =
+  match left with
+  | [] -> ()
+  | s::rest ->
+    sent_append (B.append initial (CPI.output_prefix s.network s.written)) rest right
+
+let rec sent_complete identity secret before after steps =
+  match steps with
+  | [] -> ()
+  | s::rest ->
+    DS.lemma_local_event_wire_lengths s.before s.after s.response s.kind
+      B.empty s.network s.application;
+    Seq.lemma_eq_elim s.after.CS.cs_wire_log.CL.raw_sent
+      (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix s.network s.written));
+    sent_complete identity secret s.after after rest
+
+let rec partial_is_last prefix s suffix =
+  match prefix with
+  | [] -> ()
+  | _::rest -> partial_is_last rest s suffix

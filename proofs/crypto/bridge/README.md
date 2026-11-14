@@ -58,8 +58,9 @@ write interfaces additionally retain a duplicable snapshot taken at the
 actual post-write point. Its sent history is the entry sent history followed
 by exactly the returned-count prefix of the produced output, including
 incomplete writes. This is stronger than merely retaining an unspecified
-strict prefix or proving history growth. Collecting these per-operation
-snapshots into whole-execution public observations remains separate.
+strict prefix or proving history growth. The server's bounded local-action
+drain now composes these snapshots into its transmitted-output journal;
+whole-handshake public observations remain separate.
 Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
@@ -390,10 +391,19 @@ success. These operations preserve the exact stored server selection.
 Automatic local-action processing and draining also retain an ordered
 `Server.LocalTrace` journal. Each entry relates its before/after states, response,
 actual dispatch output buffers, and entropy suffix through the existing legal
-local-step contract and the stronger signing relation. Concatenating the
+local-step contract and the stronger signing relation. Entries also retain
+the actual bounded write count. Concatenating the
 entries' entropy gives exactly the suffix of the shared RNG log. The entry
-count is fuel-bounded, and an unsuccessful dispatched step can only be the
+count is fuel-bounded, and a failed protocol step or partial write can only be the
 last entry; no-call exits preserve the state and contribute no entry or draw.
+`LocalTransportFailed` holds exactly when the journal contains a partial write.
+The journal retains a snapshot of the actual TCP history: its sent bytes are
+the entry history followed by each recorded output's actual-count prefix,
+in order. Complete processed journals reach the final logical sent history;
+this equation composes the final snapshot through the recursive drain.
+Classification uses protocol status and actual completion from the outset,
+without treating a partial write as a temporarily successful journal.
+The outer workflow still summarizes away this transmitted-output journal.
 This retains exact P-256 signing provenance across the real recursive drain,
 not just draw counts. `Server.SignaturePreservation` proves that legal server
 steps other than signing preserve both the stored CertificateVerify and its
