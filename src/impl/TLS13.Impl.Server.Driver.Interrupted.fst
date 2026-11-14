@@ -3,11 +3,13 @@ module TLS13.Impl.Server.Driver.Interrupted
 #lang-pulse
 
 open Pulse.Lib.Pervasives
+open Pulse.Class.Duplicable
 
 module B = TLS13.Bytes
 module BT = Common.BufferedTCP
 module Box = Pulse.Lib.Box
 module CL = TLS13.ConnectionLog
+module CI = Common.ChannelImplementation
 module CS = TLS13.Spec.StateMachine
 module CPI = Common.ProtocolImplementation
 module DS = TLS13.Impl.Server.Driver.State
@@ -301,4 +303,42 @@ ensures raw_after_write false d 'st 'certificate_chain 'credential_identity 'rec
   Box.(d.DS.server_driver_channel := DS.no_channel);
   fold (DS.server_driver_closed d 'st 'certificate_chain 'credential_identity);
   fold (raw_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent);
+}
+
+ghost
+fn recall_history (d:DS.top_server_driver)
+requires
+  top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log
+ensures
+  top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log **
+  pure (CPI.histories_ahead 'old_received 'old_sent 'received 'sent)
+{
+  unfold (DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log);
+  with old_st. _;
+  unfold (DS.top_server_driver_io_history_snapshot d 'old_received 'old_sent);
+  dup (MR.snapshot d.DS.top_server_driver_tcp_history
+    (DS.server_driver_history 'old_received 'old_sent)) ();
+  unfold (top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent);
+  with channel model committed buffered_len.
+    unfold (top_indexed d 'st 'certificate_chain 'credential_identity
+      'received 'sent channel model committed buffered_len);
+  unfold (indexed (DS.top_server_as_buffered d channel) 'st
+    'certificate_chain 'credential_identity (BT.pending model) buffered_len
+    model 'received committed 'sent);
+  MR.recall_snapshot d.DS.top_server_driver_tcp_history #1.0R
+    #(DS.server_driver_history 'received 'sent)
+    #(DS.server_driver_history 'old_received 'old_sent);
+  CI.lemma_io_history_preorder_extends
+    (DS.server_driver_history 'old_received 'old_sent)
+    (DS.server_driver_history 'received 'sent);
+  fold (indexed (DS.top_server_as_buffered d channel) 'st
+    'certificate_chain 'credential_identity (BT.pending model) buffered_len
+    model 'received committed 'sent);
+  fold (top_indexed d 'st 'certificate_chain 'credential_identity
+    'received 'sent channel model committed buffered_len);
+  fold (top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent);
+  fold (DS.top_server_driver_io_history_snapshot d 'old_received 'old_sent);
+  fold (DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log);
 }

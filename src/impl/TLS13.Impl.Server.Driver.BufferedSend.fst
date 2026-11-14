@@ -18,6 +18,7 @@ module CQ = TLS13.Impl.ConnectionState.Queries
 module CR = TLS13.Impl.ConnectionState.Repr
 module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module ID = FStar.IndefiniteDescription
 module M = TLS13.Messages
 module S = TLS13.Impl.Server
@@ -29,6 +30,27 @@ module TChannel = TLS13.Impl.Channel
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module Box = Pulse.Lib.Box
+
+ghost
+fn package_transport_failure (d:DS.top_server_driver) (channel:BT.t) (complete:bool)
+requires
+  Box.pts_to d.DS.top_server_driver_channel (Some channel) **
+  Interrupted.after_write complete (DS.top_server_as_buffered d channel)
+    'st 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+  DS.top_server_driver_buffers d **
+  DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log **
+  pure (not complete)
+ensures transport_failure d 'old_received 'old_sent
+{
+  Interrupted.reindex (DS.top_server_as_buffered d channel) complete false;
+  unfold (Interrupted.after_write false (DS.top_server_as_buffered d channel)
+    'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+  Interrupted.package_top d channel;
+  Interrupted.open_top_interrupted d;
+  Interrupted.recall_history d;
+  drop_ (DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log);
+  fold (transport_failure d 'old_received 'old_sent);
+}
 
 let lemma_control_snapshot_app_ready
   (snapshot:CR.control_snapshot)
@@ -367,7 +389,9 @@ fn run
              (Ghost.reveal app_log0)
              wire_received1
              wire_sent1
-             app_log1))
+             app_log1)
+     | BufferedSendTransportFailed ->
+       transport_failure d wire_received0 wire_sent0)
 {
   CImpl.take_channel_snapshot
     d wire_received0 wire_sent0 pending0 app_log0;
@@ -479,7 +503,8 @@ fn run
           DS.driver_app_out_capacity;
       with st1 network_out1 app_out1.
         assert (
-          DS.buffered_driver_exactly
+          Interrupted.after_write
+            (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
             (DS.top_server_as_buffered d concrete_channel)
             st1 certificate_chain credential_identity
             (BT.pending model) concrete_buffered_len **
@@ -490,6 +515,17 @@ fn run
           pts_to
             (V.vec_to_array d.top_server_driver_app_out)
             app_out1);
+      V.to_vec_pts_to d.top_server_driver_network_out;
+      V.to_vec_pts_to d.top_server_driver_app_out;
+      fold (DS.top_server_driver_buffers d);
+      let complete = SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len;
+      if not complete {
+        package_transport_failure d concrete_channel
+          (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
+        return BufferedSendTransportFailed;
+      };
+      Interrupted.resume (DS.top_server_as_buffered d concrete_channel)
+        (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
       unfold (DS.buffered_driver_exactly
         (DS.top_server_as_buffered d concrete_channel)
         st1 certificate_chain credential_identity
@@ -509,9 +545,6 @@ fn run
         st1 certificate_chain credential_identity
         (BT.pending model1) concrete_buffered_len
         model1 received1 committed1 sent1);
-      V.to_vec_pts_to d.top_server_driver_network_out;
-      V.to_vec_pts_to d.top_server_driver_app_out;
-      fold (DS.top_server_driver_buffers d);
       fold (DS.top_server_driver_connected_indexed
         d st1 certificate_chain credential_identity
         received1 sent1 concrete_channel model1
@@ -733,7 +766,9 @@ fn run_key_update
              (Ghost.reveal wire_sent0)
              wire_received1
              wire_sent1 /\
-           app_log1 == Ghost.reveal app_log0))
+           app_log1 == Ghost.reveal app_log0)
+     | BufferedSendTransportFailed ->
+       transport_failure d wire_received0 wire_sent0)
 {
   CImpl.take_channel_snapshot
     d wire_received0 wire_sent0 pending0 app_log0;
@@ -830,7 +865,8 @@ fn run_key_update
         DS.driver_app_out_capacity;
     with st1 empty_payload1 network_out1 app_out1.
       assert (
-        DS.buffered_driver_exactly
+        Interrupted.after_write
+          (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
           (DS.top_server_as_buffered d concrete_channel)
           st1 certificate_chain credential_identity
           (BT.pending model) concrete_buffered_len **
@@ -843,6 +879,18 @@ fn run_key_update
         pts_to
           (V.vec_to_array d.top_server_driver_app_out)
           app_out1);
+    V.to_vec_pts_to d.top_server_driver_empty_payload;
+    V.to_vec_pts_to d.top_server_driver_network_out;
+    V.to_vec_pts_to d.top_server_driver_app_out;
+    fold (DS.top_server_driver_buffers d);
+    let complete = SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len;
+    if not complete {
+      package_transport_failure d concrete_channel
+        (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
+      return BufferedSendTransportFailed;
+    };
+    Interrupted.resume (DS.top_server_as_buffered d concrete_channel)
+      (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
     unfold (DS.buffered_driver_exactly
       (DS.top_server_as_buffered d concrete_channel)
       st1 certificate_chain credential_identity
@@ -862,10 +910,6 @@ fn run_key_update
       st1 certificate_chain credential_identity
       (BT.pending model1) concrete_buffered_len
       model1 received1 committed1 sent1);
-    V.to_vec_pts_to d.top_server_driver_empty_payload;
-    V.to_vec_pts_to d.top_server_driver_network_out;
-    V.to_vec_pts_to d.top_server_driver_app_out;
-    fold (DS.top_server_driver_buffers d);
     fold (DS.top_server_driver_connected_indexed
       d st1 certificate_chain credential_identity
       received1 sent1 concrete_channel model1
@@ -970,7 +1014,9 @@ fn run_key_update_response
              (Ghost.reveal wire_sent0)
              wire_received1
              wire_sent1 /\
-           app_log1 == Ghost.reveal app_log0))
+           app_log1 == Ghost.reveal app_log0)
+     | BufferedSendTransportFailed ->
+       transport_failure d wire_received0 wire_sent0)
 {
   BC.open_channel_invariant
     d wire_received0 wire_sent0 pending0 app_log0;

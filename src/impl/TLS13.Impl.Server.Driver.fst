@@ -23,6 +23,7 @@ module CW = TLS13.Spec.Endpoint.Wire
 module EAPI = TLS13.Spec.Endpoint.API
 module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module IO = Common.TCP
 module O = TLS13.Impl.ServerCredentials
 module SP = TLS13.Impl.Server.CanonicalProtocol
@@ -230,6 +231,24 @@ fn accept_with_listener
   }
 }
 
+fn close_transport_failure
+  (d:server_driver)
+  (old_received old_sent:Ghost.erased B.bytes)
+  (old_log:Ghost.erased (CI.application_log B.bytes))
+requires BS.transport_failure d old_received old_sent
+ensures exists* received sent.
+  server_channel_closed d received sent old_log **
+  pure (CPI.histories_ahead old_received old_sent received sent)
+{
+  unfold (BS.transport_failure d old_received old_sent);
+  with st certificate_chain credential_identity received sent.
+    assert (Interrupted.top_exactly d st certificate_chain credential_identity received sent);
+  Interrupted.close d;
+  unfold (DS.top_server_driver_io_history_snapshot d received sent);
+  fold (server_driver_is_closed d);
+  fold (server_channel_closed d received sent old_log);
+}
+
 (* The application-data step of [send], after the mandated KeyUpdate reply has
    already been flushed.  Factored out only because Pulse cannot share a
    continuation between two [match] arms; it has the same postcondition shape as
@@ -315,6 +334,14 @@ fn send_after_key_update_flush
           app_log1);
       ServerWorkflowPayloadTooLarge
     }
+    BS.BufferedSendTransportFailed -> {
+      close_transport_failure d wire_received0 wire_sent0 app_log0;
+      with received sent. assert (server_channel_closed d received sent app_log0);
+      rewrite (server_channel_closed d received sent app_log0)
+        as (server_channel_after_operation d (channel_send_reusable ServerWorkflowStepFailed)
+          received sent received app_log0);
+      ServerWorkflowStepFailed
+    }
     BS.BufferedSendFailed -> {
       with wire_received1 wire_sent1 app_log1.
         assert (DS.top_server_channel_terminal
@@ -395,6 +422,14 @@ fn send
   let flush =
     BS.run_key_update_response d wire_received0 wire_sent0 pending0 app_log0;
   match flush {
+    BS.BufferedSendTransportFailed -> {
+      close_transport_failure d wire_received0 wire_sent0 app_log0;
+      with received sent. assert (server_channel_closed d received sent app_log0);
+      rewrite (server_channel_closed d received sent app_log0)
+        as (server_channel_after_operation d (channel_send_reusable ServerWorkflowStepFailed)
+          received sent received app_log0);
+      ServerWorkflowStepFailed
+    }
     BS.BufferedSendFailed -> {
       with wire_received1 wire_sent1 app_log1.
         assert (DS.top_server_channel_terminal
@@ -551,6 +586,14 @@ fn send_key_update
           pending1
           app_log1);
       ServerWorkflowPayloadTooLarge
+    }
+    BS.BufferedSendTransportFailed -> {
+      close_transport_failure d wire_received0 wire_sent0 app_log0;
+      with received sent. assert (server_channel_closed d received sent app_log0);
+      rewrite (server_channel_closed d received sent app_log0)
+        as (server_channel_after_operation d (channel_send_reusable ServerWorkflowStepFailed)
+          received sent received app_log0);
+      ServerWorkflowStepFailed
     }
     BS.BufferedSendFailed -> {
       with wire_received1 wire_sent1 app_log1.
@@ -811,6 +854,18 @@ fn receive
   let flush =
     BS.run_key_update_response d wire_received0 wire_sent0 pending0 app_log0;
   match flush {
+    BS.BufferedSendTransportFailed -> {
+      close_transport_failure d wire_received0 wire_sent0 app_log0;
+      with received sent. assert (server_channel_closed d received sent app_log0);
+      let failed = {
+        server_receive_status = ServerWorkflowStepFailed;
+        server_receive_len = 0sz;
+      };
+      rewrite (server_channel_closed d received sent app_log0)
+        as (server_channel_after_operation d (channel_receive_reusable failed)
+          received sent received app_log0);
+      failed
+    }
     BS.BufferedSendFailed -> {
       with wire_received1 wire_sent1 app_log1.
         assert (DS.top_server_channel_terminal

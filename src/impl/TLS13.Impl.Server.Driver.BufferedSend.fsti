@@ -9,6 +9,7 @@ module B = TLS13.Bytes
 module CI = Common.ChannelImplementation
 module CPI = Common.ProtocolImplementation
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 
@@ -16,6 +17,16 @@ type send_status =
   | BufferedSendOk
   | BufferedSendPayloadTooLarge
   | BufferedSendFailed
+  | BufferedSendTransportFailed
+
+noextract
+let transport_failure
+  (d:DS.top_server_driver)
+  (old_received old_sent:B.bytes)
+  : slprop =
+  exists* st certificate_chain credential_identity received sent.
+    Interrupted.top_exactly d st certificate_chain credential_identity received sent **
+    pure (CPI.histories_ahead old_received old_sent received sent)
 
 (* The channel's view of a payload is the payload itself: the server's
    application log records raw byte messages. *)
@@ -113,7 +124,9 @@ fn run
              (Ghost.reveal app_log0)
              wire_received1
              wire_sent1
-             app_log1))
+             app_log1)
+     | BufferedSendTransportFailed ->
+       transport_failure d wire_received0 wire_sent0)
 
 (* Server-initiated KeyUpdate (RFC 8446 4.6.3).  [request] selects the request
    form: [true] asks the peer to rotate its own sending key in reply,
@@ -159,7 +172,9 @@ fn run_key_update
              (Ghost.reveal wire_sent0)
              wire_received1
              wire_sent1 /\
-           app_log1 == Ghost.reveal app_log0))
+           app_log1 == Ghost.reveal app_log0)
+     | BufferedSendTransportFailed ->
+       transport_failure d wire_received0 wire_sent0)
 
 (* Discharges the RFC 8446 4.6.3 KeyUpdate response obligation if one is
    outstanding; a no-op otherwise.  Intended to be called after a receive. *)
@@ -201,4 +216,6 @@ fn run_key_update_response
              (Ghost.reveal wire_sent0)
              wire_received1
              wire_sent1 /\
-           app_log1 == Ghost.reveal app_log0))
+           app_log1 == Ghost.reveal app_log0)
+     | BufferedSendTransportFailed ->
+       transport_failure d wire_received0 wire_sent0)

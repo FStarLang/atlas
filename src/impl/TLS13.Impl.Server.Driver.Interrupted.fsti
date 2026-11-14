@@ -279,3 +279,13 @@ requires
     H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
     B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
 ensures raw_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+ghost
+fn recall_history (d:DS.top_server_driver)
+requires
+  top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log
+ensures
+  top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  DS.top_server_channel_snapshot d 'old_received 'old_sent 'old_log **
+  pure (CPI.histories_ahead 'old_received 'old_sent 'received 'sent)

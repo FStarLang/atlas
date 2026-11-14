@@ -47,7 +47,7 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining raw-write sites, server application workflows, and
+The remaining raw-write sites and
 final endpoint security transfer are not yet adapted.
 
 The client `Driver.Core` local-action drain and handshake workflows now retain
@@ -104,7 +104,15 @@ and the bridge build explicitly includes the accept implementation.
 `BufferedClose` also stops immediately on an incomplete close-notify write,
 closes the interrupted transport, and reports `BufferedCloseFailed` rather
 than entering the peer-wait loop. Its complete implementation verifies.
-The raw-driver writers and server application workflows remain pending.
+`BufferedSend` now distinguishes `BufferedSendTransportFailed` from protocol
+failure for application-data and KeyUpdate records. Its interrupted ownership
+retains the physical prefix, and a monotonic-history recall proof relates it
+to the entry channel snapshot. The public server maps this to its existing
+workflow-failure status and closes exactly once; failed automatic KeyUpdate
+replies stop the following send or receive. The send, receive, and public
+server driver implementations verify together. Legacy raw-driver writers
+remain pending; their verified raw-close helper already retains a physical
+history snapshot and strict-prefix ownership through cleanup.
 
 From the Atlas root, after `./setup.sh`:
 
