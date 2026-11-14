@@ -72,9 +72,12 @@ independence.
 
 `LocalHandshake.try_start_handshake_traced` instruments the actual client
 startup body: three 32-byte draws and, when enabled, the 96-byte hybrid draw.
-The successful postcondition ties the log to the installed start record.
-Failure preserves the original connection state and records either no calls
-or the complete attempt with at least one failed draw. The legacy entrypoint
+The successful postcondition ties the log to the installed start record and
+requires every recorded draw to have succeeded. The actual readiness query
+now proves an equivalence: client role, new control state, and no prior start.
+Failure preserves the original connection state and records no calls exactly
+when that readiness condition is false; otherwise it records the complete
+attempt with at least one failed draw. The legacy entrypoint
 uses this same body with an allocated/freed ghost log, preserving its API.
 The remaining endpoint drivers do not yet thread a shared trace through
 initialization, server refresh, and signing.

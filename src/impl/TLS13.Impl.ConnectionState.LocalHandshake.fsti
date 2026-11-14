@@ -69,11 +69,18 @@ let start_draws (start:CS.handshake_start) : RT.trace =
     start.CS.start_client_key_share_private start.CS.start_client_p256_private
     start.CS.start_client_hybrid_private
 
+let successful_draws (draws:RT.trace) : bool =
+  not (L.existsb (fun event -> None? event.RT.value) draws)
+
 let failed_draws (draws:RT.trace) : prop =
   draws == [] \/
   (L.map (fun event -> event.RT.width) draws ==
     L.append [32;32;32] (if KEX.client_offers_hybrid then [96] else []) /\
-   L.existsb (fun event -> None? event.RT.value) draws)
+   not (successful_draws draws))
+
+let failed_start_draws (st:CS.connection_state) (draws:RT.trace) : prop =
+  failed_draws draws /\
+  (draws == [] <==> ~(TLS13.Impl.ConnectionState.Queries.client_start_ready st))
 
 fn try_start_handshake_traced
   (#log:GR.ref RT.trace)
@@ -86,6 +93,7 @@ fn try_start_handshake_traced
                connection_exactly c (started_handshake_state st0 start) **
                GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws start)) **
                pure (can_start_handshake st0 start /\
+                     successful_draws (start_draws start) /\
                      CS.legal_connection_delta
                        st0
                        {
@@ -99,7 +107,7 @@ fn try_start_handshake_traced
              exists* draws.
                connection_exactly c st0 **
                GR.pts_to log (L.append (Ghost.reveal 'history) draws) **
-               pure (failed_draws draws))
+               pure (failed_start_draws (Ghost.reveal st0) draws))
 
 fn try_start_handshake
   (c:connection_state)

@@ -64,7 +64,7 @@ fn config_role_is_client
   requires connection_config_exactly cfg spec
   returns ok: bool
   ensures connection_config_exactly cfg spec **
-          pure (ok ==> spec.CS.config_role == CS.ClientEndpoint)
+          pure (ok <==> spec.CS.config_role == CS.ClientEndpoint)
 {
   unfold (connection_config_exactly cfg spec);
   with role validation_time.
@@ -76,7 +76,7 @@ fn config_role_is_client
   assert (pure (Tags.endpoint_role_tag_matches role spec.CS.config_role));
   assert (pure (SZ.v validation_time == spec.CS.config_validation_time.X.seconds_since_epoch));
   assert_norm (Tags.endpoint_role_tag_matches 0uy CS.ClientEndpoint);
-  assert (pure (ok ==> spec.CS.config_role == CS.ClientEndpoint));
+  assert (pure (ok <==> spec.CS.config_role == CS.ClientEndpoint));
   fold (connection_config_exactly cfg spec);
   ok
 }
@@ -1242,16 +1242,39 @@ fn is_waiting_server_hello
   fold (connection_exactly c st0);
   ok
 }
+ghost fn handshake_start_presence
+  (start:handshake_start_storage)
+  (#spec:erased (option CS.handshake_start))
+  (present:bool)
+  requires handshake_start_payload_exactly start present spec
+  ensures handshake_start_payload_exactly start present spec **
+    pure (present == Some? (Ghost.reveal spec))
+{
+  if present {
+    rewrite (handshake_start_payload_exactly start present spec)
+      as (handshake_start_payload_exactly start true spec);
+    unfold (handshake_start_payload_exactly start true spec);
+    with s. _;
+    fold (handshake_start_payload_exactly start true spec);
+    rewrite (handshake_start_payload_exactly start true spec)
+      as (handshake_start_payload_exactly start present spec)
+  } else {
+    rewrite (handshake_start_payload_exactly start present spec)
+      as (handshake_start_payload_exactly start false spec);
+    unfold (handshake_start_payload_exactly start false spec);
+    fold (handshake_start_payload_exactly start false spec);
+    rewrite (handshake_start_payload_exactly start false spec)
+      as (handshake_start_payload_exactly start present spec)
+  }
+}
+
 fn can_start_handshake_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
-            st0.CS.cs_model.CS.model_control == CS.ControlNew /\
-            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-            st0.CS.cs_model.CS.model_handshake.CS.hs_start == None)
+          pure (ok <==> client_start_ready (Ghost.reveal st0))
 {
   unfold (connection_exactly c st0);
   unfold (connection_model_exactly c st0.CS.cs_model);
@@ -1267,8 +1290,12 @@ fn can_start_handshake_runtime
   with start_present.
     assert (Box.pts_to c.handshake.start.present start_present);
   assert (pure (has_start == start_present));
+  handshake_start_presence c.handshake.start
+    #(Ghost.hide st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+    start_present;
 
   let tag_ok = tag = 0uy;
+  assert (pure (tag_ok <==> st0.CS.cs_model.CS.model_control == CS.ControlNew));
   let start_empty = not has_start;
   let ok = role_ok && tag_ok && start_empty;
   if ok {

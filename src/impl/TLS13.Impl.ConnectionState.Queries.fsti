@@ -62,7 +62,7 @@ fn config_role_is_client
   requires connection_config_exactly cfg spec
   returns ok: bool
   ensures connection_config_exactly cfg spec **
-          pure (ok ==> spec.CS.config_role == CS.ClientEndpoint)
+          pure (ok <==> spec.CS.config_role == CS.ClientEndpoint)
 
 fn config_role_is_server
   (cfg:connection_config_storage)
@@ -364,16 +364,18 @@ fn is_waiting_server_hello
               CS.ControlHandshaking CS.HsClientHelloSent /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint)
 
+let client_start_ready (st:CS.connection_state) : prop =
+  st.CS.cs_model.CS.model_control == CS.ControlNew /\
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  st.CS.cs_model.CS.model_handshake.CS.hs_start == None
+
 fn can_start_handshake_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
-            st0.CS.cs_model.CS.model_control == CS.ControlNew /\
-            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-            st0.CS.cs_model.CS.model_handshake.CS.hs_start == None)
+          pure (ok <==> client_start_ready (Ghost.reveal st0))
 
 fn can_start_server_runtime
   (c:connection_state)

@@ -80,7 +80,8 @@ fn client_hybrid_offer_runtime (#log:GR.ref RT.trace) (seed: array U8.t) (pub: a
                L.append (Ghost.reveal 'history) [RT.recorded 96 ok s]
              else Ghost.reveal 'history) **
           pure (B.length s == 96 /\ B.length p == 1216 /\
-                (not KEX.client_offers_hybrid ==> ok) /\
+                (not KEX.client_offers_hybrid ==>
+                  ok /\ s == Ghost.reveal 'seed0 /\ p == Ghost.reveal 'pub0) /\
                 (KEX.client_offers_hybrid ==>
                   p == KX.kex_client_public CryptoSpec.KexX25519MLKEM768 s))
 {
@@ -104,6 +105,7 @@ fn try_start_handshake_traced
                connection_exactly c (started_handshake_state st0 start) **
                GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws start)) **
                pure (can_start_handshake st0 start /\
+                     successful_draws (start_draws start) /\
                      CS.legal_connection_delta
                        st0
                        {
@@ -117,7 +119,7 @@ fn try_start_handshake_traced
              exists* draws.
                connection_exactly c st0 **
                GR.pts_to log (L.append (Ghost.reveal 'history) draws) **
-               pure (failed_draws draws))
+               pure (failed_start_draws (Ghost.reveal st0) draws))
 {
   LP.append_l_nil (Ghost.reveal 'history);
   let ready = can_start_handshake_runtime c;
@@ -140,6 +142,20 @@ fn try_start_handshake_traced
     let old_has_start = !c.handshake.start.present;
     assert (pure (old_has_start == old_start_present));
     if old_has_start {
+      rewrite (handshake_start_payload_exactly c.handshake.start old_start_present
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+        as (handshake_start_payload_exactly c.handshake.start true
+          st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+      unfold (handshake_start_payload_exactly c.handshake.start true
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+      with prior_start. _;
+      assert (pure False);
+      fold (handshake_start_payload_exactly c.handshake.start true
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+      rewrite (handshake_start_payload_exactly c.handshake.start true
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+        as (handshake_start_payload_exactly c.handshake.start old_start_present
+          st0.CS.cs_model.CS.model_handshake.CS.hs_start);
       fold (handshake_start_exactly
         c.handshake.start
         st0.CS.cs_model.CS.model_handshake.CS.hs_start);
@@ -155,7 +171,7 @@ fn try_start_handshake_traced
       introduce exists* (suffix:RT.trace).
         connection_exactly c st0 **
         GR.pts_to log (L.append (Ghost.reveal 'history) suffix) **
-        pure (failed_draws suffix)
+        pure (failed_start_draws (Ghost.reveal st0) suffix)
         with [];
       false
     } else {
@@ -221,6 +237,7 @@ fn try_start_handshake_traced
     assert (pure random_ok);
     assert (pure private_ok);
     assert (pure p256_private_ok);
+    assert (pure hybrid_ok);
 
     let mut public_key = [| 0uy; 32sz |];
     Crypto.x25519_public_from_private private_key public_key;
@@ -255,6 +272,7 @@ fn try_start_handshake_traced
         st0.CS.cs_model.CS.model_config.CS.config_signature_schemes;
     });
     assert (GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws (Ghost.reveal start))));
+    assert (pure (successful_draws (start_draws (Ghost.reveal start))));
 
     copy_hostname_sized_bytes
       c.config.server_name
@@ -508,11 +526,11 @@ fn try_start_handshake_traced
       fold (connection_model_exactly c st0.CS.cs_model);
       fold (connection_exactly c st0);
       assert (GR.pts_to log (L.append (Ghost.reveal 'history) (Ghost.reveal draws)));
-      assert (pure (failed_draws (Ghost.reveal draws)));
+      assert (pure (failed_start_draws (Ghost.reveal st0) (Ghost.reveal draws)));
       introduce exists* (suffix:RT.trace).
         connection_exactly c st0 **
         GR.pts_to log (L.append (Ghost.reveal 'history) suffix) **
-        pure (failed_draws suffix)
+        pure (failed_start_draws (Ghost.reveal st0) suffix)
         with (Ghost.reveal draws);
       false
     }
@@ -522,7 +540,7 @@ fn try_start_handshake_traced
     introduce exists* (suffix:RT.trace).
       connection_exactly c st0 **
       GR.pts_to log (L.append (Ghost.reveal 'history) suffix) **
-      pure (failed_draws suffix)
+      pure (failed_start_draws (Ghost.reveal st0) suffix)
       with [];
     false
   }
