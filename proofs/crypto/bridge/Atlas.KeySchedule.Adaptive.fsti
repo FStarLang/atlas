@@ -55,10 +55,14 @@ let schedule (d:driver) (x y:nat) : code =
   let r = Schedule.make_nodes x y hello [] in
   O.bind (Plan.program (handshake_commands r)) (handshake_outputs d x y hello r)
 
+let combine_schedule (d:driver) (client server:nat) : code =
+  O.Call (Core.Combine client server) (fun _ -> schedule d client server)
+
+let server_generation (d:driver) (client:nat) : code =
+  O.Call (Core.Generate DH.group_id) (combine_schedule d client)
+
 let program (d:driver) : code =
-  O.Call (Core.Generate DH.group_id) (fun client ->
-    O.Call (Core.Generate DH.group_id) (fun server ->
-      O.Call (Core.Combine client server) (fun _ -> schedule d client server)))
+  O.Call (Core.Generate DH.group_id) (server_generation d)
 
 val bounded (d:driver) : Lemma (Q.bounded (program d) 16)
 

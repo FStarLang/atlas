@@ -63,19 +63,15 @@ let schedule_bounded d x y : Lemma (Q.bounded (schedule d x y) 13) =
 
 let bounded d =
   let client (x:nat) : Lemma
-      (Q.bounded (O.Call (Core.Generate DH.group_id) (fun y ->
-        O.Call (Core.Combine x y) (fun _ -> schedule d x y))) 15) =
+      (Q.bounded (server_generation d x) 15) =
     let server (y:nat) : Lemma
-        (Q.bounded (O.Call (Core.Combine x y) (fun _ -> schedule d x y)) 14) =
+        (Q.bounded (combine_schedule d x y) 14) =
       schedule_bounded d x y;
       Q.call #Core.request #bool #Core.response (Core.Combine x y) (fun _ -> schedule d x y) 13 in
     FStar.Classical.forall_intro server;
-    Q.call #Core.request #bool #Core.response (Core.Generate DH.group_id) (fun y ->
-      O.Call (Core.Combine x y) (fun _ -> schedule d x y)) 14 in
+    Q.call #Core.request #bool #Core.response (Core.Generate DH.group_id) (combine_schedule d x) 14 in
   FStar.Classical.forall_intro client;
-  Q.call #Core.request #bool #Core.response (Core.Generate DH.group_id) (fun x ->
-    O.Call (Core.Generate DH.group_id) (fun y ->
-      O.Call (Core.Combine x y) (fun _ -> schedule d x y))) 15
+  Q.call #Core.request #bool #Core.response (Core.Generate DH.group_id) (server_generation d) 15
 
 let security p parse dh canonical_limit d on_win preprocess entry sodh xtr xpd hash endpoint_hash early output_cost =
   bounded d;

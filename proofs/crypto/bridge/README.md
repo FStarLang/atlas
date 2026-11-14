@@ -41,6 +41,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Checkpoints` | Accepted hello parses give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. |
+| `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
 | `Atlas.KeySchedule.Finished` | Bounded total realization of Atlas's actual Finished calculation and wire serialization. Appending Finished adds exactly 36 bytes and preserves parsed hellos for every 256-bit handshake output, including ideal outputs. |
 
 `X25519.run` models an internal exchange, not its public observation: its
@@ -102,6 +103,13 @@ its complete execution and observation to the Pulse endpoints remains required.
 initialized honest-DH state, using the actual checked handlers and phased store
 readiness. Its Finished transcript is computed from the server handshake output,
 not supplied independently of the keys.
+`AdaptiveDHExecution` composes that result with actual generation and
+collision-safe combination, without losing probability mass. Its `security`
+theorem bounds the explicit independent-seed observation distribution against
+the output simulator. It still assumes the driver's hello/Finished callbacks
+produce compatible transcripts for the generated peers, and retains all
+context-specific cryptographic reduction assumptions. This is not yet a
+probability law for the external RNG or the Pulse endpoint execution.
 
 `CoreLink.concrete_completed` has explicit premises: the completed rows are
 present, direct, SHA-256-tagged, and have the specified parent/transcript
