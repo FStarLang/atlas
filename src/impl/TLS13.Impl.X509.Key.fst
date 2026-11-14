@@ -323,12 +323,10 @@ let rsa_out (p256 p384: bool) (w: Seq.seq U8.t) (n e: SZ.t) (dk de: Seq.seq U8.t
           (match XP.parse_full X.k_RSAPublicKey w with Some k -> KS.rsa_raw k | None -> None))
     by (FStar.Tactics.norm [delta_only [`%bits_raw]; iota; primops]; FStar.Tactics.trefl ());
   let o = bits_raw true p256 p384 0uy w in
-  let r = Mkkey_out 1uy n e in
   assert (o == Some (C.RawRsa (Seq.slice dk 0 (SZ.v n)) (Seq.slice de 0 (SZ.v e))));
-  assert (U8.v r.kind == 1);
-  assert (SZ.v r.n <= Seq.length dk);
-  assert (r.n == n /\ r.e == e);
-  assert (out_ok o r dk de)
+  assert (out_ok o (Mkkey_out 1uy n e) dk de)
+    by (FStar.Tactics.norm [delta_only [`%out_ok]; iota; primops];
+        FStar.Tactics.smt ())
 
 #push-options "--z3rlimit 60"
 fn bits_key (rsa p256 p384: bool) (u: U8.t) (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
