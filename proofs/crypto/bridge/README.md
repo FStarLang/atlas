@@ -176,7 +176,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
 | `Atlas.KeySchedule.Finished` | Bounded total realization of Atlas's actual Finished calculation and wire serialization. Appending Finished adds exactly 36 bytes and preserves parsed hellos for every 256-bit handshake output, including ideal outputs. |
 | `Atlas.KeySchedule.FinishedTransition` | Legal Finished send/receive transitions from reachable states produce the adaptive callback's transcript. The client's actual atomic receive transition installs the matching server application traffic material. |
-| `Atlas.KeySchedule.Records` | Exact protected-handshake wire bytes from the actual serializer, expressed by a total encoder taking a traffic output rather than internal key-schedule parents. The same encoder agrees for every 256-bit replacement output. |
+| `Atlas.KeySchedule.Records` | Exact protected-handshake wire bytes from the actual serializer, plus bounded physical-prefix and write-completion observations. The total encoder takes traffic outputs, not internal parents, and agrees for every 256-bit replacement output. |
 
 `Records.concrete` fixes only a plaintext bound, AEAD algorithm, and sequence
 number; its arguments are the plaintext handshake bytes and traffic output.
@@ -194,8 +194,13 @@ or an AEAD security claim.
 from existing sent-seal and record-parseback contracts, without assuming a new
 wire equation. `server_response` then identifies a successful protected
 handshake response's actual output prefix with the same traffic-output encoder.
-This concerns produced packet bytes; it does not assert that a failing TCP
-write delivered the entire packet.
+`observe_write` takes only these public packet bytes and a bounded returned
+count. `write_correspondence` proves exact agreement with the transport's
+physical prefix and completion flag, including zero and partial transfers.
+`server_write` composes this with the actual protected-handshake response:
+the observation is precisely the written prefix, not the entire generated
+packet. This remains a per-operation correspondence; whole-endpoint control
+flow and observation refinement are not yet established.
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces

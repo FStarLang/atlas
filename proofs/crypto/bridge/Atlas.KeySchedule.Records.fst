@@ -29,6 +29,9 @@ module Reachable = Atlas.KeySchedule.Reachable
 module D = Atlas.KeySchedule.Derivations
 module ST = TLS13.Impl.Server.Types
 module CL = TLS13.ConnectionLog
+module CPI = Common.ProtocolImplementation
+module History = Common.TCP.History
+module L = FStar.List.Tot
 
 #set-options "--z3rlimit 10 --fuel 2 --ifuel 1"
 
@@ -180,3 +183,20 @@ fn serialize
   correspondence limit alg sequence f 'fragment traffic;
   written
 }
+
+let write_correspondence wire network requested written =
+  let observed = observe_write wire (SZ.v written) in
+  let produced = E.to_bytes wire in
+  E.bytes_inverse (Seq.slice produced 0 (SZ.v written));
+  Seq.lemma_eq_intro (Seq.slice produced 0 (SZ.v written))
+    (CPI.output_prefix network written);
+  Seq.lemma_eq_elim (Seq.slice produced 0 (SZ.v written))
+    (CPI.output_prefix network written)
+
+let server_write limit f epoch alg sequence traffic before after response kind msg
+    payload raw_sent raw_received network application written =
+  server_response limit f epoch alg sequence traffic before after response kind msg
+    payload raw_sent raw_received network application;
+  let wire = f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic) in
+  write_correspondence wire network response.ST.network_out_len written;
+  Seq.lemma_eq_elim (ST.response_network_out response network) raw_sent

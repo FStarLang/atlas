@@ -24,6 +24,9 @@ module Reachable = Atlas.KeySchedule.Reachable
 module D = Atlas.KeySchedule.Derivations
 module ST = TLS13.Impl.Server.Types
 module CL = TLS13.ConnectionLog
+module CPI = Common.ProtocolImplementation
+module History = Common.TCP.History
+module L = FStar.List.Tot
 
 let traffic_state (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
   : GTot R.direction_state =
@@ -40,6 +43,16 @@ let packet (alg:C.aead_alg) (sequence:nat) (traffic:B.bytes) (fragment:B.bytes)
   W.serialize_record T.Application_data ciphertext
 
 type encoder = TLS.Types.bytes -> TLS.Secrets.secret -> TLS.Types.bytes
+
+type write_observation = {
+  sent: TLS.Types.bytes;
+  complete: bool;
+}
+
+let observe_write (wire:TLS.Types.bytes) (written:nat{written <= L.length wire})
+  : write_observation =
+  { sent=E.from_bytes (Seq.slice (E.to_bytes wire) 0 written);
+    complete=(written = L.length wire) }
 
 let realizes (limit:nat) (alg:C.aead_alg) (sequence:nat) (f:encoder) : prop =
   forall (fragment:TLS.Types.bytes) (traffic:SSProve.Word.word 256).
@@ -146,3 +159,40 @@ fn serialize
       SZ.v written == SZ.v handshake_len + 22 /\ SZ.v written <= SZ.v network_out_len /\
       Seq.slice output 0 (SZ.v written) ==
         E.to_bytes ((Ghost.reveal f) (E.from_bytes 'fragment) (E.encode traffic)))
+
+val write_correspondence
+  (wire:TLS.Types.bytes) (network:B.bytes) (requested written:SZ.t)
+  : Lemma
+      (requires SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length network /\
+        Seq.slice network 0 (SZ.v requested) == E.to_bytes wire)
+      (ensures
+        SZ.v written <= L.length wire /\
+        (let observed = observe_write wire (SZ.v written) in
+         E.to_bytes observed.sent == CPI.output_prefix network written /\
+         L.length observed.sent == SZ.v written /\
+         observed.complete == SZ.eq written requested /\
+         History.bytes_exact_prefix (E.to_bytes observed.sent) (E.to_bytes wire)))
+
+val server_write
+  (limit:nat) (f:encoder) (epoch:R.epoch) (alg:C.aead_alg)
+  (sequence:nat) (traffic:C.secret)
+  (before after:CS.connection_state) (response:ST.server_response)
+  (kind:ST.local_event_kind) (msg:M.handshake_msg)
+  (payload raw_sent raw_received network application:B.bytes) (written:SZ.t)
+  : Lemma
+      (requires 16640 <= limit /\ realizes limit alg sequence f /\
+        before.CS.cs_model.CS.model_record.CS.record_write ==
+          traffic_state epoch alg sequence traffic /\
+        not (CS.network_message_is_cleartext CL.Sent (M.TlsHandshake msg)) /\
+        ST.legal_local_response before after response kind payload
+          (CS.ConnNetworkEvent { CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg })
+          raw_sent raw_received network application /\
+        SZ.v written <= SZ.v response.ST.network_out_len)
+      (ensures
+        (let wire = f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic) in
+         SZ.v written <= L.length wire /\
+         (let observed = observe_write wire (SZ.v written) in
+          E.to_bytes observed.sent == CPI.output_prefix network written /\
+          L.length observed.sent == SZ.v written /\
+          observed.complete == SZ.eq written response.ST.network_out_len /\
+          History.bytes_exact_prefix (E.to_bytes observed.sent) raw_sent)))
