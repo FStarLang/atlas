@@ -243,10 +243,12 @@ same fields.
 `LocalTrace.signature_source_follows` consequently shows that a final
 signature/input pair is either unchanged from entry or comes from a successful
 signing entry in the actual journal; a failed attempt cannot serve as its
-producer. These are operational provenance results, not a total
-probabilistic controller interpretation. The outer handshake workflow
-currently forgets the journal while retaining its earlier entropy and
-selection-source guarantees.
+producer. `Server.SignatureTrace` embeds that producer's entropy in the exact
+whole-run trace using explicit prefix/suffix witnesses. Its source relation
+composes across concatenation and signature-preserving state changes.
+The outer handshake workflow summarizes the journal without losing this
+signature/input provenance. These are operational provenance results, not a
+total probabilistic controller interpretation.
 `Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual
 handshake loop, including its refreshed 128-byte material, signing, and network
 processing. Its draw count is bounded by outer fuel. Every failed draw is
@@ -261,8 +263,9 @@ trace suffix. This invariant composes across refresh, local actions, network
 processing, and every recursive return, including failures. Starting with no
 selection rules out the unchanged case whenever a selection is present later.
 `BufferedTopHandshake.run_connected_traced` carries the same bounded trace
-and before/after selection provenance through the connected-driver wrapper
-and its vector/buffer ownership conversions.
+and before/after selection and credential-indexed signature provenance through
+the connected-driver wrapper and its vector/buffer ownership conversions.
+The bridge verification target includes this wrapper implementation explicitly.
 `ServerEntropy.source` extracts the selected classical private seed and
 server random as the `[32,64)` and `[0,32)` slices of such an event.
 `ServerEntropy.checkpoint` combines this producer fact with reachable

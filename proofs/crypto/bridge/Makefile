@@ -16,7 +16,8 @@ FSTAR := SSPROVE_HOME="$(SSPROVE_HOME)" FSTAR_EXE="$(FSTAR_EXE)" bash ../tls/fst
 	$(OTHERFLAGS) --cache_checked_modules --cache_dir _cache --z3rlimit 10 \
 	--already_cached 'Prims,FStar,Pulse,PulseCore,Spec,Hacl,LowParse,ASN1,SSProve,TLS +TLS13.Wire.Generated' \
 	$(addprefix --include ,$(INCLUDES))
-SOURCES := $(wildcard *.fst *.fsti)
+SOURCES := $(wildcard *.fst *.fsti) \
+	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.BufferedTopHandshake.fst
 
 .depend: $(SOURCES) Makefile ../tls/fstar.sh
 	@mkdir -p _cache

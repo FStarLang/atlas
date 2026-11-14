@@ -11,6 +11,7 @@ module DS = TLS13.Impl.Server.Driver.State
 module SZ = FStar.SizeT
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module O = TLS13.Impl.ServerCredentials
 
 fn run_connected_traced
   (#log:GR.ref RT.trace)
@@ -27,7 +28,9 @@ fn run_connected_traced
     exists* st1 received1 sent1.
       DS.top_server_driver_connected
         d st1 'certificate_chain 'credential_identity received1 sent1 **
-      BW.traced_handshake log 'history (SZ.v network_fuel) status 'st0 st1 **
+      BW.traced_handshake log 'credential_identity
+        (O.private_material d.DS.top_server_driver_credentials)
+        'history (SZ.v network_fuel) status 'st0 st1 **
       pure (
         status == BW.HandshakeOk ==>
         st1.CS.cs_model.CS.model_control == CS.ControlApplicationData)

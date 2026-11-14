@@ -16,6 +16,7 @@ module SZ = FStar.SizeT
 module V = Pulse.Lib.Vec
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module O = TLS13.Impl.ServerCredentials
 
 fn run_connected_traced
   (#log:GR.ref RT.trace)
@@ -42,7 +43,9 @@ fn run_connected_traced
         'credential_identity
         received1
         sent1 **
-      BW.traced_handshake log 'history (SZ.v network_fuel) status 'st0 st1 **
+      BW.traced_handshake log 'credential_identity
+        (O.private_material d.DS.top_server_driver_credentials)
+        'history (SZ.v network_fuel) status 'st0 st1 **
       pure (
         status == BW.HandshakeOk ==>
         st1.CS.cs_model.CS.model_control == CS.ControlApplicationData)
@@ -273,7 +276,9 @@ fn run_connected
   with st1 received1 sent1.
     assert (DS.top_server_driver_connected
       d st1 'certificate_chain 'credential_identity received1 sent1);
-  unfold (BW.traced_handshake log [] (SZ.v network_fuel) status 'st0 st1);
+  unfold (BW.traced_handshake log 'credential_identity
+    (O.private_material d.DS.top_server_driver_credentials)
+    [] (SZ.v network_fuel) status 'st0 st1);
   with draws. assert (GR.pts_to log (FStar.List.Tot.append [] draws));
   GR.free log;
   status
