@@ -136,7 +136,9 @@ val lemma_server_driver_local_write_correct_preserves_supported_profile_selectio
           st0 certificate_chain credential_identity /\
         DS.server_driver_supported_profile_selection st0 credential_identity)
       (ensures
-        DS.server_driver_supported_profile_selection st1 credential_identity)
+        DS.server_driver_supported_profile_selection st1 credential_identity /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
 fn process_local_event_and_write_once
   (d:DS.server_driver)

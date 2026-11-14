@@ -107,6 +107,10 @@ draw/result relationship for CertificateVerify. Legacy entry points allocate
 and release an erased log around these same bodies. Automatic local-action
 draining, handshake-loop refresh, and the outer client driver still need to
 carry the shared log; this is not yet whole-endpoint execution refinement.
+Buffered local-event processing also preserves the exact stored server
+selection, including its random and private-share material, not only the
+supported-profile predicate. This exposes the existing preservation argument
+needed to carry entropy provenance through subsequent local actions.
 
 `RandomTrace.per_call` states the external conditional law for one RNG call
 given its complete prior entropy history. Successful bytes are uniform and

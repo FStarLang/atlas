@@ -1252,6 +1252,8 @@ fn read
               result.local_write_resp
               kind
               (Ghost.reveal 'payload_bytes) /\
+            st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+              'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
             result.local_write_written ==
               result.local_write_resp.ST.network_out_len)
     {
@@ -1557,6 +1559,8 @@ fn process_local_event
           network_out_bytes app_out_bytes /\
         local_event_success_correct
           'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes) /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
         result.local_write_written == result.local_write_resp.ST.network_out_len)
 {
   let log = GR.alloc #RT.trace [];
