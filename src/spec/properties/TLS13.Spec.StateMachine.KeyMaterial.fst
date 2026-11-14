@@ -812,12 +812,16 @@ let first_epoch_handshake_traffic_material_slots_match_expected
     st.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic ==>
       traffic_material_matches_expected_derived_material
         (traffic_id TrafficHandshake ClientTraffic)
-        st) /\
+        st /\
+      traffic_material_matches_expected_at_count
+        (traffic_id TrafficHandshake ClientTraffic) st 0) /\
   (Some?
     st.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==>
       traffic_material_matches_expected_derived_material
         (traffic_id TrafficHandshake ServerTraffic)
-        st)
+        st /\
+      traffic_material_matches_expected_at_count
+        (traffic_id TrafficHandshake ServerTraffic) st 0)
 
 let first_epoch_application_traffic_material_no_key_update_invariant
   (st:connection_state)

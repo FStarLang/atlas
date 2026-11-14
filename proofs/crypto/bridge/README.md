@@ -28,6 +28,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Derivations` | All nine no-PSK schedule values equal encoded `TLS13.Keys` results: early secret, derived early salt, handshake secret, derived handshake salt, master secret, and both handshake/application traffic secrets. X25519 rejection remains `None`. |
 | `Atlas.KeySchedule.CoreLink` | `concrete_completed` relates actual structured-Core log rows to those Atlas values, using the existing Core provenance and store invariants. This is not a disconnected replacement evaluator. |
 | `Atlas.KeySchedule.Buffers` | A non-extracted Pulse harness calls the actual `TLS13.KeySchedule` operations and establishes that all seven output buffers contain the decoded model values. |
+| `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling of two independent 32-byte seeds and agreement of both option-valued results. |
 
@@ -45,11 +46,20 @@ dummy roots and accepted DH input have their specified values. The existing
 where these premises come from in the structured model. The bridge does not
 assert that every Atlas state-machine trace already supplies those rows.
 
+`Reachable.checkpoint_correspondence` requires state consistency, no key-update
+events, a stored 32-byte shared secret, and present, bounded hello and
+server-Finished checkpoints. Its `snapshot` premise reads those state fields;
+it does not assume their key-derivation equations. The theorem derives these
+equations from the legal-transition closure and lineage/invariant proofs.
+The handshake-slot invariant now identifies the stored traffic secret as well
+as its key and IV, matching the existing application-slot invariant.
+
 The Pulse harness requires the hello and server-Finished digest buffers to be
 the hashes of the supplied raw transcripts. It preserves those inputs and the
 shared-secret buffer. Proving that an Atlas execution has assembled precisely
-these transcript prefixes and selected the right mode/share handles is still
-a separate obligation.
+these raw transcript prefixes and selected the right mode/share handles is
+still a separate obligation: the reachable-state theorem alone does not
+construct a structured-Core history or compile a probabilistic execution.
 
 ## Representation bounds and trust boundary
 
@@ -80,7 +90,7 @@ from-scratch, admission-free audit must separately verify those dependencies.
 The structured `TLS.Security.bound` now supports both selected-PSK and no-PSK
 transcripts. This bridge establishes exact real computations, not primitive
 security assumptions or probability preservation. Remaining obligations include
-RFC mode/share parsing, state-machine checkpoint/transcript correspondence,
+RFC mode/share parsing and raw-execution/checkpoint correspondence,
 refinement of the actual RNG to the ideal entropy model, a probabilistic
 execution/observation model, consistent
 replacement of keys **and their uses**, and composition with the idealization

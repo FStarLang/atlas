@@ -12794,6 +12794,9 @@ let lemma_handshake_traffic_label_match_expected_preserved
         traffic_material_matches_expected_derived_material
           (traffic_id TrafficHandshake label)
           (state_of_model_for_first_epoch_application_material model0) /\
+        traffic_material_matches_expected_at_count
+          (traffic_id TrafficHandshake label)
+          (state_of_model_for_first_epoch_application_material model0) 0 /\
         traffic_material_for_label
           model1.model_handshake.hs_keys
           TrafficHandshake
@@ -12811,7 +12814,10 @@ let lemma_handshake_traffic_label_match_expected_preserved
       (ensures
         traffic_material_matches_expected_derived_material
           (traffic_id TrafficHandshake label)
-          (state_of_model_for_first_epoch_application_material model1))
+          (state_of_model_for_first_epoch_application_material model1) /\
+        traffic_material_matches_expected_at_count
+          (traffic_id TrafficHandshake label)
+          (state_of_model_for_first_epoch_application_material model1) 0)
 =
   let st0 = state_of_model_for_first_epoch_application_material model0 in
   let st1 = state_of_model_for_first_epoch_application_material model1 in
@@ -12837,7 +12843,9 @@ let lemma_handshake_traffic_label_match_expected_preserved
       st1 ==
      expected_derived_key_material
       (TrafficIV (traffic_id TrafficHandshake label))
-      st0)
+      st0);
+  lemma_traffic_material_matches_expected_at_count_transfer
+    (traffic_id TrafficHandshake label) st0 st1 0
 
 (* H2: guarded single-label preservation (the slot may be absent, in    *)
 (* which case the conclusion is vacuous).  Mirrors                      *)
@@ -12876,7 +12884,10 @@ let lemma_first_epoch_handshake_label_match_expected_preserved_when_slot_unchang
             label) ==>
         traffic_material_matches_expected_derived_material
           (traffic_id TrafficHandshake label)
-          (state_of_model_for_first_epoch_application_material model1))
+          (state_of_model_for_first_epoch_application_material model1) /\
+        traffic_material_matches_expected_at_count
+          (traffic_id TrafficHandshake label)
+          (state_of_model_for_first_epoch_application_material model1) 0)
 =
   if Some?
       (traffic_material_for_label
@@ -13042,7 +13053,11 @@ let lemma_handshake_traffic_install_for_role_material_matches_expected
             (traffic_label_for_endpoint_direction
               role
               install.install_direction))
-          (state_of_model_for_first_epoch_application_material model1))
+          (state_of_model_for_first_epoch_application_material model1) /\
+        traffic_material_matches_expected_at_count
+          (traffic_id TrafficHandshake
+            (traffic_label_for_endpoint_direction role install.install_direction))
+          (state_of_model_for_first_epoch_application_material model1) 0)
 =
   let hs0 = model0.model_handshake in
   let hs1 = model1.model_handshake in
@@ -13080,6 +13095,13 @@ let lemma_handshake_traffic_install_for_role_material_matches_expected
   | Some secret ->
     assert (install.install_material ==
       traffic_key_material_for_secret (negotiated_aead_alg hs0) secret);
+    assert (install.install_material.traffic_secret == secret);
+    assert (install.install_material.traffic_alg == negotiated_aead_alg hs0);
+    assert (expected_traffic_secret_for_state
+      (traffic_id TrafficHandshake
+        (traffic_label_for_endpoint_direction role install.install_direction))
+      (state_of_model_for_first_epoch_application_material model1) == Some secret);
+    Seq.lemma_eq_refl install.install_material.traffic_secret secret;
     assert (install.install_material.traffic_key ==
       K.derive_aead_key (negotiated_aead_alg hs0) secret);
     assert (install.install_material.traffic_iv == K.derive_aead_iv secret);
