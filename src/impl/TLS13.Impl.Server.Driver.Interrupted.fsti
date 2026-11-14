@@ -12,6 +12,7 @@ module CS = TLS13.Spec.StateMachine
 module CPI = Common.ProtocolImplementation
 module DS = TLS13.Impl.Server.Driver.State
 module H = Common.TCP.History
+module IO = Common.TCP
 module MR = Pulse.Lib.MonotonicGhostRef
 module O = TLS13.Impl.ServerCredentials
 module S = TLS13.Impl.Server
@@ -226,3 +227,55 @@ ensures
   pure (
     H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
     B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
+
+noextract
+let raw_after_write
+  (complete:bool)
+  (d:DS.server_driver)
+  (st:CS.connection_state)
+  (certificate_chain:B.bytes)
+  (credential_identity:CS.server_credential_identity)
+  (received sent:B.bytes)
+  : slprop =
+  if complete then
+    DS.server_driver_connected d st certificate_chain credential_identity received sent
+  else
+    DS.server_driver_closed d st certificate_chain credential_identity **
+    DS.server_driver_io_history_snapshot d received sent **
+    pure (
+      H.bytes_exact_prefix sent st.CS.cs_wire_log.CL.raw_sent /\
+      B.length sent < B.length st.CS.cs_wire_log.CL.raw_sent)
+
+ghost
+fn keep_raw_live (d:DS.server_driver) (complete:bool)
+requires DS.server_driver_connected
+  d 'st 'certificate_chain 'credential_identity 'received 'sent ** pure complete
+ensures raw_after_write complete d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+ghost
+fn resume_raw (d:DS.server_driver) (complete:bool)
+requires raw_after_write complete d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  pure complete
+ensures DS.server_driver_connected
+  d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+ghost
+fn reindex_raw (d:DS.server_driver) (before after:bool)
+requires raw_after_write before d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  pure (before == after)
+ensures raw_after_write after d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+fn close_raw (d:DS.server_driver) (channel:IO.channel)
+requires
+  S.connection_exactly d.DS.server_driver_server 'st **
+  O.is_server_credentials d.DS.server_driver_credentials 'certificate_chain 'credential_identity **
+  DS.server_driver_canonical_progress d 'st **
+  Box.pts_to d.DS.server_driver_channel (Some channel) **
+  IO.is_channel channel 'received 'sent **
+  DS.server_driver_io_history d 'received 'sent **
+  DS.server_driver_buffers d 'buffered 'buffered_len **
+  pure (
+    ST.server_end_to_end_invariant 'st /\
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
+ensures raw_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent
