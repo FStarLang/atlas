@@ -50,6 +50,20 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
 | `Atlas.KeySchedule.Finished` | Bounded total realization of Atlas's actual Finished calculation and wire serialization. Appending Finished adds exactly 36 bytes and preserves parsed hellos for every 256-bit handshake output, including ideal outputs. |
 | `Atlas.KeySchedule.FinishedTransition` | Legal Finished send/receive transitions from reachable states produce the adaptive callback's transcript. The client's actual atomic receive transition installs the matching server application traffic material. |
+| `Atlas.KeySchedule.Records` | Exact protected-handshake wire bytes from the actual serializer, expressed by a total encoder taking a traffic output rather than internal key-schedule parents. The same encoder agrees for every 256-bit replacement output. |
+
+`Records.concrete` fixes only a plaintext bound, AEAD algorithm, and sequence
+number; its arguments are the plaintext handshake bytes and traffic output.
+It derives the algorithm-specific key and IV, forms the record nonce and
+header, seals the TLSInnerPlaintext, and serializes the outer record.
+`handshake_write_state` connects either endpoint's installed record state to
+the corresponding checked handshake output using the existing key-schedule
+and record-key invariants. The `serialize` harness calls the actual protected
+handshake serializer and proves equality of its written prefix to this encoder.
+As in the underlying serializer, it leaves the record state unchanged:
+sequence advancement belongs to the surrounding send transition. This is a
+record-output correspondence, not yet a complete network-observation theorem
+or an AEAD security claim.
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces
