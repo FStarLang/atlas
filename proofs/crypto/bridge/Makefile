@@ -20,6 +20,7 @@ SOURCES := $(wildcard *.fst *.fsti) \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.Close.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.Send.fst \
+	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.Receive.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.Interrupted.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.Interrupted.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.BufferedAccept.fst \

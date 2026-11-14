@@ -23,6 +23,7 @@ module TChannel = TLS13.Impl.Channel
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 open TLS13.Impl.Client.Driver.State
 open TLS13.Impl.Client.Driver.Core
 
@@ -30,6 +31,7 @@ noeq type receive_workflow_result = {
   receive_workflow_status: driver_workflow_status;
   receive_workflow_pending_len: SZ.t;
   receive_workflow_response: CT.client_buffer_response;
+  receive_workflow_write_complete: bool;
 }
 
 noextract
@@ -314,7 +316,7 @@ fn rec receive_application_data
   returns result:receive_workflow_result
   ensures
     exists* st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
-      top_driver_exactly
+      Interrupted.top_after_write result.receive_workflow_write_complete
         d st1 buffered_after result.receive_workflow_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -324,6 +326,8 @@ fn rec receive_application_data
       pts_to auth_signature auth_signature_bytes **
       pts_to app_out app_out_bytes **
       pure (
+        (not result.receive_workflow_write_complete ==>
+          result.receive_workflow_status == DriverWorkflowStepFailed) /\
         B.length buffered_after == SZ.v result.receive_workflow_pending_len /\
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length auth_leaf_der_bytes == SZ.v auth_leaf_der_len /\
@@ -350,6 +354,7 @@ fn rec receive_application_data
   if (fuel = 0sz) {
     let result = {
       receive_workflow_status = DriverWorkflowExhausted;
+      receive_workflow_write_complete = true;
       receive_workflow_pending_len = buffered_len;
       receive_workflow_response = empty_receive_response ();
     };
@@ -372,6 +377,7 @@ fn rec receive_application_data
       as
       (top_driver_exactly
         d 'st0 'buffered result.receive_workflow_pending_len);
+    Interrupted.keep_top_live d result.receive_workflow_write_complete;
     result
   } else {
     assert (pure (0 < SZ.v fuel));
@@ -405,6 +411,7 @@ fn rec receive_application_data
       BS.DriveExhausted -> {
         let result = {
           receive_workflow_status = DriverWorkflowExhausted;
+          receive_workflow_write_complete = true;
           receive_workflow_pending_len =
             network.BN.completed_drive_pending_len;
           receive_workflow_response = empty_receive_response ();
@@ -440,12 +447,14 @@ fn rec receive_application_data
             st_network
             buffered_network
             result.receive_workflow_pending_len);
+        Interrupted.keep_top_live d result.receive_workflow_write_complete;
         result
       }
       BS.DriveProgress _ _ _ -> {
         assert (pure False);
         let result = {
           receive_workflow_status = DriverWorkflowStepFailed;
+          receive_workflow_write_complete = true;
           receive_workflow_pending_len =
             network.BN.completed_drive_pending_len;
           receive_workflow_response = empty_receive_response ();
@@ -465,12 +474,14 @@ fn rec receive_application_data
             st_network
             buffered_network
             result.receive_workflow_pending_len);
+        Interrupted.keep_top_live d result.receive_workflow_write_complete;
         result
       }
       BS.DriveBufferFull _ _ -> {
         assert (pure False);
         let result = {
           receive_workflow_status = DriverWorkflowStepFailed;
+          receive_workflow_write_complete = true;
           receive_workflow_pending_len =
             network.BN.completed_drive_pending_len;
           receive_workflow_response = empty_receive_response ();
@@ -490,6 +501,7 @@ fn rec receive_application_data
             st_network
             buffered_network
             result.receive_workflow_pending_len);
+        Interrupted.keep_top_live d result.receive_workflow_write_complete;
         result
       }
       BS.DriveReject network_result error _ -> {
@@ -497,6 +509,7 @@ fn rec receive_application_data
           network_result.buffered_network_read.network_read_buffer_resp;
         let result = {
           receive_workflow_status = DriverWorkflowStepFailed;
+          receive_workflow_write_complete = true;
           receive_workflow_pending_len =
             network.BN.completed_drive_pending_len;
           receive_workflow_response = buffer_resp;
@@ -619,6 +632,7 @@ fn rec receive_application_data
             st_network
             buffered_network
             result.receive_workflow_pending_len);
+        Interrupted.keep_top_live d result.receive_workflow_write_complete;
         result
       }
       BS.DriveYield network_result _ _ _ -> {
@@ -681,6 +695,7 @@ fn rec receive_application_data
             app_out_network;
           let result = {
             receive_workflow_status = DriverWorkflowOk;
+            receive_workflow_write_complete = true;
             receive_workflow_pending_len =
               network.BN.completed_drive_pending_len;
             receive_workflow_response = buffer_resp;
@@ -705,6 +720,7 @@ fn rec receive_application_data
               st_network
               buffered_network
               result.receive_workflow_pending_len);
+          Interrupted.keep_top_live d result.receive_workflow_write_complete;
           result
         } else {
           assert (pure (
@@ -733,6 +749,7 @@ fn rec receive_application_data
             lemma_control_snapshot_closed snapshot st_network;
             let result = {
               receive_workflow_status = DriverWorkflowClosed;
+              receive_workflow_write_complete = true;
               receive_workflow_pending_len =
                 network.BN.completed_drive_pending_len;
               receive_workflow_response = buffer_resp;
@@ -767,6 +784,7 @@ fn rec receive_application_data
                 st_network
                 buffered_network
                 result.receive_workflow_pending_len);
+            Interrupted.keep_top_live d result.receive_workflow_write_complete;
             result
           } else {
             let local =
@@ -788,7 +806,7 @@ fn rec receive_application_data
                 app_out_len;
             with st_local network_out_local auth_leaf_der_local auth_payload_local auth_cv_input_local auth_signature_local app_out_local.
               assert (
-                top_driver_exactly
+                Interrupted.top_after_write (ready_write_complete local)
                   d
                   st_local
                   buffered_network
@@ -799,6 +817,27 @@ fn rec receive_application_data
                 pts_to auth_cv_input auth_cv_input_local **
                 pts_to auth_signature auth_signature_local **
                 pts_to app_out app_out_local);
+            let complete = ready_write_complete local;
+            if not complete {
+              let result = {
+                receive_workflow_status = DriverWorkflowStepFailed;
+                receive_workflow_pending_len = network.BN.completed_drive_pending_len;
+                receive_workflow_response = buffer_resp;
+                receive_workflow_write_complete = false;
+              };
+              lemma_receive_observation_reclassify_failed
+                'st0 st_network st_local app_out_network app_out_local
+                (Mkclient_receive_observation DriverWorkflowOk buffer_resp)
+                (receive_workflow_observation result);
+              assert (pure (receive_workflow_application_log
+                'st0 st_local result app_out_local));
+              rewrite (Interrupted.top_after_write (ready_write_complete local)
+                d st_local buffered_network network.BN.completed_drive_pending_len)
+                as (Interrupted.top_after_write result.receive_workflow_write_complete
+                  d st_local buffered_network result.receive_workflow_pending_len);
+              return result;
+            };
+            Interrupted.resume_top d (ready_write_complete local);
             let local_processed = local.ready_local_processed;
             let local_ready =
               local.ready_local_action.CT.next_local_ready;
@@ -831,6 +870,7 @@ fn rec receive_application_data
             if local_failed {
               let result = {
                 receive_workflow_status = DriverWorkflowStepFailed;
+                receive_workflow_write_complete = true;
                 receive_workflow_pending_len =
                   network.BN.completed_drive_pending_len;
                 receive_workflow_response = buffer_resp;
@@ -863,6 +903,7 @@ fn rec receive_application_data
                   st_local
                   buffered_network
                   result.receive_workflow_pending_len);
+              Interrupted.keep_top_live d result.receive_workflow_write_complete;
               result
             } else {
               assert (pure (
@@ -910,38 +951,41 @@ fn run
            pure (B.length 'old_out == SZ.v out_len /\
                  L.max_record_fragment_len <= SZ.v out_len) **
            pure (CT.connection_control_not_failed 'st0)
-  returns result:client_receive_result
+  returns result:receive_result
   ensures exists* st1 received1 sent1 out_bytes.
-          client_driver_connected d st1 received1 sent1 **
+          Interrupted.connected_after_write result.receive_write_complete d st1 received1 sent1 **
           pts_to out out_bytes **
           pure (B.length out_bytes == SZ.v out_len /\
-                SZ.v result.client_receive_len <= SZ.v out_len /\
+                SZ.v result.receive_response.client_receive_len <= SZ.v out_len /\
+                (not result.receive_write_complete ==>
+                  result.receive_response.client_receive_status == DriverWorkflowStepFailed /\
+                  result.receive_response.client_receive_len == 0sz) /\
           st1.CS.cs_model.CS.model_config ==
             'st0.CS.cs_model.CS.model_config /\
           client_driver_sent_log_exact 'st0 (Ghost.reveal 'sent0) /\
           client_driver_received_log_accounted 'st0 (Ghost.reveal 'received0) /\
-                client_driver_sent_log_exact st1 sent1 /\
+                (result.receive_write_complete ==> client_driver_sent_log_exact st1 sent1) /\
                 client_driver_received_log_accounted st1 received1 /\
                 TChannel.application_log st1 ==
-                  (if result.client_receive_status == DriverWorkflowOk
+                  (if result.receive_response.client_receive_status == DriverWorkflowOk
                    then
                      CI.append_received
                        (TChannel.application_log 'st0)
                        (Seq.slice
                          out_bytes
                          0
-                         (SZ.v result.client_receive_len))
+                         (SZ.v result.receive_response.client_receive_len))
                    else TChannel.application_log 'st0) /\
                 (exists obs app_out.
                   client_driver_receive_correct
                    'st0
                    st1
-                    result
+                    result.receive_response
                     obs
                     app_out
                     out_bytes) /\
-                ((result.client_receive_status <> DriverWorkflowStepFailed /\
-                  result.client_receive_status <> DriverWorkflowClosed) ==>
+                ((result.receive_response.client_receive_status <> DriverWorkflowStepFailed /\
+                  result.receive_response.client_receive_status <> DriverWorkflowClosed) ==>
                   CT.connection_control_not_failed st1))
 {
   unfold (client_driver_connected
@@ -1117,7 +1161,7 @@ fn run
       fuel;
   with st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes out_bytes.
     assert (
-      top_driver_exactly
+      Interrupted.top_after_write workflow.receive_workflow_write_complete
         td st1 buffered_after workflow.receive_workflow_pending_len **
       pts_to
         (V.vec_to_array d.client_driver_empty_payload)
@@ -1144,6 +1188,7 @@ fn run
   V.to_vec_pts_to d.client_driver_auth_payload;
   V.to_vec_pts_to d.client_driver_auth_cv_input;
   V.to_vec_pts_to d.client_driver_auth_signature;
+  fold (client_driver_buffers d);
   CChannel.lemma_receive_observation_app_out_length
     'st0 st1 (receive_workflow_observation workflow) out_bytes;
   let workflow_ok =
@@ -1188,6 +1233,25 @@ fn run
       TChannel.application_log st1 ==
         TChannel.application_log 'st0))
   };
+  let outcome = {
+    receive_response = result;
+    receive_write_complete = workflow.receive_workflow_write_complete;
+  };
+  if not workflow.receive_workflow_write_complete {
+    rewrite (Interrupted.top_after_write workflow.receive_workflow_write_complete
+      td st1 buffered_after workflow.receive_workflow_pending_len)
+      as (Interrupted.top_after_write false td st1 buffered_after workflow.receive_workflow_pending_len);
+    unfold (Interrupted.top_after_write false td st1 buffered_after workflow.receive_workflow_pending_len);
+    rewrite (Interrupted.exactly (driver_as_buffered td.top_driver_core)
+      st1 buffered_after workflow.receive_workflow_pending_len)
+      as (Interrupted.exactly (client_buffered_driver d concrete_channel)
+        st1 buffered_after workflow.receive_workflow_pending_len);
+    Interrupted.package_top d concrete_channel;
+    Interrupted.facts d;
+    Interrupted.keep_interrupted d outcome.receive_write_complete;
+    return outcome;
+  };
+  Interrupted.resume_top td workflow.receive_workflow_write_complete;
   unfold (top_driver_exactly
     td st1 buffered_after workflow.receive_workflow_pending_len);
   unfold (driver_exactly
@@ -1262,7 +1326,6 @@ fn run
     received1
     committed1
     sent1);
-  fold (client_driver_buffers d);
   fold (client_driver_connected_indexed
     d
     st1
@@ -1273,7 +1336,8 @@ fn run
     committed1
     workflow.receive_workflow_pending_len);
   fold (client_driver_connected d st1 received1 sent1);
-  result
+  Interrupted.keep_connected d outcome.receive_write_complete;
+  outcome
 }
 
 #pop-options

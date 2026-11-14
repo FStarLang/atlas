@@ -720,11 +720,25 @@ fn receive_after_key_update_flush
     assert (pure (
       L.max_record_fragment_len <= SZ.v DS.driver_app_out_capacity));
     assert (pure (L.max_record_fragment_len <= SZ.v out_len));
-    let result = DR.run d out out_len local_fuel fuel;
+    let received = DR.run d out out_len local_fuel fuel;
+    let result = received.DR.receive_response;
     with st1 transport_received1 transport_sent1 output.
-      assert (DS.client_driver_connected
+      assert (Interrupted.connected_after_write received.DR.receive_write_complete
                 d st1 transport_received1 transport_sent1 **
               pts_to out output);
+    if not received.DR.receive_write_complete {
+      Interrupted.open_interrupted d received.DR.receive_write_complete;
+      dispose_interrupted d wire_received0 wire_sent0 app_log0
+        (Ghost.hide st1) (Ghost.hide transport_received1) (Ghost.hide transport_sent1);
+      assert (pure (CI.receive_transition channel_message_of_bytes
+        channel_receive_succeeded channel_receive_length result output
+        wire_received0 wire_sent0 app_log0 transport_received1 transport_sent1 app_log0));
+      rewrite (client_channel_closed d transport_received1 transport_sent1 app_log0)
+        as (client_channel_after_operation d (channel_receive_reusable result)
+          transport_received1 transport_sent1 transport_received1 app_log0);
+      return result;
+    };
+    Interrupted.resume_connected d received.DR.receive_write_complete;
     assert (pure (TChannel.application_log st1 ==
       (if result.client_receive_status == DS.DriverWorkflowOk
        then

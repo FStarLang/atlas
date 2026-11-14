@@ -11,12 +11,18 @@ module CR = TLS13.Impl.ConnectionState.Repr
 module CS = TLS13.Spec.StateMachine
 module CT = TLS13.Impl.Client.Types
 module DS = TLS13.Impl.Client.Driver.State
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 module L = TLS13.Impl.Messages
 module SZ = FStar.SizeT
 module TChannel = TLS13.Impl.Channel
 module U16 = FStar.UInt16
 module U8 = FStar.UInt8
 open TLS13.Impl.Client.Driver.State
+
+type receive_result = {
+  receive_response: client_receive_result;
+  receive_write_complete: bool;
+}
 
 fn run
   (d:client_driver)
@@ -29,38 +35,41 @@ fn run
            pure (B.length 'old_out == SZ.v out_len /\
                  L.max_record_fragment_len <= SZ.v out_len) **
            pure (CT.connection_control_not_failed 'st0)
-  returns result:client_receive_result
+  returns result:receive_result
   ensures exists* st1 received1 sent1 out_bytes.
-          client_driver_connected d st1 received1 sent1 **
+          Interrupted.connected_after_write result.receive_write_complete d st1 received1 sent1 **
           pts_to out out_bytes **
           pure (B.length out_bytes == SZ.v out_len /\
-                SZ.v result.DS.client_receive_len <= SZ.v out_len /\
+                SZ.v result.receive_response.DS.client_receive_len <= SZ.v out_len /\
+                (not result.receive_write_complete ==>
+                  result.receive_response.DS.client_receive_status == DriverWorkflowStepFailed /\
+                  result.receive_response.DS.client_receive_len == 0sz) /\
                 st1.CS.cs_model.CS.model_config ==
                   'st0.CS.cs_model.CS.model_config /\
                 client_driver_sent_log_exact 'st0 (Ghost.reveal 'sent0) /\
                 client_driver_received_log_accounted
                   'st0
                   (Ghost.reveal 'received0) /\
-                client_driver_sent_log_exact st1 sent1 /\
+                (result.receive_write_complete ==> client_driver_sent_log_exact st1 sent1) /\
                 client_driver_received_log_accounted st1 received1 /\
                 TChannel.application_log st1 ==
-                  (if result.DS.client_receive_status == DriverWorkflowOk
+                  (if result.receive_response.DS.client_receive_status == DriverWorkflowOk
                    then
                      CI.append_received
                        (TChannel.application_log 'st0)
                        (FStar.Seq.slice
                          out_bytes
                          0
-                         (SZ.v result.DS.client_receive_len))
+                         (SZ.v result.receive_response.DS.client_receive_len))
                    else TChannel.application_log 'st0) /\
                 (exists obs app_out.
                   client_driver_receive_correct
                     'st0
                     st1
-                    result
+                    result.receive_response
                     obs
                     app_out
                     out_bytes) /\
-                ((result.DS.client_receive_status <> DriverWorkflowStepFailed /\
-                  result.DS.client_receive_status <> DriverWorkflowClosed) ==>
+                ((result.receive_response.DS.client_receive_status <> DriverWorkflowStepFailed /\
+                  result.receive_response.DS.client_receive_status <> DriverWorkflowClosed) ==>
                   CT.connection_control_not_failed st1))
