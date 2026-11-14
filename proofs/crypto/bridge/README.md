@@ -109,14 +109,18 @@ through the actual TCP connection entrypoint, buffer conversions, successful
 channel ownership, and failed-connect cleanup. TCP connection failure adds no
 RNG events; additional post-handshake checks may still reject a run whose
 entropy calls all succeeded. Its legacy API uses the same traced body.
-Whole-run stored-start provenance remains a separate obligation.
+The recursive handshake also retains whole-run stored-start provenance.
 `Client.StartPreservation` proves that non-start local actions, received
 records, coalesced handshake steps, and internal draining preserve the exact
 stored start record, including failure responses. `Client.StartTrace` proves
 the accompanying source algebra: a start is unchanged or comes from a
 complete, ordered, successful startup draw group in the execution suffix.
 The relation composes under later state-preserving steps and trace append.
-These lemmas still need to be carried through the complete client loop.
+`Core.ready_action_trace` now retains non-start preservation as well as
+entropy classification. The recursive handshake composes `StartTrace.traced`
+through authentication, network steps, draining, and all exits, so its final
+stored start is unchanged or originates in an actual complete successful draw
+group in this invocation's suffix.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns

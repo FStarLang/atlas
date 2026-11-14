@@ -50,6 +50,8 @@ module HLocal = TLS13.Impl.Handle.Local
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module RTrace = TLS13.Impl.Client.RandomTrace
+module SP = TLS13.Impl.Client.StartPreservation
+module STrace = TLS13.Impl.Client.StartTrace
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -659,9 +661,34 @@ let ready_action_trace
   (result:ready_local_action_result) (final_history:RT.trace) : prop =
   if result.ready_local_processed then
     HLocal.local_event_trace history before after
-      result.ready_local_action.CT.next_local_kind result.ready_local_resp final_history
+      result.ready_local_action.CT.next_local_kind result.ready_local_resp final_history /\
+    (result.ready_local_action.CT.next_local_kind <> CT.LocalStartHandshake ==>
+     SP.same_start before after)
   else
-    final_history == history
+    final_history == history /\ after == before
+
+let local_start_preservation
+  (before after:CS.connection_state) (resp:CT.client_response)
+  (kind:CT.local_event_kind) (payload network_out app_out:B.bytes)
+  : Lemma
+      (requires CT.local_event_end_to_end_correct
+        before after resp kind payload network_out app_out)
+      (ensures kind <> CT.LocalStartHandshake ==> SP.same_start before after)
+=
+  if kind = CT.LocalStartHandshake then ()
+  else SP.local before after resp kind payload network_out app_out
+
+let ready_action_start_source
+  (history:RT.trace) (before after:CS.connection_state)
+  (result:ready_local_action_result) (final_history:RT.trace)
+  : Lemma
+      (requires ready_action_trace history before after result final_history)
+      (ensures STrace.traced before after history final_history)
+=
+  if result.ready_local_processed then
+    STrace.local before after result.ready_local_action.CT.next_local_kind
+      result.ready_local_resp history final_history
+  else STrace.unchanged before after history
 
 let ready_action_trace_bounds
   (history:RT.trace) (before after:CS.connection_state)
@@ -904,6 +931,9 @@ fn process_ready_internal_local_action_once_traced
         (Ghost.reveal 'empty_payload_bytes)
         network_out_bytes
         app_out_bytes;
+      local_start_preservation 'st0 st1 write_result.local_write_resp
+        action.CT.next_local_kind (Ghost.reveal 'empty_payload_bytes)
+        network_out_bytes app_out_bytes;
       assert (pure (st1.CS.cs_model.CS.model_config ==
         'st0.CS.cs_model.CS.model_config));
       assert (pure (write_result.local_write_resp.CT.status == CT.StepOk ==>
@@ -1565,6 +1595,9 @@ fn top_driver_process_one_local_action_traced
               auth_payload_prefix_bytes
               network_out_bytes2
               app_out_bytes2;
+            SP.local st1 st2 write_result.local_write_resp
+              CT.LocalValidateCertificate auth_payload_prefix_bytes
+              network_out_bytes2 app_out_bytes2;
             assert (pure (st2.CS.cs_model.CS.model_config ==
               'st0.CS.cs_model.CS.model_config));
             assert (pure (CT.client_end_to_end_invariant st1 ==>
@@ -1774,6 +1807,9 @@ fn top_driver_process_one_local_action_traced
               (Ghost.reveal 'empty_payload_bytes)
               network_out_bytes2
               app_out_bytes2;
+            SP.local st1 st2 write_result.local_write_resp
+              CT.LocalVerifyCertificateSignature (Ghost.reveal 'empty_payload_bytes)
+              network_out_bytes2 app_out_bytes2;
             assert (pure (st2.CS.cs_model.CS.model_config ==
               'st0.CS.cs_model.CS.model_config));
             assert (pure (CT.client_end_to_end_invariant st1 ==>
@@ -1885,6 +1921,25 @@ fn top_driver_process_one_local_action
   result
 }
 
+let completed_drive_start_preservation
+  (before after:CS.connection_state)
+  (old_network_out network_out old_app_out app_out:B.bytes)
+  (result:BN.completed_drive)
+  : Lemma
+      (requires BN.completed_drive_correct
+        before after old_network_out network_out old_app_out app_out result)
+      (ensures SP.same_start before after)
+=
+  match result.BN.completed_drive_outcome with
+  | BS.DriveYield network _ _ _
+  | BS.DriveReject network _ _ ->
+    SP.network before after
+      network.buffered_network_read.network_read_buffer_resp
+      (Ghost.reveal network.buffered_network_read.network_read_prefix)
+      old_network_out network_out old_app_out app_out
+  | BS.DriveExhausted -> ()
+  | _ -> assert False
+
 fn rec driver_handshake_traced
   (#log:GR.ref RT.trace)
   (d:top_driver)
@@ -1934,6 +1989,7 @@ fn rec driver_handshake_traced
            pure (RTrace.bounded_trace (SZ.v fuel)
              (result.driver_workflow_status = DriverWorkflowStepFailed)
              'history final_history) **
+           pure (STrace.traced 'st0 st1 'history final_history) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to auth_leaf_der auth_leaf_der_bytes **
@@ -1959,6 +2015,7 @@ fn rec driver_handshake_traced
 {
   RTrace.empty (SZ.v fuel) false 'history;
   RTrace.empty (SZ.v fuel) true 'history;
+  STrace.unchanged 'st0 'st0 'history;
   let no_op_resp = {
     CT.network_out_len = 0sz;
     CT.app_out_len = 0sz;
@@ -2073,6 +2130,7 @@ fn rec driver_handshake_traced
                   pts_to app_out app_out_local);
         with local_history. assert (GR.pts_to log local_history);
         ready_action_trace_bounds 'history st_snapshot st_local local local_history;
+        ready_action_start_source 'history st_snapshot st_local local local_history;
         RTrace.weaken 1 (SZ.v fuel)
           (local.ready_local_processed &&
            local.ready_local_resp.CT.status = CT.IllegalTransition)
@@ -2129,6 +2187,8 @@ fn rec driver_handshake_traced
               as
               (top_driver_exactly d st_drained (Ghost.reveal 'buffered) buffered_len);
             D.lemma_drained_facts st_local st_drained;
+            SP.drained st_local st_drained;
+            STrace.preserve 'st0 st_local st_drained 'history local_history;
             assert (pure (st_drained.CS.cs_model.CS.model_config ==
               'st0.CS.cs_model.CS.model_config));
             assert (pure (CT.client_end_to_end_invariant 'st0 ==>
@@ -2156,6 +2216,9 @@ fn rec driver_handshake_traced
               local_fuel
               next_fuel;
             with final_history. assert (GR.pts_to log final_history);
+            with st_after buffered_after.
+              assert (top_driver_exactly d st_after buffered_after result.driver_workflow_rx_len);
+            STrace.compose 'st0 st_drained st_after 'history local_history final_history;
             RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
               (result.driver_workflow_status = DriverWorkflowStepFailed)
               'history local_history final_history;
@@ -2203,6 +2266,9 @@ fn rec driver_handshake_traced
                   network.BN.completed_drive_pending_len **
                 pts_to network_out network_out_network **
                 pts_to app_out app_out_network);
+            completed_drive_start_preservation st_local st_network
+              network_out_local network_out_network app_out_local app_out_network network;
+            STrace.preserve 'st0 st_local st_network 'history local_history;
             match network.BN.completed_drive_outcome {
               BS.DriveYield network_result consumed output fuel_left -> {
                 let next_fuel = SZ.sub fuel 1sz;
@@ -2228,6 +2294,9 @@ fn rec driver_handshake_traced
                   local_fuel
                   next_fuel;
                 with final_history. assert (GR.pts_to log final_history);
+                with st_after buffered_after.
+                  assert (top_driver_exactly d st_after buffered_after result.driver_workflow_rx_len);
+                STrace.compose 'st0 st_network st_after 'history local_history final_history;
                 RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
                   (result.driver_workflow_status = DriverWorkflowStepFailed)
                   'history local_history final_history;
@@ -2257,6 +2326,9 @@ fn rec driver_handshake_traced
                   local_fuel
                   next_fuel;
                 with final_history. assert (GR.pts_to log final_history);
+                with st_after buffered_after.
+                  assert (top_driver_exactly d st_after buffered_after result.driver_workflow_rx_len);
+                STrace.compose 'st0 st_network st_after 'history local_history final_history;
                 RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
                   (result.driver_workflow_status = DriverWorkflowStepFailed)
                   'history local_history final_history;
