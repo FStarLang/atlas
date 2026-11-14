@@ -21,6 +21,35 @@ module C = TLS13.Impl.Client
 #set-options "--z3rlimit 10"
 
 ghost
+fn top_write (d:DS.top_driver) (complete:bool)
+requires after_write complete (DS.top_driver_as_buffered d) 'st 'buffered 'buffered_len
+ensures top_after_write complete d 'st 'buffered 'buffered_len
+{
+  rewrite (after_write complete (DS.top_driver_as_buffered d) 'st 'buffered 'buffered_len)
+    as (top_after_write complete d 'st 'buffered 'buffered_len);
+}
+
+ghost
+fn keep_top_live (d:DS.top_driver) (complete:bool)
+requires DS.top_driver_exactly d 'st 'buffered 'buffered_len ** pure complete
+ensures top_after_write complete d 'st 'buffered 'buffered_len
+{
+  fold (top_after_write true d 'st 'buffered 'buffered_len);
+  rewrite (top_after_write true d 'st 'buffered 'buffered_len)
+    as (top_after_write complete d 'st 'buffered 'buffered_len);
+}
+
+ghost
+fn resume_top (d:DS.top_driver) (complete:bool)
+requires top_after_write complete d 'st 'buffered 'buffered_len ** pure complete
+ensures DS.top_driver_exactly d 'st 'buffered 'buffered_len
+{
+  rewrite (top_after_write complete d 'st 'buffered 'buffered_len)
+    as (top_after_write true d 'st 'buffered 'buffered_len);
+  unfold (top_after_write true d 'st 'buffered 'buffered_len);
+}
+
+ghost
 fn package_write (d:DS.top_buffered_driver) (complete:bool)
 requires settled_indexed complete d.DS.top_buffered_driver_core
   'st 'buffered 'buffered_len 'model 'received 'committed 'sent
@@ -103,6 +132,27 @@ ensures
       as (settled_indexed (SZ.eq written requested) d 'st buffered buffered_len
         'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
   }
+}
+
+ghost
+fn package_top (d:DS.client_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.client_driver_channel (Some channel) **
+  exactly (DS.client_buffered_driver d channel) 'st 'buffered 'buffered_len **
+  DS.client_driver_buffers d
+ensures exists* received sent. top_exactly d 'st received sent
+{
+  unfold (exactly (DS.client_buffered_driver d channel) 'st 'buffered 'buffered_len);
+  with model received committed sent.
+    assert (indexed (DS.client_buffered_driver d channel) 'st 'buffered
+      'buffered_len model received committed sent);
+  unfold (indexed (DS.client_buffered_driver d channel) 'st 'buffered
+    'buffered_len model received committed sent);
+  Seq.lemma_eq_elim (BT.pending model) 'buffered;
+  fold (indexed (DS.client_buffered_driver d channel) 'st (BT.pending model)
+    'buffered_len model received committed sent);
+  fold (top_indexed d 'st received sent channel model committed 'buffered_len);
+  fold (top_exactly d 'st received sent);
 }
 
 fn close (d:DS.client_driver)
