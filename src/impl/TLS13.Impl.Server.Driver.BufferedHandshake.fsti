@@ -18,6 +18,7 @@ module M = TLS13.Messages
 module Seq = FStar.Seq
 module SS = TLS13.Impl.Server.Send
 module ST = TLS13.Impl.Server.Types
+module Sig = TLS13.Impl.Server.SignaturePreservation
 module SZ = FStar.SizeT
 module T = TLS13.Types
 module U8 = FStar.UInt8
@@ -471,7 +472,8 @@ fn select_derive_send_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
-        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        Sig.same 'st0 st1)
 
 (** Whether the stored ClientHello may be answered with X25519MLKEM768
     (RFC 10024): it made a well-formed hybrid offer and the server's (EC)DH
@@ -565,4 +567,5 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
-        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        Sig.same 'st0 st1)

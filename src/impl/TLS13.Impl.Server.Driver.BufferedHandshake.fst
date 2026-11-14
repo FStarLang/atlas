@@ -29,6 +29,7 @@ module SSetup = TLS13.Impl.Server.Setup
 module Seq = FStar.Seq
 module SS = TLS13.Impl.Server.Send
 module ST = TLS13.Impl.Server.Types
+module Sig = TLS13.Impl.Server.SignaturePreservation
 module SZ = FStar.SizeT
 module T = TLS13.Types
 module U8 = FStar.UInt8
@@ -1435,7 +1436,8 @@ fn select_derive_send_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
-        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        Sig.same 'st0 st1)
 {
   let _ =
     select_default_server_parameters_from_payload_once
@@ -1487,6 +1489,8 @@ fn select_derive_send_server_hello_from_payload_once
       pts_to app_out app_after_derive);
   assert (pure (selected_material_from_payload
     st_derived (Ghost.reveal 'payload_bytes)));
+  Sig.local st_selected st_derived derive_resp ST.LocalDeriveSharedSecret
+    (CL.raw_slice 'payload_bytes 32 64) network_after_derive app_after_derive;
   if (derive_resp.ST.status = ST.StepOk) {
     assert (pure (select_derive_from_payload_success_correct
       'st0
@@ -2122,7 +2126,8 @@ fn hybrid_send_server_hello_once
       st1.CS.cs_model.CS.model_control ==
         CS.ControlHandshaking CS.HsServerHelloSent /\
       st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
-        'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
+        'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+      Sig.same 'st0 st1)
 {
   unfold (DS.buffered_driver_exactly
     d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
@@ -2160,6 +2165,7 @@ fn hybrid_send_server_hello_once
       pts_to app_out app_out_bytes);
   rewrite (SS.connection_exactly d.DS.buffered_driver_server st1)
     as (S.connection_exactly d.DS.buffered_driver_server st1);
+  Sig.local 'st0 st1 resp ST.LocalSendServerHello B.empty network_out_bytes app_out_bytes;
   assert (pure (st1.CS.cs_model.CS.model_control ==
     CS.ControlHandshaking CS.HsServerHelloSent));
   DS.lemma_local_event_wire_lengths
@@ -2378,7 +2384,8 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
-        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        Sig.same 'st0 st1)
 {
   let mut server_random = [| 0uy; 32sz |];
   let mut hybrid_private = [| 0uy; 64sz |];

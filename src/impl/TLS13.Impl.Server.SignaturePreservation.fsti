@@ -2,6 +2,7 @@ module TLS13.Impl.Server.SignaturePreservation
 
 module B = TLS13.Bytes
 module CS = TLS13.Spec.StateMachine
+module CM = TLS13.Impl.ConnectionState.Model
 module ST = TLS13.Impl.Server.Types
 
 let same_model (before after:CS.connection_model) : prop =
@@ -12,6 +13,9 @@ let same_model (before after:CS.connection_model) : prop =
 
 let same (before after:CS.connection_state) : prop =
   same_model before.CS.cs_model after.CS.cs_model
+
+val started (before:CS.connection_state)
+  : Lemma (same before (CM.started_server_state before))
 
 val model_step (before after:CS.connection_model) (event:CS.conn_event)
   : Lemma

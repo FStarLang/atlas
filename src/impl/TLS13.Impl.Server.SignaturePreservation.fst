@@ -11,6 +11,8 @@ module T = TLS13.Types
 
 #set-options "--z3rlimit 10 --fuel 3 --ifuel 1"
 
+let started before = ()
+
 let model_step before after event =
   match event with
   | CS.ConnLocalEvent local ->
