@@ -56,6 +56,7 @@ module GR = Pulse.Lib.GhostReference
 module RTrace = TLS13.Impl.Client.RandomTrace
 module SP = TLS13.Impl.Client.StartPreservation
 module STrace = TLS13.Impl.Client.StartTrace
+module AT = TLS13.Impl.Client.ActionTrace
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -660,14 +661,11 @@ fn driver_copy_validated_peer_public_key
 #push-options "--z3rlimit 10"
 
 let ready_write_complete (result:ready_local_action_result) : bool =
-  not result.ready_local_processed ||
-  SZ.eq result.ready_local_written result.ready_local_resp.CT.network_out_len
+  AT.write_complete result
 
 let ready_action_sent (before:CS.connection_state) (network:B.bytes)
   (result:ready_local_action_result) : B.bytes =
-  if result.ready_local_processed
-  then B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network result.ready_local_written)
-  else before.CS.cs_wire_log.CL.raw_sent
+  AT.sent before network result
 
 let ready_action_observation (hist:MR.mref CI.io_history_preorder)
   (before:CS.connection_state) (network:B.bytes) (result:ready_local_action_result) : slprop =
@@ -716,13 +714,7 @@ noextract
 let ready_action_trace
   (history:RT.trace) (before after:CS.connection_state)
   (result:ready_local_action_result) (final_history:RT.trace) : prop =
-  if result.ready_local_processed then
-    HLocal.local_event_trace history before after
-      result.ready_local_action.CT.next_local_kind result.ready_local_resp final_history /\
-    (result.ready_local_action.CT.next_local_kind <> CT.LocalStartHandshake ==>
-     SP.same_start before after)
-  else
-    final_history == history /\ after == before
+  AT.trace history before after result final_history
 
 let local_start_preservation
   (before after:CS.connection_state) (resp:CT.client_response)
@@ -786,6 +778,7 @@ fn process_ready_internal_local_action_once_traced
            Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
+           pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -921,6 +914,7 @@ fn process_ready_internal_local_action_once_traced
         ready_local_resp = no_op_resp;
         ready_local_written = 0sz;
       };
+      AT.from_payload 'st0 'st0 result B.empty 'old_network_out 'old_app_out;
       observe_ready_noop d #'st0 #'old_network_out #result;
       Interrupted.keep_top_live d (ready_write_complete result);
       result
@@ -1006,6 +1000,7 @@ fn process_ready_internal_local_action_once_traced
         ready_local_resp = write_result.local_write_resp;
         ready_local_written = write_result.local_write_written;
       };
+      AT.from_payload 'st0 st1 result 'empty_payload_bytes network_out_bytes app_out_bytes;
       close_ready_observation d.top_driver_core.driver_tcp_history #'st0 #network_out_bytes #result
         #received_after #(B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes write_result.local_write_written));
@@ -1025,6 +1020,7 @@ fn process_ready_internal_local_action_once_traced
       ready_local_resp = no_op_resp;
       ready_local_written = 0sz;
     };
+    AT.from_payload 'st0 'st0 result B.empty 'old_network_out 'old_app_out;
     observe_ready_noop d #'st0 #'old_network_out #result;
     Interrupted.keep_top_live d (ready_write_complete result);
     result
@@ -1142,6 +1138,7 @@ fn driver_handshake_step_traced
            Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
+           pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -1489,6 +1486,7 @@ fn top_driver_process_one_local_action_traced
            Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
+           pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -1745,6 +1743,7 @@ fn top_driver_process_one_local_action_traced
               ready_local_resp = write_result.local_write_resp;
               ready_local_written = write_result.local_write_written;
             };
+            AT.from_payload 'st0 st2 result auth_payload_prefix_bytes network_out_bytes2 app_out_bytes2;
             close_ready_observation d.top_driver_core.driver_tcp_history #'st0 #network_out_bytes2 #result
               #received_after #(B.append st1.CS.cs_wire_log.CL.raw_sent
                 (CPI.output_prefix network_out_bytes2 write_result.local_write_written));
@@ -1942,6 +1941,7 @@ fn top_driver_process_one_local_action_traced
               ready_local_resp = write_result.local_write_resp;
               ready_local_written = write_result.local_write_written;
             };
+            AT.from_payload 'st0 st2 result 'empty_payload_bytes network_out_bytes2 app_out_bytes2;
             close_ready_observation d.top_driver_core.driver_tcp_history #'st0 #network_out_bytes2 #result
               #received_after #(B.append st1.CS.cs_wire_log.CL.raw_sent
                 (CPI.output_prefix network_out_bytes2 write_result.local_write_written));

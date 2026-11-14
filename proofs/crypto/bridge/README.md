@@ -297,6 +297,17 @@ from the actual buffered write. Count bounds hold even for protocol failure.
 Certificate validation and signature verification preserve these observations
 through their zero-output dispatches. The recursive client handshake still
 forgets these per-action observations; its mixed output journal remains open.
+`Client.ActionTrace` now supplies the shared action/entropy relations and a
+functional transition witness, retained by all three traced dispatchers.
+The authentication cases expose their actual payload witness rather than
+only a response classification. Complete writes are proved to reach the
+resulting logical sent history. `Client.HandshakeTrace` composes these actions
+with internal draining and completed network processing, chaining both state
+and exact initial/final RNG histories. Its network lemma derives unchanged
+sent history through coalesced processing and draining. The companion Pulse
+output module packages and joins physical-history snapshots, preserves
+terminal partial writes, and bounds journal length. This composition
+infrastructure is not yet connected to the recursive client handshake.
 The recursive handshake also retains whole-run stored-start provenance.
 `Client.StartPreservation` proves that non-start local actions, received
 records, coalesced handshake steps, and internal draining preserve the exact
