@@ -39,6 +39,8 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Plan` | Compiles public derivation operations into bounded Core oracle programs; proves their execution through both the raw and checked Core interfaces, keeping secret-value witnesses out of the compiled commands. |
 | `Atlas.KeySchedule.NoPSKExecution` | Constructs the nine-query no-PSK schedule, derives readiness from the honest DH execution, proves all nine key/log rows and their parent/transcript layout, and establishes acceptance by the mode/share checks for compatible transcripts. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
+| `Atlas.KeySchedule.ClientEntropy` | The actual TCP connection harness retains complete successful startup draw-group provenance. Reachable X25519 checkpoints identify the advertised share and shared secret computed from the recorded client seed. The configured initial state has no prior start. |
+| `Atlas.KeySchedule.ServerEntropy` | Whole-server-run provenance identifies the actual successful 128-byte event supplying the selected random and seed; reachable X25519 checkpoints identify their public share and shared secret. The server initial state has no prior selection. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 | `Atlas.KeySchedule.Checkpoints` | Accepted ClientHello parsing and supported ServerHello mode/share give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 | `Atlas.KeySchedule.ServerHello` | Atlas's actual send-path witness and resulting stored ServerHello have the no-PSK/SHA-256/X25519 profile and parse back correctly, under the existing sentinel/size/suite guards. |
@@ -121,14 +123,25 @@ entropy classification. The recursive handshake composes `StartTrace.traced`
 through authentication, network steps, draining, and all exits, so its final
 stored start is unchanged or originates in an actual complete successful draw
 group in this invocation's suffix.
+`Connect.run_traced` preserves this same source relation through the TCP
+entrypoint and cleanup, with the same final-state witness as its ownership
+contract. `ClientEntropy.connect` calls that actual entrypoint and proves that,
+when there was no entry start, every final stored start comes from a complete
+successful draw group in this run. `ClientEntropy.initial` discharges the
+no-entry-start premise for the configured state returned by the existing
+client constructor. `ClientEntropy.checkpoint` then ties the recorded seed to
+the reachable X25519 ClientHello share and stored shared secret. The bridge's
+ordinary dependency graph now includes the actual client Core and Connect
+implementations, not only their interfaces.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns
 a driver exactly when that event succeeds, retaining the original credential
 and initial-state guarantees. Its legacy wrapper allocates/frees only a ghost
 log. This initial draw must remain in the trace even when the driver later
-discards its material and refreshes it. The endpoint drivers do not yet thread
-one shared trace through initialization, server refresh, and signing.
+discards its material and refreshes it. The initializer and traced server loop
+accept a shared log; legacy convenience entrypoints use their private erased
+logs.
 
 `ServerCredentials.sign_certificate_verify_traced` records the actual
 RSA-PSS salt or P-256 nonce call. Its trace is empty or contains one 32-byte
@@ -174,7 +187,9 @@ server random as the `[32,64)` and `[0,32)` slices of such an event.
 X25519 checkpoint correctness: the advertised share and stored shared secret
 are computed from that recorded seed. This is not a claim that an adaptively
 selected event remains uniformly distributed after conditioning on success.
-The outer client driver and probabilistic observation refinement remain
+`ServerEntropy.initial` discharges the no-entry-selection premise for the
+state returned by the server initializer. These endpoint provenance results
+do not establish a probabilistic observation refinement; that remains
 unfinished.
 Both server-flight implementations now prove that the stored selection is
 unchanged or contains material sliced from the supplied 128-byte payload:

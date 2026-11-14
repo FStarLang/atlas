@@ -14,8 +14,15 @@ module Selected = Atlas.KeySchedule.SelectedX25519
 module List = FStar.List.Tot
 module Seq = FStar.Seq
 module ID = FStar.IndefiniteDescription
+module Repr = TLS13.Impl.ConnectionState.Repr
 
 #set-options "--z3rlimit 10 --fuel 2 --ifuel 1"
+
+let initial (certificate_chain credential_identity:B.bytes)
+  : Lemma
+      ((Repr.server_initial_state certificate_chain credential_identity)
+        .CS.cs_model.CS.model_handshake.CS.hs_server_selection == None)
+= ()
 
 let source (before after:CS.connection_state) (draws:RT.trace)
   (selection:CS.server_handshake_selection) (seed:C.x25519_private)

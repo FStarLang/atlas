@@ -11,6 +11,12 @@ module BW = TLS13.Impl.Server.Driver.BufferedWorkflow
 module Selected = Atlas.KeySchedule.SelectedX25519
 module List = FStar.List.Tot
 module Seq = FStar.Seq
+module Repr = TLS13.Impl.ConnectionState.Repr
+
+val initial (certificate_chain credential_identity:B.bytes)
+  : Lemma
+      ((Repr.server_initial_state certificate_chain credential_identity)
+        .CS.cs_model.CS.model_handshake.CS.hs_server_selection == None)
 
 let recorded_seed (draws:RT.trace) (selection:CS.server_handshake_selection)
   (seed:C.x25519_private) : prop =

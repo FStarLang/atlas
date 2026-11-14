@@ -40,6 +40,7 @@ module DCleanup = TLS13.Impl.Client.Driver.Cleanup
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module RTrace = TLS13.Impl.Client.RandomTrace
+module STrace = TLS13.Impl.Client.StartTrace
 open TLS13.Impl.Client.Driver.State
 open TLS13.Impl.Client.Driver.Core
 open TLS13.Impl.Client.Driver.Cleanup
@@ -72,6 +73,7 @@ fn run_traced
           GR.pts_to log final_history **
           pure (RTrace.bounded_trace (SZ.v fuel)
             (status = DriverWorkflowStepFailed) 'history final_history) **
+          pure (STrace.traced 'st0 st1 'history final_history) **
           pts_to connect_host 'connect_host_bytes **
           (match status with
            | DriverWorkflowOk ->
@@ -88,6 +90,7 @@ fn run_traced
              client_driver_closed d st1)
 {
          RTrace.empty (SZ.v fuel) true 'history;
+         STrace.unchanged 'st0 'st0 'history;
          unfold (client_driver_live d 'st0);
          with storage_model.
            assert (
