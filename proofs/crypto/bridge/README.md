@@ -30,6 +30,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Buffers` | Non-extracted Pulse harnesses call the actual `TLS13.KeySchedule` operations for all seven key buffers, and the actual Finished computation/serializer for the adaptive transcript callback. |
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
+| `Atlas.KeySchedule.EntropyPartition` | A uniform buffer partitions into independent uniform slices. Covers the server's actual 128-byte material layout, preserves RNG failure in the expectation equation, and gives exact probability `2^-256` for any particular 32-byte server random, including the HRR sentinel. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
 | `Atlas.KeySchedule.DH` | Instantiates the structured Core's total DH interface with encoded X25519 seeds and shares. The completion agrees exactly on honest generated peers; equal public shares preserve the shared secret even when raw private seeds differ. |
 | `Atlas.KeySchedule.DHExecution` | The actual two-`Generate`/`Combine` Core program has exactly the independent raw-seed distribution, including its final state. It installs the honest shared key and its direct log row, even if the second public share overwrites the first exponent. |
@@ -51,6 +52,14 @@ rejection with a zero key. Its separate `run_succeeds` and
 succeed, without conditioning the seed distribution. Arbitrary peer inputs
 can still reject. The finite realization is proof-only, like the primitive
 realization.
+
+`EntropyPartition.server_material` factors a uniform 128-byte draw into the
+server random `[0,32)`, selected private seed `[32,64)`, and remaining material
+`[64,128)`, preserving arbitrary joint observations of all three. Its
+`server_attempt` theorem also retains the distinct RNG-failure observation.
+Neither theorem establishes the OS RNG's ideal sampling law or the driver's
+complete call trace. The HRR-sentinel collision has nonzero probability and
+must remain a rejection branch in that trace, not be dismissed as impossible.
 
 The acceptance proof is exposed by
 `TLS13.Crypto.Spec.lemma_x25519_shared_accepts`. The underlying
