@@ -10,6 +10,7 @@ module P = TLS.Crypto
 module R = Atlas.KeySchedule.Primitives
 module D = Atlas.KeySchedule.Derivations
 module E = Atlas.KeySchedule.Encoding
+module K = TLS13.Keys
 
 let snapshot (st:CS.connection_state) (shared:C.secret) (hello finished:B.bytes) : prop =
   st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
@@ -33,6 +34,29 @@ let matches (st:CS.connection_state) (m:D.material) : prop =
   slot_matches alg m.server_handshake keys.ks_server_handshake_traffic /\
   slot_matches alg m.client_application keys.ks_client_application_traffic /\
   slot_matches alg m.server_application keys.ks_server_application_traffic
+
+val base_secrets (st:CS.connection_state) (shared:C.secret)
+  : Lemma
+      (requires Reach.connection_state_consistent st /\
+        st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared)
+      (ensures
+        st.cs_model.model_handshake.hs_keys.ks_early_secret == Some (K.early_secret B.empty) /\
+        st.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+          Some (K.handshake_secret (K.early_secret B.empty) shared) /\
+        st.cs_model.model_handshake.hs_keys.ks_master_secret ==
+          Some (K.master_secret (K.handshake_secret (K.early_secret B.empty) shared)))
+
+val server_handshake_material (st:CS.connection_state) (shared:C.secret)
+  (hello:B.bytes) (traffic:CS.traffic_key_material)
+  : Lemma
+      (requires Reach.connection_state_consistent st /\
+        st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
+        Corr.transcript_checkpoint_bytes Id.TH_SH st.cs_model.model_handshake == Some hello /\
+        st.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic == Some traffic)
+      (ensures traffic == CS.traffic_key_material_for_secret
+        (CS.negotiated_aead_alg st.cs_model.model_handshake)
+        (K.server_handshake_traffic_secret (K.handshake_secret (K.early_secret B.empty) shared)
+          (C.sha256 hello)))
 
 val checkpoint_correspondence (limit:nat) (p:P.primitives{R.agrees limit p})
   (st:CS.connection_state) (shared:C.secret)

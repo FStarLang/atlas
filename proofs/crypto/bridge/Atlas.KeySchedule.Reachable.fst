@@ -101,6 +101,16 @@ let stored_slot (st:CS.connection_state) (epoch:CS.traffic_epoch) (label:CS.traf
     Seq.lemma_eq_elim material.traffic_key (K.derive_aead_key alg (E.decode secret));
     Seq.lemma_eq_elim material.traffic_iv (K.derive_aead_iv (E.decode secret))
 
+let server_handshake_material st shared hello traffic =
+  reachable_replay st;
+  base_secrets st shared;
+  Lem.lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slots_match_expected st;
+  let base = K.handshake_secret (K.early_secret B.empty) shared in
+  let secret = K.server_handshake_traffic_secret base (C.sha256 hello) in
+  E.decode_encode secret;
+  checkpoint_secret st CS.TrafficHandshake CS.ServerTraffic base hello;
+  stored_slot st CS.TrafficHandshake CS.ServerTraffic (E.encode secret)
+
 let checkpoint_correspondence limit p st shared hello finished =
   reachable_replay st;
   base_secrets st shared;

@@ -44,6 +44,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
 | `Atlas.KeySchedule.Finished` | Bounded total realization of Atlas's actual Finished calculation and wire serialization. Appending Finished adds exactly 36 bytes and preserves parsed hellos for every 256-bit handshake output, including ideal outputs. |
+| `Atlas.KeySchedule.FinishedTransition` | Legal Finished send/receive transitions from reachable states produce the adaptive callback's transcript. The client's actual atomic receive transition installs the matching server application traffic material. |
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces
@@ -157,6 +158,13 @@ independently of the derived server key. `AdaptiveExecution.finished_material`
 identifies this material with the Core evaluator when their callbacks agree
 for every 256-bit handshake output. These are implementation-call harnesses,
 not proofs that the complete client/server drivers execute these traces.
+`FinishedTransition` separately connects actual legal state-machine deltas:
+it derives the server handshake secret from reachability and `TH_SH`, then
+uses the Finished legality check to identify the appended message. For the
+client receive transition, it also identifies the atomically installed server
+application traffic material with `Finished.material`. This does not assume
+Finished correctness as a separate premise. Reachable hello/mode provenance
+and whole-driver entropy/observation refinement remain separate obligations.
 
 The transcript adapter scans extension tag 41 (`pre_shared_key`) explicitly:
 Atlas's generated extension enum represents it as an **unknown extension**,
