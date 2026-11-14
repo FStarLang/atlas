@@ -714,7 +714,11 @@ requires
       result
       (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
       (Ghost.reveal consumed) (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs))
-ensures tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
+returns written:SZ.t
+ensures tftp_server_io_ready i ch frame (Ghost.reveal received1)
+  (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+  (Ghost.reveal st1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
   unfold (tftp_server_network_io_continuation i ch frame (Ghost.reveal received0) (Ghost.reveal sent0) (Ghost.reveal st0) nio);
   CPI.lemma_network_process_sent_output_prefix
@@ -730,7 +734,6 @@ ensures tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal s
     (Ghost.reveal consumed) (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs);
   assert (pure (SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)));
   let nwritten = TCP.write ch (tftp_server_network_output nio) result.CPI.process_produced_len;
-  assert (pure (nwritten == result.CPI.process_produced_len));
   rewrite
     (TCP.is_channel ch (Ghost.reveal nio.sni_raw_received)
       (Seq.append (Ghost.reveal sent0)
@@ -739,26 +742,15 @@ ensures tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal s
          else Seq.create 0 0uy)))
     as
     (TCP.is_channel ch (Ghost.reveal nio.sni_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)));
-  assert (pure (Seq.equal (Ghost.reveal sent1)
-    (Seq.append (Ghost.reveal sent0)
-      (CPI.output_prefix (Ghost.reveal out_contents) result.CPI.process_produced_len))));
-  rewrite
-    (TCP.is_channel ch (Ghost.reveal nio.sni_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)))
-    as
-    (TCP.is_channel ch (Ghost.reveal nio.sni_raw_received) (Ghost.reveal sent1));
+      (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten)));
   rewrite (pts_to (tftp_server_network_output nio) (Ghost.reveal out_contents))
     as (pts_to frame.sef_out (Ghost.reveal out_contents));
   rewrite (pts_to (tftp_server_network_input nio) (Ghost.reveal (tftp_server_network_input_contents nio)))
     as (pts_to frame.sef_in (Ghost.reveal (tftp_server_network_input_contents nio)));
-  fold (tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+  fold (tftp_server_io_ready i ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten))
+    (Ghost.reveal st1));
+  nwritten
 }
 
 (* ───────────────────────────────────────────────────────────────────────────
@@ -1106,7 +1098,11 @@ requires
       result
       (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
       (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs))
-ensures tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
+returns written:SZ.t
+ensures tftp_server_io_ready i ch frame (Ghost.reveal received1)
+  (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+  (Ghost.reveal st1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
   unfold (tftp_server_local_io_continuation i ch frame (Ghost.reveal received0) (Ghost.reveal sent0) (Ghost.reveal st0) ev lio);
   with ind. _;
@@ -1122,7 +1118,6 @@ ensures tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal s
     (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs);
   assert (pure (SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)));
   let nwritten = TCP.write ch (tftp_server_local_output lio) result.CPI.process_produced_len;
-  assert (pure (nwritten == result.CPI.process_produced_len));
   rewrite
     (TCP.is_channel ch (Ghost.reveal lio.slo_raw_received)
       (Seq.append (Ghost.reveal sent0)
@@ -1131,26 +1126,15 @@ ensures tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal s
          else Seq.create 0 0uy)))
     as
     (TCP.is_channel ch (Ghost.reveal lio.slo_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)));
-  assert (pure (Seq.equal (Ghost.reveal sent1)
-    (Seq.append (Ghost.reveal sent0)
-      (CPI.output_prefix (Ghost.reveal out_contents) result.CPI.process_produced_len))));
-  rewrite
-    (TCP.is_channel ch (Ghost.reveal lio.slo_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)))
-    as
-    (TCP.is_channel ch (Ghost.reveal lio.slo_raw_received) (Ghost.reveal sent1));
+      (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten)));
   rewrite (pts_to (tftp_server_local_output lio) (Ghost.reveal out_contents))
     as (pts_to lio.slo_output (Ghost.reveal out_contents));
   pts_to_len lio.slo_output;
   give_back_prefix frame.sef_out 516 lio.slo_output_len lio.slo_output;
-  fold (tftp_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+  fold (tftp_server_io_ready i ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten))
+    (Ghost.reveal st1));
+  nwritten
 }
 
 (* ───────────────────────────────────────────────────────────────────────────

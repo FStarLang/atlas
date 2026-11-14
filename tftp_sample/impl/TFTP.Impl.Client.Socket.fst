@@ -89,6 +89,8 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
   pure (Seq.length o1 == SZ.v outcap /\ SZ.v nbytes <= SZ.v outcap)
 {
   let cfg : EP.tftp_client_config = { EP.tcfg_filename = filename };
+  // Keep runtime configuration out of cross-entry specialization keys.
+  let cfg = FStar.Custard.dyn cfg;
 
   (* 1. Fresh receiver handle (pi_invariant at the initial state). *)
   let i = CC.new_tftp_client ();
@@ -151,7 +153,7 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide TP.tftp_client_initial);
-  with received1 sent1 st1. _;
+  with received1 sent1 st1 actual_sent. _;
 
   (* 5. Tear down: unfold, free what we allocated; the channel and `outbuf` go
         back to the caller. *)
@@ -159,9 +161,9 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
             i cfg frame (Ghost.reveal st1))
       as  (EP.tftp_client_frame_ready i cfg frame (Ghost.reveal st1));
   rewrite (EP.tftp_client_protocol_endpoint.PE.pe_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1))
       as  (EP.tftp_client_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   rewrite (CC.tftp_client_protocol_implementation.CPI.pi_invariant
             i (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
       as  (CC.tftp_client_inv
@@ -170,7 +172,7 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
   unfold (EP.tftp_client_frame_ready i cfg frame (Ghost.reveal st1));
   with sc_final. _;
   unfold (EP.tftp_client_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   with raw_final dg_final ack_final. _;
   unfold (EP.tftp_client_payload_ready frame);
   with ob_final cv_final. _;

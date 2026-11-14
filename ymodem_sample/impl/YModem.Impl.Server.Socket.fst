@@ -213,7 +213,7 @@ ensures
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide YP.ymodem_server_initial);
-  with received1 sent1 st1. _;
+  with received1 sent1 st1 actual_sent. _;
 
   (* 5. Tear everything down.  Re-present the instance slprops as the endpoint's
         own definitions, unfold to recover the cells/buffers/channel, close and
@@ -222,9 +222,9 @@ ensures
             i cfg frame (Ghost.reveal st1))
       as  (EP.ymodem_server_frame_ready i cfg frame (Ghost.reveal st1));
   rewrite (EP.ymodem_server_protocol_endpoint.PE.pe_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1))
       as  (EP.ymodem_server_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   rewrite (SC.ymodem_server_protocol_implementation.CPI.pi_invariant
             i (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
       as  (SC.ymodem_server_inv
@@ -233,7 +233,7 @@ ensures
   unfold (EP.ymodem_server_frame_ready i cfg frame (Ghost.reveal st1));
   with cv_f bv_f blk_f ysnf_f. _;
   unfold (EP.ymodem_server_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   with raw_f out_f in_f. _;
 
   (* Free the four array-backed scratch vecs (bridge each raw-array points-to

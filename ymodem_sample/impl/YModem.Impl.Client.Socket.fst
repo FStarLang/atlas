@@ -164,7 +164,7 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide YP.ymodem_client_initial);
-  with received1 sent1 st1. _;
+  with received1 sent1 st1 actual_sent. _;
 
   (* 5. Tear down.  Re-present the instance slprops as the endpoint's own
         definitions, unfold to recover the buffers and free them; the channel
@@ -173,9 +173,9 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
             i cfg frame (Ghost.reveal st1))
       as  (EP.ymodem_client_frame_ready i cfg frame (Ghost.reveal st1));
   rewrite (EP.ymodem_client_protocol_endpoint.PE.pe_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1))
       as  (EP.ymodem_client_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   rewrite (CC.ymodem_client_protocol_implementation.CPI.pi_invariant
             i (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
       as  (CC.ymodem_client_inv
@@ -186,7 +186,7 @@ ensures exists* (r s:TCP.bytes) (o1:Seq.seq U8.t).
   unfold (EP.ymodem_client_payload_ready frame);
   with ob_final cv_final. _;
   unfold (EP.ymodem_client_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   with raw_final ctrl_final soh_final ack_final. _;
 
   let nbytes = Vec.op_Dot_Lparen_Rparen frame.EP.yef_cursor 0sz;

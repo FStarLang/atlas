@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -134,8 +135,8 @@ static void *server_thread(void *arg) {
     return NULL;
   }
 
-  run_channel_endpoint(ch, args->steps);
-  args->ok = true;
+  Common_ProtocolDriver_driver_run_result result = run_channel_endpoint(ch, args->steps);
+  args->ok = result.driver_run_status == COMMON_PROTOCOLDRIVER_DRIVERRUNFUELEXHAUSTED;
   return NULL;
 }
 
@@ -157,7 +158,59 @@ static bool send_expect_result(int fd, const uint8_t *request, int32_t expected)
   return response[0] == 0x01 && get_int32_be(response) == expected;
 }
 
+static bool test_peer_stop(size_t available, bool close_peer) {
+  int sockets[2];
+  uint8_t request[CALC_FRAME_LEN];
+  make_push_request(request, 42);
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0)
+    return false;
+  if (!write_full(sockets[1], request, available) ||
+      shutdown(sockets[1], SHUT_WR) != 0) {
+    close(sockets[0]);
+    close(sockets[1]);
+    return false;
+  }
+  if (close_peer)
+    close(sockets[1]);
+  Common_TCP_channel channel = Common_TCP_channel_of_fd(sockets[0]);
+  if (channel == NULL) {
+    close(sockets[0]);
+    if (!close_peer)
+      close(sockets[1]);
+    return false;
+  }
+  Common_ProtocolDriver_driver_run_result result = run_channel_endpoint(channel, 2);
+  bool ok = result.driver_run_status ==
+    (close_peer ? COMMON_PROTOCOLDRIVER_DRIVERRUNTRANSPORTFAILED
+                : COMMON_PROTOCOLDRIVER_DRIVERRUNFAILED);
+  ok = ok && result.driver_run_last_step.tag == FSTAR_PERVASIVES_NATIVE_SOME__PROCESS_RESULT;
+  if (ok)
+    ok = result.driver_run_last_step.val.Some.process_status ==
+      (close_peer ? COMMON_PROTOCOLIMPLEMENTATION_STEPOK
+                  : COMMON_PROTOCOLIMPLEMENTATION_CONNECTIONFAILED);
+  if (!close_peer) {
+    uint8_t response;
+    ok = ok && read(sockets[1], &response, 1) == 0;
+    close(sockets[1]);
+  }
+  return ok;
+}
+
 int main(void) {
+  if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+    perror("ignoring SIGPIPE");
+    return 1;
+  }
+  for (size_t available = 0; available < CALC_FRAME_LEN; ++available) {
+    if (!test_peer_stop(available, false)) {
+      fprintf(stderr, "calc accepted an incomplete frame of %zu bytes\n", available);
+      return 1;
+    }
+  }
+  if (!test_peer_stop(CALC_FRAME_LEN, true)) {
+    fprintf(stderr, "calc failed to report a transport write failure\n");
+    return 1;
+  }
   uint16_t port = (uint16_t)(45678 + (getpid() % 1000));
   struct server_args args = {.port = port, .steps = CALC_TEST_STEPS, .ok = false};
 

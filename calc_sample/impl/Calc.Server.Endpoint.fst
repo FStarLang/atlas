@@ -524,8 +524,10 @@ requires
       (Ghost.reveal local_outputs))
 returns written:SZ.t
 ensures
-  calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1) **
-  pure (written == result.CPI.process_produced_len)
+  calc_io_ready srv ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+    (Ghost.reveal log1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
   unfold (calc_network_io_continuation srv ch frame (Ghost.reveal received0) (Ghost.reveal sent0) (Ghost.reveal log0) nio);
   CPI.lemma_network_process_sent_output_prefix
@@ -547,7 +549,6 @@ ensures
     (Ghost.reveal local_outputs);
   assert (pure (SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)));
   let nwritten = TCP.write ch (calc_network_output nio) result.CPI.process_produced_len;
-  assert (pure (nwritten == result.CPI.process_produced_len));
   rewrite
     (TCP.is_channel
       ch
@@ -558,30 +559,8 @@ ensures
          then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v nwritten)
          else Seq.create 0 0uy)))
     as
-    (TCP.is_channel
-      ch
-      (Ghost.reveal nio.calc_nio_raw_received)
-      (Seq.append
-        (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)));
-  assert (pure (Seq.equal
-    (Ghost.reveal sent1)
-    (Seq.append
-      (Ghost.reveal sent0)
-      (CPI.output_prefix (Ghost.reveal out_contents) result.CPI.process_produced_len))));
-  rewrite
-    (TCP.is_channel
-      ch
-      (Ghost.reveal nio.calc_nio_raw_received)
-      (Seq.append
-        (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)))
-    as
-    (TCP.is_channel ch (Ghost.reveal nio.calc_nio_raw_received) (Ghost.reveal sent1));
+    (TCP.is_channel ch (Ghost.reveal nio.calc_nio_raw_received)
+      (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten)));
   assert (pure (Seq.length (Ghost.reveal out_contents) == 5));
   rewrite
     (pts_to (calc_network_input nio) (Ghost.reveal (calc_network_input_contents nio)))
@@ -593,7 +572,9 @@ ensures
     (pts_to (Vec.vec_to_array frame.CalcCP.calc_network_resp) (Ghost.reveal out_contents));
   Vec.to_vec_pts_to frame.CalcCP.calc_network_req;
   Vec.to_vec_pts_to frame.CalcCP.calc_network_resp;
-  fold (calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1));
+  fold (calc_io_ready srv ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten))
+    (Ghost.reveal log1));
   nwritten
 }
 
@@ -635,9 +616,14 @@ requires
       (Ghost.reveal consumed)
       (Ghost.reveal wire_outputs)
       (Ghost.reveal local_outputs))
-ensures calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1)
+returns written:SZ.t
+ensures
+  calc_io_ready srv ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+    (Ghost.reveal log1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
-  let _written =
+  let written =
     calc_finish_network_io_observed
       srv
       ch
@@ -654,7 +640,7 @@ ensures calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1)
       consumed
       wire_outputs
       local_outputs;
-  ()
+  written
 }
 
 noeq
@@ -913,7 +899,12 @@ requires
       (Ghost.reveal log1)
       (Ghost.reveal wire_outputs)
       (Ghost.reveal local_outputs))
-ensures calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1)
+returns written:SZ.t
+ensures
+  calc_io_ready srv ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+    (Ghost.reveal log1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
   unfold (calc_local_io_continuation srv ch frame (Ghost.reveal received0) (Ghost.reveal sent0) (Ghost.reveal log0) ev lio);
   CPI.lemma_local_process_sent_output_prefix
@@ -933,7 +924,6 @@ ensures calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1)
     (Ghost.reveal local_outputs);
   assert (pure (SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)));
   let nwritten = TCP.write ch (calc_local_output lio) result.CPI.process_produced_len;
-  assert (pure (nwritten == result.CPI.process_produced_len));
   rewrite
     (TCP.is_channel
       ch
@@ -944,32 +934,18 @@ ensures calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1)
          then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v nwritten)
          else Seq.create 0 0uy)))
     as
-    (TCP.is_channel
-      ch
-      (Ghost.reveal lio.calc_lio_raw_received)
-      (Seq.append
-        (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)));
-  rewrite
-    (TCP.is_channel
-      ch
-      (Ghost.reveal lio.calc_lio_raw_received)
-      (Seq.append
-        (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)))
-    as
-    (TCP.is_channel ch (Ghost.reveal lio.calc_lio_raw_received) (Ghost.reveal sent1));
+    (TCP.is_channel ch (Ghost.reveal lio.calc_lio_raw_received)
+      (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten)));
   assert (pure (Seq.length (Ghost.reveal out_contents) == 5));
   rewrite
     (pts_to (calc_local_output lio) (Ghost.reveal out_contents))
     as
     (pts_to (Vec.vec_to_array frame.CalcCP.calc_network_resp) (Ghost.reveal out_contents));
   Vec.to_vec_pts_to frame.CalcCP.calc_network_resp;
-  fold (calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1))
+  fold (calc_io_ready srv ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten))
+    (Ghost.reveal log1));
+  nwritten
 }
 
 let calc_protocol_endpoint
@@ -1037,6 +1013,7 @@ fn run_channel_endpoint_impl
   (ch:TCP.channel)
   (fuel:SZ.t)
 requires TCP.is_channel ch calc_empty_bytes calc_empty_bytes
+returns result:PD.driver_run_result
 ensures emp
 {
   let srv = CalcCP.new_canonical_server ();
@@ -1076,7 +1053,7 @@ ensures emp
       calc_empty_bytes
       calc_empty_bytes
       initial_log);
-  let _result =
+  let result =
     PD.drive_steps
       #_ #_ #_ #_ #_
       #CalcCP.calc_server_protocol_implementation
@@ -1089,7 +1066,7 @@ ensures emp
       (Ghost.hide calc_empty_bytes)
       (Ghost.hide calc_empty_bytes)
       (Ghost.hide initial_log);
-  with received1 sent1 log1. _;
+  with received1 sent1 log1 actual_sent. _;
   rewrite
     (calc_protocol_endpoint.PE.pe_frame_ready srv () frame (Ghost.reveal log1))
     as
@@ -1101,10 +1078,10 @@ ensures emp
       ch
       frame
       (Ghost.reveal received1)
-      (Ghost.reveal sent1)
+      (Ghost.reveal actual_sent)
       (Ghost.reveal log1))
     as
-    (calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1));
+    (calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal log1));
   rewrite
     (CalcCP.calc_server_protocol_implementation.CPI.pi_invariant
       srv
@@ -1117,10 +1094,11 @@ ensures emp
       (Ghost.reveal received1)
       (Ghost.reveal sent1)
       (Ghost.reveal log1));
-  unfold (calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal log1));
+  unfold (calc_io_ready srv ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal log1));
   with raw_received req_bytes resp_bytes. _;
   TCP.close ch;
   Vec.free frame.CalcCP.calc_network_req;
   Vec.free frame.CalcCP.calc_network_resp;
-  free_canonical_server srv #received1 #sent1 #log1
+  free_canonical_server srv #received1 #sent1 #log1;
+  result
 }

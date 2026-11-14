@@ -630,7 +630,11 @@ requires
       result
       (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
       (Ghost.reveal consumed) (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs))
-ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
+returns written:SZ.t
+ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1)
+  (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+  (Ghost.reveal st1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
   unfold (ymodem_server_network_io_continuation i ch frame (Ghost.reveal received0) (Ghost.reveal sent0) (Ghost.reveal st0) nio);
   CPI.lemma_network_process_sent_output_prefix
@@ -646,7 +650,6 @@ ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal
     (Ghost.reveal consumed) (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs);
   assert (pure (SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)));
   let nwritten = TCP.write ch (ymodem_server_network_output nio) result.CPI.process_produced_len;
-  assert (pure (nwritten == result.CPI.process_produced_len));
   rewrite
     (TCP.is_channel ch (Ghost.reveal nio.yni_raw_received)
       (Seq.append (Ghost.reveal sent0)
@@ -655,26 +658,15 @@ ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal
          else Seq.create 0 0uy)))
     as
     (TCP.is_channel ch (Ghost.reveal nio.yni_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)));
-  assert (pure (Seq.equal (Ghost.reveal sent1)
-    (Seq.append (Ghost.reveal sent0)
-      (CPI.output_prefix (Ghost.reveal out_contents) result.CPI.process_produced_len))));
-  rewrite
-    (TCP.is_channel ch (Ghost.reveal nio.yni_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)))
-    as
-    (TCP.is_channel ch (Ghost.reveal nio.yni_raw_received) (Ghost.reveal sent1));
+      (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten)));
   rewrite (pts_to (ymodem_server_network_output nio) (Ghost.reveal out_contents))
     as (pts_to frame.sef_out (Ghost.reveal out_contents));
   rewrite (pts_to (ymodem_server_network_input nio) (Ghost.reveal (ymodem_server_network_input_contents nio)))
     as (pts_to frame.sef_in (Ghost.reveal (ymodem_server_network_input_contents nio)));
-  fold (ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+  fold (ymodem_server_io_ready i ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten))
+    (Ghost.reveal st1));
+  nwritten
 }
 
 (* ───────────────────────────────────────────────────────────────────────────
@@ -1085,7 +1077,11 @@ requires
       result
       (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
       (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs))
-ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1)
+returns written:SZ.t
+ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1)
+  (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) written))
+  (Ghost.reveal st1) **
+  pure (SZ.v written <= SZ.v result.CPI.process_produced_len)
 {
   unfold (ymodem_server_local_io_continuation i ch frame (Ghost.reveal received0) (Ghost.reveal sent0) (Ghost.reveal st0) ev lio);
   with ind. _;
@@ -1101,7 +1097,6 @@ ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal
     (Ghost.reveal wire_outputs) (Ghost.reveal local_outputs);
   assert (pure (SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)));
   let nwritten = TCP.write ch (ymodem_server_local_output lio) result.CPI.process_produced_len;
-  assert (pure (nwritten == result.CPI.process_produced_len));
   rewrite
     (TCP.is_channel ch (Ghost.reveal lio.ylo_raw_received)
       (Seq.append (Ghost.reveal sent0)
@@ -1110,24 +1105,13 @@ ensures ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal
          else Seq.create 0 0uy)))
     as
     (TCP.is_channel ch (Ghost.reveal lio.ylo_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)));
-  assert (pure (Seq.equal (Ghost.reveal sent1)
-    (Seq.append (Ghost.reveal sent0)
-      (CPI.output_prefix (Ghost.reveal out_contents) result.CPI.process_produced_len))));
-  rewrite
-    (TCP.is_channel ch (Ghost.reveal lio.ylo_raw_received)
-      (Seq.append (Ghost.reveal sent0)
-        (if SZ.v result.CPI.process_produced_len <= Seq.length (Ghost.reveal out_contents)
-         then Seq.slice (Ghost.reveal out_contents) 0 (SZ.v result.CPI.process_produced_len)
-         else Seq.create 0 0uy)))
-    as
-    (TCP.is_channel ch (Ghost.reveal lio.ylo_raw_received) (Ghost.reveal sent1));
+      (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten)));
   rewrite (pts_to (ymodem_server_local_output lio) (Ghost.reveal out_contents))
     as (pts_to frame.sef_out (Ghost.reveal out_contents));
-  fold (ymodem_server_io_ready i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+  fold (ymodem_server_io_ready i ch frame (Ghost.reveal received1)
+    (Seq.append (Ghost.reveal sent0) (CPI.output_prefix (Ghost.reveal out_contents) nwritten))
+    (Ghost.reveal st1));
+  nwritten
 }
 
 (* ───────────────────────────────────────────────────────────────────────────

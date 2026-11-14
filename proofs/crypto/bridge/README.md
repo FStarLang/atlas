@@ -18,6 +18,15 @@ prefix of a four-byte input and failed writes. The write contract and
 dependent channel/driver proofs still need correction before transferring
 security to complete endpoint executions including failure.
 
+The generic sample driver now accepts bounded write counts from its endpoint
+hooks, stops with `DriverRunTransportFailed` on a short write, and retains the
+actual sent prefix separately from the protocol-produced history. The Calc,
+TFTP, and YMODEM adapters preserve those distinct histories through cleanup.
+The extracted Calc regression exercises this failure path against the actual
+C transport. This prepares those callers for the write-contract correction;
+the buffered TLS drivers still require a corresponding interrupted-transport
+ownership path.
+
 From the Atlas root, after `./setup.sh`:
 
 ```sh

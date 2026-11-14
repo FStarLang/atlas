@@ -16,7 +16,7 @@ module U8 = FStar.UInt8
 // wire-format state machine. This endpoint layer adds the executable scheduling
 // and resource story needed by a TCP driver: persistent endpoint frames,
 // branch-specific network/local frames, concrete I/O buffers, and finish hooks
-// that reassemble the invariant after a handler runs. There is deliberately no
+// that retain the actual transmitted prefix after a handler runs. There is deliberately no
 // external-action branch; endpoint instances turn callback results into ordinary
 // local/API events before the driver sees them.
 type endpoint_action
@@ -401,7 +401,7 @@ class protocol_endpoint
     consumed:Ghost.erased TCP.bytes ->
     wire_outputs:Ghost.erased (list wire_message) ->
     local_outputs:Ghost.erased (list local_output) ->
-      stt unit
+      stt SZ.t
         (pe_network_io_continuation
           i
           ch
@@ -434,14 +434,16 @@ class protocol_endpoint
             (Ghost.reveal consumed)
             (Ghost.reveal wire_outputs)
             (Ghost.reveal local_outputs)))
-        (fun _ ->
+        (fun written ->
           pe_io_ready
             i
             ch
             frame
             (Ghost.reveal received1)
-            (Ghost.reveal sent1)
-            (Ghost.reveal st1));
+            (Seq.append (Ghost.reveal sent0)
+              (CPI.output_prefix (Ghost.reveal out_contents) written))
+            (Ghost.reveal st1) **
+          pure (SZ.v written <= SZ.v result.CPI.process_produced_len));
 
   pe_local_io:
     Type0;
@@ -538,7 +540,7 @@ class protocol_endpoint
     out_contents:Ghost.erased TCP.bytes ->
     wire_outputs:Ghost.erased (list wire_message) ->
     local_outputs:Ghost.erased (list local_output) ->
-      stt unit
+      stt SZ.t
         (pe_local_io_continuation
           i
           ch
@@ -567,12 +569,14 @@ class protocol_endpoint
             (Ghost.reveal st1)
             (Ghost.reveal wire_outputs)
             (Ghost.reveal local_outputs)))
-        (fun _ ->
+        (fun written ->
           pe_io_ready
             i
             ch
             frame
             (Ghost.reveal received1)
-            (Ghost.reveal sent1)
-            (Ghost.reveal st1));
+            (Seq.append (Ghost.reveal sent0)
+              (CPI.output_prefix (Ghost.reveal out_contents) written))
+            (Ghost.reveal st1) **
+          pure (SZ.v written <= SZ.v result.CPI.process_produced_len));
 }

@@ -105,6 +105,8 @@ ensures
     EP.scfg_nblocks_sz = nblocks;
     EP.scfg_filename   = filename;
   };
+  // Keep runtime configuration out of cross-entry specialization keys.
+  let cfg = FStar.Custard.dyn cfg;
   rewrite (Vec.pts_to file contents) as (Vec.pts_to cfg.EP.scfg_file cfg.EP.scfg_contents);
 
   (* 1. Fresh sender handle (pi_invariant at the initial state). *)
@@ -177,7 +179,7 @@ ensures
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide #TCP.bytes Seq.empty)
       (Ghost.hide TP.tftp_server_initial);
-  with received1 sent1 st1. _;
+  with received1 sent1 st1 actual_sent. _;
 
   (* 5. Tear down: unfold, read the cursor, free what we allocated; the channel
         and the file go back to the caller. *)
@@ -185,9 +187,9 @@ ensures
             i cfg frame (Ghost.reveal st1))
       as  (EP.tftp_server_frame_ready i cfg frame (Ghost.reveal st1));
   rewrite (EP.tftp_server_protocol_endpoint.PE.pe_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1))
       as  (EP.tftp_server_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   rewrite (CC.tftp_server_protocol_implementation.CPI.pi_invariant
             i (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1))
       as  (CC.tftp_server_inv
@@ -196,7 +198,7 @@ ensures
   unfold (EP.tftp_server_frame_ready i cfg frame (Ghost.reveal st1));
   with cv_f bv_f blk_f tsnf_f. _;
   unfold (EP.tftp_server_io_ready
-            i ch frame (Ghost.reveal received1) (Ghost.reveal sent1) (Ghost.reveal st1));
+            i ch frame (Ghost.reveal received1) (Ghost.reveal actual_sent) (Ghost.reveal st1));
   with raw_f out_f in_f. _;
 
   let nsent = Vec.op_Dot_Lparen_Rparen frame.EP.sef_cursor 0sz;
