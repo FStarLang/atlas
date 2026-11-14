@@ -19,6 +19,9 @@ module X = TLS13.X509.Spec
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module WS = TLS13.Wire.Spec
+module HLocal = TLS13.Impl.Handle.Local
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
 
 type client = CR.connection_state
 
@@ -504,6 +507,40 @@ fn process_pending_protected_handshake
             CT.pending_protected_handshake_result_correct
               'st0 st1 result /\
             CT.client_end_to_end_invariant st1)
+
+fn process_local_event_traced
+  (#log:GR.ref RT.trace)
+  (c:client)
+  (kind:CT.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires CR.connection_exactly c 'st0 **
+           GR.pts_to log 'history **
+           pts_to payload 'payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'payload_bytes == SZ.v payload_len /\
+                 B.length 'old_network_out == SZ.v network_out_len /\
+                 B.length 'old_app_out == SZ.v app_out_len /\
+                 CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
+  returns resp: CT.client_response
+  ensures exists* st1 network_out_bytes app_out_bytes.
+          CR.connection_exactly c st1 **
+          HLocal.traced_local_event log 'history 'st0 st1 kind resp **
+          pts_to payload 'payload_bytes **
+          pts_to network_out network_out_bytes **
+          pts_to app_out app_out_bytes **
+          pure (B.length network_out_bytes == SZ.v network_out_len /\
+                B.length app_out_bytes == SZ.v app_out_len /\
+                CT.local_event_end_to_end_correct 'st0 st1 resp kind
+                  (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
+                (resp.CT.status == CT.StepOk \/
+                 resp.CT.status == CT.IllegalTransition \/
+                 resp.CT.status == CT.ConnectionFailed))
 
 fn process_local_event
   (c:client)

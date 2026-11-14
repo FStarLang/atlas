@@ -79,6 +79,16 @@ Failure preserves the original connection state and records no calls exactly
 when that readiness condition is false; otherwise it records the complete
 attempt with at least one failed draw. The legacy entrypoint
 uses this same body with an allocated/freed ghost log, preserving its API.
+`Handle.Local.handle_local_event_traced` and
+`Client.process_local_event_traced` carry that log through the actual client
+dispatcher. A successful start ties the final state to the recorded start
+material; an unsuccessful start records the actual attempt and the exact
+unexpected-message failed state. Every other local action leaves the log
+unchanged, including its failure paths. `local_event_trace` relates the
+actual final log snapshot to the entry history, rather than requiring Pulse
+to infer a suffix from list append. The legacy APIs use the same bodies and
+allocate/free only erased logs.
+
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns
 a driver exactly when that event succeeds, retaining the original credential

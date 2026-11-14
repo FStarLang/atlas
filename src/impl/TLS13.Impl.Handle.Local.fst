@@ -25,6 +25,9 @@ module SZ = FStar.SizeT
 module T = TLS13.Types
 module U8 = FStar.UInt8
 module X = TLS13.X509.Spec
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module L = FStar.List.Tot
 
 (* The ABI local-event path is always an *explicit* request to send a
    KeyUpdate, either from the public API (spontaneous initiation) or from the
@@ -196,7 +199,9 @@ fn dispatch_send_key_update
   
 }
 
-fn handle_local_event
+inline_for_extraction
+fn handle_local_event_traced_core
+  (#log:GR.ref RT.trace)
   (c:CR.connection_state)
   (kind:CT.local_event_kind)
   (payload:array U8.t)
@@ -206,6 +211,7 @@ fn handle_local_event
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires CR.connection_exactly c 'st0 **
+           GR.pts_to log 'history **
            pts_to payload 'payload_bytes **
            pts_to network_out 'old_network_out **
            pts_to app_out 'old_app_out **
@@ -219,6 +225,9 @@ fn handle_local_event
   returns resp: CT.client_response
   ensures exists* st1 network_out_bytes app_out_bytes.
           CR.connection_exactly c st1 **
+          (exists* final_history.
+             GR.pts_to log final_history **
+             pure (local_event_trace 'history 'st0 st1 kind resp final_history)) **
           pts_to payload 'payload_bytes **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **
@@ -245,7 +254,7 @@ fn handle_local_event
 {
   match kind {
     LocalStartHandshake -> {
-    let ok = CLH.try_start_handshake c;
+    let ok = CLH.try_start_handshake_traced #log c;
     if ok {
       with start.
         assert (CR.connection_exactly c (CM.started_handshake_state 'st0 start));
@@ -292,8 +301,12 @@ fn handle_local_event
         resp
         'old_network_out
         'old_app_out));
+      assert (pure (local_event_trace 'history 'st0
+        (CM.started_handshake_state 'st0 start) kind resp
+        (L.append 'history (CLH.start_draws start))));
       resp
     } else {
+      with draws. assert (GR.pts_to log (L.append 'history draws));
       CF.mark_unexpected_message c;
       let resp = {
         CT.network_out_len = 0sz;
@@ -323,6 +336,9 @@ fn handle_local_event
         resp
         'old_network_out
         'old_app_out));
+      assert (pure (local_event_trace 'history 'st0
+        (CM.local_fail_state 'st0 CM.tls_unexpected_message_error) kind resp
+        (L.append 'history draws)));
       resp
     }
   }
@@ -1779,4 +1795,95 @@ fn handle_local_event
     resp
   }
   }
+}
+
+fn handle_local_event_traced
+  (#log:GR.ref RT.trace)
+  (c:CR.connection_state)
+  (kind:CT.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires CR.connection_exactly c 'st0 **
+           GR.pts_to log 'history **
+           pts_to payload 'payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'payload_bytes == SZ.v payload_len /\
+                 B.length 'old_network_out == SZ.v network_out_len /\
+                 B.length 'old_app_out == SZ.v app_out_len /\
+                 CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
+  returns resp: CT.client_response
+  ensures exists* st1 network_out_bytes app_out_bytes.
+          CR.connection_exactly c st1 **
+          traced_local_event log 'history 'st0 st1 kind resp **
+          pts_to payload 'payload_bytes **
+          pts_to network_out network_out_bytes **
+          pts_to app_out app_out_bytes **
+          pure (B.length network_out_bytes == SZ.v network_out_len /\
+                B.length app_out_bytes == SZ.v app_out_len /\
+                CT.some_legal_response 'st0 st1 resp network_out_bytes app_out_bytes /\
+                CT.legal_handled_local_response 'st0 st1 resp kind
+                  (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
+                CT.response_network_out_parse_success resp network_out_bytes /\
+                (resp.CT.status == CT.StepOk \/
+                 resp.CT.status == CT.IllegalTransition \/
+                 resp.CT.status == CT.ConnectionFailed))
+{
+  let resp = handle_local_event_traced_core #log c kind payload payload_len
+    network_out network_out_len app_out app_out_len;
+  with st1 final_history.
+    assert (CR.connection_exactly c st1 ** GR.pts_to log final_history);
+  introduce exists* (snapshot:RT.trace).
+    GR.pts_to log snapshot **
+    pure (local_event_trace 'history 'st0 st1 kind resp snapshot)
+  with final_history;
+  fold (traced_local_event log 'history 'st0 st1 kind resp);
+  resp
+}
+
+fn handle_local_event
+  (c:CR.connection_state)
+  (kind:CT.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires CR.connection_exactly c 'st0 **
+           pts_to payload 'payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'payload_bytes == SZ.v payload_len /\
+                 B.length 'old_network_out == SZ.v network_out_len /\
+                 B.length 'old_app_out == SZ.v app_out_len /\
+                 CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
+  returns resp: CT.client_response
+  ensures exists* st1 network_out_bytes app_out_bytes.
+          CR.connection_exactly c st1 **
+          pts_to payload 'payload_bytes **
+          pts_to network_out network_out_bytes **
+          pts_to app_out app_out_bytes **
+          pure (B.length network_out_bytes == SZ.v network_out_len /\
+                B.length app_out_bytes == SZ.v app_out_len /\
+                CT.some_legal_response 'st0 st1 resp network_out_bytes app_out_bytes /\
+                CT.legal_handled_local_response 'st0 st1 resp kind
+                  (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
+                CT.response_network_out_parse_success resp network_out_bytes /\
+                (resp.CT.status == CT.StepOk \/
+                 resp.CT.status == CT.IllegalTransition \/
+                 resp.CT.status == CT.ConnectionFailed))
+{
+  let log = GR.alloc #RT.trace [];
+  let resp = handle_local_event_traced #log c kind payload payload_len
+    network_out network_out_len app_out app_out_len;
+  with st1. assert (CR.connection_exactly c st1);
+  unfold (traced_local_event log [] 'st0 st1 kind resp);
+  with final_history. assert (GR.pts_to log final_history);
+  GR.free log;
+  resp
 }
