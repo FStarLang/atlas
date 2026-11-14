@@ -37,6 +37,7 @@ module V = Pulse.Lib.Vec
 module DS = TLS13.Impl.Client.Driver.State
 module DC = TLS13.Impl.Client.Driver.Core
 module DCleanup = TLS13.Impl.Client.Driver.Cleanup
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module RTrace = TLS13.Impl.Client.RandomTrace
@@ -229,7 +230,8 @@ fn run_traced
                true 'history final_history;
              with st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
                assert (
-                 top_driver_exactly
+                 Interrupted.top_after_write
+                   (ready_write_complete result.driver_workflow_local.driver_drain_last)
                    td st1 buffered_after result.driver_workflow_rx_len **
                  pts_to
                    (V.vec_to_array d.client_driver_empty_payload)
@@ -260,6 +262,26 @@ fn run_traced
              V.to_vec_pts_to d.client_driver_auth_signature;
              V.to_vec_pts_to d.client_driver_app_out;
              fold (client_driver_buffers d);
+             let complete = ready_write_complete result.driver_workflow_local.driver_drain_last;
+             if not complete {
+               rewrite (Interrupted.top_after_write
+                 (ready_write_complete result.driver_workflow_local.driver_drain_last)
+                 td st1 buffered_after result.driver_workflow_rx_len)
+                 as (Interrupted.top_after_write false
+                   td st1 buffered_after result.driver_workflow_rx_len);
+               unfold (Interrupted.top_after_write false
+                 td st1 buffered_after result.driver_workflow_rx_len);
+               rewrite (Interrupted.exactly (driver_as_buffered td.top_driver_core)
+                 st1 buffered_after result.driver_workflow_rx_len)
+                 as (Interrupted.exactly (client_buffered_driver d buffered)
+                   st1 buffered_after result.driver_workflow_rx_len);
+               Box.(d.client_driver_channel := Some buffered);
+               Interrupted.package_top d buffered;
+               Interrupted.close d;
+               return DriverWorkflowStepFailed;
+             };
+             Interrupted.resume_top td
+               (ready_write_complete result.driver_workflow_local.driver_drain_last);
              match result.driver_workflow_status {
                DriverWorkflowOk -> {
                  let retained_empty = result.driver_workflow_rx_len = 0sz;

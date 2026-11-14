@@ -16,9 +16,10 @@ and YMODEM readers present an empty logical input on an incomplete frame,
 retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
 prefix of a four-byte input and failed writes. The full bridge currently
-fails verification in higher-level TLS callers that still assume complete
-writes, including `Client.Driver.Core` and `Server.Driver.BufferedHandshake`.
-Their ownership and failure propagation must be updated before transferring
+has not yet passed verification in all higher-level TLS callers that still
+assume complete writes, including `Server.Driver.BufferedHandshake` and the
+client application-data/close paths. Their ownership and failure propagation
+must be updated before transferring
 security to complete endpoint executions including failure.
 
 The generic sample driver now accepts bounded write counts from its endpoint
@@ -46,8 +47,18 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining handshake/raw-write sites, higher-level workflows, and final
-endpoint security transfer are not yet adapted.
+The remaining server handshake/raw-write sites, application workflows, and
+final endpoint security transfer are not yet adapted.
+
+The client `Driver.Core` local-action drain and handshake workflows now retain
+conditional live/interrupted ownership and stop on incomplete writes. Their
+existing protocol responses and exact entropy/start provenance are preserved;
+an interrupted handshake returns `DriverWorkflowStepFailed` with the actual
+written count. Non-sending certificate validation and signature verification
+recover normal ownership using `Driver.LocalOutput`. `Driver.Connect` closes
+interrupted transports and returns failure rather than attempting further
+handshake I/O. Both complete modules verify against the bounded contract.
+This does not yet cover client application sends, receives, or close-notify.
 
 From the Atlas root, after `./setup.sh`:
 
