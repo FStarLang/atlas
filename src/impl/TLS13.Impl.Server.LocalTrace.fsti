@@ -121,7 +121,7 @@ val sent_append (initial:B.bytes) (left right:list step)
 val sent_complete (identity secret:B.bytes) (before after:CS.connection_state)
   (steps:list step)
   : Lemma
-      (requires follows identity secret before after steps /\ successful steps)
+      (requires follows identity secret before after steps /\ complete steps)
       (ensures sent before.CS.cs_wire_log.CL.raw_sent steps == after.CS.cs_wire_log.CL.raw_sent)
       (decreases steps)
 

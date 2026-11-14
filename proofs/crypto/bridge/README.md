@@ -443,6 +443,18 @@ composes across concatenation and signature-preserving state changes.
 The outer handshake workflow summarizes the journal without losing this
 signature/input provenance. These are operational provenance results, not a
 total probabilistic controller interpretation.
+`Server.HandshakeTrace` provides the composition algebra for the next outer
+journal: startup, local-action journals, ServerHello flights, completed network
+processing, and stopped refresh draws. Valid entries use the existing
+per-operation contracts. Its network lemma derives unchanged sent history
+from consumed-input correctness and zero network output. Concatenation
+preserves state chaining, entropy order, and terminal partial writes; complete
+writes reach the final logical sent history even when the protocol rejects.
+`Server.HandshakeTrace.Output` packages the same journal with an exact physical
+snapshot and entropy suffix. Its Pulse composition helper retains the final
+snapshot, proves the processed prefix reaches the intermediate logical history,
+and joins both journals without assuming a whole-execution correspondence.
+This mixed journal is not yet returned by the actual outer handshake loop.
 `Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual
 handshake loop, including its refreshed 128-byte material, signing, and network
 processing. Its draw count is bounded by outer fuel. Every failed draw is
