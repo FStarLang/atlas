@@ -116,9 +116,14 @@ terminal: a failed 128-byte refresh corresponds exactly to
 `HandshakeRandomFailed`, while a failed 32-byte signing draw entails
 `HandshakeStepFailed`. Exhaustion, selection rejection, and HRR-sentinel
 collision retain their distinct outcomes and successful entropy events.
-The initializer and loop accept the same log, but the outer client driver,
-whole-run selected-seed provenance, and
-probabilistic observation refinement remain unfinished.
+The initializer and loop accept the same log. The loop also proves
+`selection_source`: its final selection is unchanged or its random/private
+material comes from an actual successful 128-byte event in this execution's
+trace suffix. This invariant composes across refresh, local actions, network
+processing, and every recursive return, including failures. Starting with no
+selection rules out the unchanged case whenever a selection is present later.
+The outer client driver and probabilistic observation refinement remain
+unfinished.
 Both server-flight implementations now prove that the stored selection is
 unchanged or contains material sliced from the supplied 128-byte payload:
 random `[0,32)`, classical private seeds `[32,64)`, or hybrid private material

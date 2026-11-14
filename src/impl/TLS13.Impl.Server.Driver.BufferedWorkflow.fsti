@@ -14,6 +14,7 @@ module U8 = FStar.UInt8
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module List = FStar.List.Tot
+module BH = TLS13.Impl.Server.Driver.BufferedHandshake
 
 type handshake_status =
   | HandshakeOk
@@ -41,12 +42,21 @@ let rec finished_draws (last:handshake_status) (draws:RT.trace) : Tot prop =
 let bounded_draws (fuel:nat) (last:handshake_status) (draws:RT.trace) : prop =
   List.length draws <= fuel /\ finished_draws last draws
 
+let selection_source
+  (before after:CS.connection_state) (draws:RT.trace) : prop =
+  after.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+    before.CS.cs_model.CS.model_handshake.CS.hs_server_selection \/
+  (exists (material:B.bytes_of_len 128).
+    List.memP { RT.width = 128; RT.value = Some material } draws /\
+    BH.selected_material_from_payload after material)
+
 let traced_handshake
   (log:GR.ref RT.trace) (history:RT.trace) (fuel:nat) (last:handshake_status)
+  (before after:CS.connection_state)
   : slprop =
   exists* draws.
     GR.pts_to log (List.append history draws) **
-    pure (bounded_draws fuel last draws)
+    pure (bounded_draws fuel last draws /\ selection_source before after draws)
 
 fn run_traced
   (#log:GR.ref RT.trace)
@@ -80,7 +90,7 @@ fn run_traced
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      traced_handshake log (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status **
+      traced_handshake log (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status 'st0 st1 **
       DS.buffered_driver_exactly
         d st1 'certificate_chain 'credential_identity
         buffered_after result.handshake_pending_len **
