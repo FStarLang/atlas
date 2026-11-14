@@ -7,8 +7,11 @@ module Log = TLS.Log
 module B = TLS.Components
 module C = TLS.Crypto
 module Core = TLS.Core
+module Check = TLS.Check
 module P = TLS.Provenance
 module E = SSProve.Stopped
+module O = SSProve.Oracle
+module L = FStar.List.Tot
 module Plan = Atlas.KeySchedule.Plan
 module Material = Atlas.KeySchedule.Derivations
 module Link = Atlas.KeySchedule.CoreLink
@@ -32,6 +35,47 @@ let make_nodes x y hello finished =
   let server_application:named SAT = Plan.ExpandNode SAT (Plan.address master) finished in
   {early; early_salt; handshake; handshake_salt; master;
    client_handshake; server_handshake; client_application; server_application}
+
+let commands_match r m =
+  assert (Plan.operations (witnesses r m) == commands r)
+    by (FStar.Tactics.norm [delta_only [`%Plan.operations; `%witnesses; `%commands;
+          `%FStar.List.Tot.Base.map]; iota; zeta]; FStar.Tactics.smt ())
+
+let bounded r =
+  Plan.bounded (commands r);
+  assert (L.length (commands r) == 9)
+    by (FStar.Tactics.norm [delta_only [`%commands; `%FStar.List.Tot.Base.length]; iota; zeta];
+        FStar.Tactics.smt ())
+
+#push-options "--fuel 10 --ifuel 0"
+let command_member (r:nodes) (op:Plan.legal_operation)
+  : Lemma
+      (L.mem op (commands r) <==>
+        op == r.early \/ op == r.early_salt \/ op == r.handshake \/ op == r.handshake_salt \/
+        op == r.master \/ op == r.client_handshake \/ op == r.server_handshake \/
+        op == r.client_application \/ op == r.server_application) = ()
+#pop-options
+
+let authorized parse x y hello finished r =
+  let root = Check.no_psk_root SHA256 in
+  let dh = H.dh_handle x y in
+  assert (Plan.address r.early == root);
+  assert (Check.early_secret (Plan.address r.early) == Some root);
+  assert (Check.early_secret (Plan.address r.early_salt) == Some root);
+  assert (Check.early_secret (Plan.address r.handshake) == Some root);
+  assert (Check.dh_handle (Plan.address r.handshake) == Some dh);
+  assert (Check.early_secret (Plan.address r.handshake_salt) == Some root /\
+    Check.dh_handle (Plan.address r.handshake_salt) == Some dh);
+  assert (Check.early_secret (Plan.address r.master) == Some root /\
+    Check.dh_handle (Plan.address r.master) == Some dh);
+  assert (Check.check parse CHT (Plan.address r.handshake) false hello == O.Ret () /\
+    Check.check parse SHT (Plan.address r.handshake) false hello == O.Ret () /\
+    Check.check parse CAT (Plan.address r.master) false finished == O.Ret () /\
+    Check.check parse SAT (Plan.address r.master) false finished == O.Ret ());
+  let each (op:Plan.legal_operation) : Lemma
+    (L.mem op (commands r) ==> Plan.authorized parse op) =
+    command_member r op in
+  FStar.Classical.forall_intro each
 
 let roots_from_keys (s:B.state) (x y:nat) (shared:SSProve.Word.word 256)
   : Lemma
@@ -180,7 +224,15 @@ let materialized p s x y shared hello finished r =
 let execution p dh s x y shared hello finished r test =
   materialized p s x y shared hello finished r;
   let es = witnesses r (Material.no_psk p shared hello finished) in
-  assert (Plan.operations (witnesses r (Material.no_psk p shared hello finished)) == commands r)
-    by (FStar.Tactics.norm [delta_only [`%Plan.operations; `%witnesses; `%commands;
-          `%FStar.List.Tot.Base.map]; iota; zeta]; FStar.Tactics.smt ());
+  commands_match r (Material.no_psk p shared hello finished);
   Plan.linked p dh s es test
+
+let checked_execution p parse dh s x y shared hello finished r test =
+  materialized p s x y shared hello finished r;
+  authorized parse x y hello finished r;
+  let es = witnesses r (Material.no_psk p shared hello finished) in
+  commands_match r (Material.no_psk p shared hello finished);
+  let each (e:Plan.entry) : Lemma (L.mem e es ==> Plan.authorized parse e.operation) =
+    if L.mem e es then Plan.operation_member e es in
+  FStar.Classical.forall_intro each;
+  Plan.linked_checked p parse dh s es test

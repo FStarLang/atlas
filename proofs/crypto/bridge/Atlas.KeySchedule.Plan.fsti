@@ -7,6 +7,7 @@ module Log = TLS.Log
 module B = TLS.Components
 module C = TLS.Crypto
 module Core = TLS.Core
+module Check = TLS.Check
 module P = TLS.Provenance
 module O = SSProve.Oracle
 module D = SSProve.Distribution
@@ -61,6 +62,12 @@ let rec finish (p:C.primitives) (s:B.state) (entries:list entry) : Tot B.state (
 let operations (entries:list entry) : list legal_operation =
   L.map (fun e -> e.operation) entries
 
+val operation_member (e:entry) (entries:list entry)
+  : Lemma
+      (requires L.mem e entries)
+      (ensures L.mem e.operation (operations entries))
+      (decreases entries)
+
 let rec program (ops:list legal_operation) : Tot (O.code Core.request Core.response unit) (decreases ops) =
   match ops with
   | [] -> O.Ret ()
@@ -90,3 +97,31 @@ val linked (p:C.primitives) (dh:Core.dh) (s:B.state) (entries:list entry)
 
 val bounded (ops:list legal_operation)
   : Lemma (Q.bounded (program ops) (L.length ops))
+
+let authorized (parse:Check.transcript) (op:legal_operation) : prop =
+  match op with
+  | ExtractNode _ _ _ -> True
+  | ExpandNode n parent args -> Check.check parse n parent false args == O.Ret ()
+
+let checked_handler (p:C.primitives) (parse:Check.transcript) (dh:Core.dh)
+  : E.handler Core.request Core.response B.state =
+  fun q s -> E.run (Check.front parse q) (handler p dh) s
+
+val run_checked (p:C.primitives) (parse:Check.transcript) (dh:Core.dh)
+  (s:B.state) (entries:list entry)
+  : Lemma
+      (requires ready p s entries /\
+        (forall e. L.mem e entries ==> authorized parse e.operation))
+      (ensures E.run (program (operations entries)) (checked_handler p parse dh) s ==
+        D.Return (E.Normal ((),finish p s entries)))
+      (decreases entries)
+
+val linked_checked (p:C.primitives) (parse:Check.transcript) (dh:Core.dh)
+  (s:B.state) (entries:list entry) (test:E.result (unit & B.state) -> Tot FStar.Real.real)
+  : Lemma
+      (requires ready p s entries /\
+        (forall e. L.mem e entries ==> authorized parse e.operation))
+      (ensures D.expect
+        (E.run (O.link (program (operations entries)) (Check.implementation parse dh false 0))
+          (B.step p Core.real_policy) s) test ==
+        test (E.Normal ((),finish p s entries)))

@@ -7,11 +7,14 @@ module Log = TLS.Log
 module B = TLS.Components
 module C = TLS.Crypto
 module Core = TLS.Core
+module Check = TLS.Check
 module S = TLS.Secrets
 module W = SSProve.Word
 module O = SSProve.Oracle
 module D = SSProve.Distribution
 module E = SSProve.Stopped
+module L = FStar.List.Tot
+module Q = SSProve.QueryBound
 module Plan = Atlas.KeySchedule.Plan
 module Material = Atlas.KeySchedule.Derivations
 module Link = Atlas.KeySchedule.CoreLink
@@ -85,6 +88,23 @@ let initial (s:B.state) (x y:nat) (shared:W.word 256) : prop =
   Link.roots s (H.dh_handle x y) {K.value=shared; K.honest=true} /\
   (forall n. schedule_name n ==> s.stores n == K.empty n)
 
+let compatible (parse:Check.transcript) (x y:nat) (hello finished:bytes) : prop =
+  parse.mode hello == Some (Check.WithoutPSK SHA256) /\
+  parse.mode finished == Some (Check.WithoutPSK SHA256) /\
+  parse.shares hello == Some (H.dh_handle x y) /\
+  parse.shares finished == Some (H.dh_handle x y)
+
+val commands_match (r:nodes) (m:Material.material)
+  : Lemma (Plan.operations (witnesses r m) == commands r)
+
+val bounded (r:nodes) : Lemma (Q.bounded (Plan.program (commands r)) 9)
+
+val authorized (parse:Check.transcript) (x y:nat) (hello finished:bytes)
+  (r:nodes{layout x y hello finished r})
+  : Lemma
+      (requires compatible parse x y hello finished)
+      (ensures forall op. L.mem op (commands r) ==> Plan.authorized parse op)
+
 val initialized (p:C.primitives) (f:X.functions{X.realizes f})
   (client server:Crypto.x25519_private)
   : Lemma
@@ -112,5 +132,15 @@ val execution (p:C.primitives) (dh:Core.dh) (s:B.state) (x y:nat) (shared:W.word
       (requires initial s x y shared)
       (ensures D.expect
         (E.run (O.link (Plan.program (commands r)) (Core.implementation dh false 0))
+          (B.step p Core.real_policy) s) test ==
+        test (E.Normal ((),Plan.finish p s (witnesses r (Material.no_psk p shared hello finished)))))
+
+val checked_execution (p:C.primitives) (parse:Check.transcript) (dh:Core.dh)
+  (s:B.state) (x y:nat) (shared:W.word 256) (hello finished:bytes)
+  (r:nodes{layout x y hello finished r}) (test:E.result (unit & B.state) -> Tot FStar.Real.real)
+  : Lemma
+      (requires initial s x y shared /\ compatible parse x y hello finished)
+      (ensures D.expect
+        (E.run (O.link (Plan.program (commands r)) (Check.implementation parse dh false 0))
           (B.step p Core.real_policy) s) test ==
         test (E.Normal ((),Plan.finish p s (witnesses r (Material.no_psk p shared hello finished)))))

@@ -34,8 +34,8 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.DH` | Instantiates the structured Core's total DH interface with encoded X25519 seeds and shares. The completion agrees exactly on honest generated peers; equal public shares preserve the shared secret even when raw private seeds differ. |
 | `Atlas.KeySchedule.DHExecution` | The actual two-`Generate`/`Combine` Core program has exactly the independent raw-seed distribution, including its final state. It installs the honest shared key and its direct log row, even if the second public share overwrites the first exponent. |
 | `Atlas.KeySchedule.DerivationExecution` | Actual real-Core extract/expand operations install computed keys and direct log rows when their inputs are present and their handles are fresh. Includes exact returned-state equations and framing of the other stores. |
-| `Atlas.KeySchedule.Plan` | Compiles public derivation operations into bounded Core oracle programs; proves their exact execution from stepwise readiness, keeping secret-value witnesses out of the compiled commands. |
-| `Atlas.KeySchedule.NoPSKExecution` | Constructs the nine-operation no-PSK schedule, derives readiness from the honest DH execution, and proves installation of all nine concrete key/log rows with the required parent/transcript layout. |
+| `Atlas.KeySchedule.Plan` | Compiles public derivation operations into bounded Core oracle programs; proves their execution through both the raw and checked Core interfaces, keeping secret-value witnesses out of the compiled commands. |
+| `Atlas.KeySchedule.NoPSKExecution` | Constructs the nine-query no-PSK schedule, derives readiness from the honest DH execution, proves all nine key/log rows and their parent/transcript layout, and establishes acceptance by the mode/share checks for compatible transcripts. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 
@@ -77,6 +77,9 @@ nine schedule operations. Its initializer derives the required dummy-root,
 honest-DH, and empty-derived-store facts from the completed DH exchange.
 The public command sequence depends only on the two share handles and supplied
 hello/server-Finished transcripts, not on the shared secret or computed keys.
+The checked execution requires both transcripts to parse as SHA-256 without a
+selected PSK and to identify the generated DH pair; it does not bypass the
+structured model's frontend checks.
 This proves the real-Core schedule execution for those transcripts; a driver
 compiler must still construct server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.

@@ -3,6 +3,7 @@ module Atlas.KeySchedule.Plan
 module H = TLS.Handles
 module B = TLS.Components
 module Core = TLS.Core
+module Check = TLS.Check
 module O = SSProve.Oracle
 module D = SSProve.Distribution
 module E = SSProve.Stopped
@@ -11,6 +12,12 @@ module Encoding = Atlas.KeySchedule.Encoding
 module Execution = Atlas.KeySchedule.DerivationExecution
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let rec operation_member e entries =
+  match entries with
+  | [] -> ()
+  | first::rest ->
+    if e <> first then operation_member e rest
 
 let rec run p dh s entries =
   match entries with
@@ -44,3 +51,49 @@ let rec bounded ops =
     bounded rest;
     match op with
     | ExtractNode _ _ _ | ExpandNode _ _ _ -> ()
+
+let rec run_checked p parse dh s entries =
+  match entries with
+  | [] -> ()
+  | e::rest ->
+    let h = handle e in
+    let next = advance p s e in
+    (match e.operation with
+     | ExtractNode n left right ->
+       Execution.extract p 0 s n left right h e.key;
+       E.run_invoke (Core.Extract n left right) (handler p dh) s;
+       E.call_normal (Core.Extract n left right) (fun _ -> program (operations rest))
+         (checked_handler p parse dh) s next h
+     | ExpandNode n parent args ->
+       N.labels n;
+       Execution.expand p 0 s n parent false (Encoding.from_bytes (N.label n)) args h e.key;
+       assert (Check.front parse (Core.Expand n parent false args) ==
+         O.invoke (Core.Expand n parent false args));
+       E.run_invoke (Core.Expand n parent false args) (handler p dh) s;
+       E.call_normal (Core.Expand n parent false args) (fun _ -> program (operations rest))
+         (checked_handler p parse dh) s next h);
+    run_checked p parse dh next rest
+
+#push-options "--fuel 0 --ifuel 0"
+let linked_checked p parse dh s entries test =
+  run_checked p parse dh s entries;
+  assert (D.expect (D.Return (E.Normal ((),finish p s entries))) test ==
+    test (E.Normal ((),finish p s entries))) by (FStar.Tactics.trefl ());
+  E.run_link (program (operations entries)) (Check.front parse) (handler p dh) s test;
+  E.run_link (O.link (program (operations entries)) (Check.front parse))
+    (Core.implementation dh false 0) (B.step p Core.real_policy) s test;
+  SSProve.Access.run_link_composition (program (operations entries))
+    (Check.front parse) (Core.implementation dh false 0) (B.step p Core.real_policy) s test;
+  assert (E.run (O.link (program (operations entries)) (Check.front parse)) (handler p dh) s ==
+    E.run (O.link (program (operations entries)) (Check.front parse))
+      (fun q state -> E.run (Core.implementation dh false 0 q) (B.step p Core.real_policy) state) s)
+    by (FStar.Tactics.trefl ());
+  assert (E.run (program (operations entries)) (checked_handler p parse dh) s ==
+    E.run (program (operations entries))
+      (fun q state -> E.run (Check.front parse q) (handler p dh) state) s)
+    by (FStar.Tactics.trefl ());
+  assert (O.link (program (operations entries)) (Check.implementation parse dh false 0) ==
+    O.link (program (operations entries))
+      (fun q -> O.link (Check.front parse q) (Core.implementation dh false 0)))
+    by (FStar.Tactics.trefl ())
+#pop-options
