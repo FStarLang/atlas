@@ -6,6 +6,7 @@ module S = TLS13.Impl.Server
 module ST = TLS13.Impl.Server.Types
 module RT = TLS13.Crypto.RandomTrace
 module L = FStar.List.Tot
+module SP = TLS13.Impl.Server.SignaturePreservation
 
 noeq type step = {
   before: CS.connection_state;
@@ -52,6 +53,32 @@ val single (identity secret:B.bytes) (s:step)
       (ensures follows identity secret s.before s.after [s] /\
         draws [s] == s.entropy /\ ordered [s] /\
         (s.response.ST.status == ST.StepOk ==> successful [s]))
+
+val unsigned_step (identity secret:B.bytes) (s:step)
+  : Lemma
+      (requires valid identity secret s /\ s.kind <> ST.LocalSignCertificateVerify /\
+        s.before.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint)
+      (ensures SP.same s.before s.after)
+
+val unchanged_step (identity secret:B.bytes) (s:step)
+  : Lemma
+      (requires valid identity secret s /\
+        (s.kind <> ST.LocalSignCertificateVerify \/ s.response.ST.status <> ST.StepOk))
+      (ensures SP.same s.before s.after)
+
+let signature_source (identity secret:B.bytes) (before after:CS.connection_state)
+  (steps:list step) : prop =
+  SP.same before after \/
+  (exists s. L.memP s steps /\ valid identity secret s /\
+    s.kind == ST.LocalSignCertificateVerify /\ s.response.ST.status == ST.StepOk /\
+    SP.same s.after after)
+
+val signature_source_follows (identity secret:B.bytes) (before after:CS.connection_state)
+  (steps:list step)
+  : Lemma
+      (requires follows identity secret before after steps)
+      (ensures signature_source identity secret before after steps)
+      (decreases steps)
 
 val append (identity secret:B.bytes) (before middle after:CS.connection_state)
   (left right:list step)

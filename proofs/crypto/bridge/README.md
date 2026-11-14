@@ -228,7 +228,15 @@ entries' entropy gives exactly the suffix of the shared RNG log. The entry
 count is fuel-bounded, and an unsuccessful dispatched step can only be the
 last entry; no-call exits preserve the state and contribute no entry or draw.
 This retains exact P-256 signing provenance across the real recursive drain,
-not just draw counts. It is an operational provenance result, not a total
+not just draw counts. `Server.SignaturePreservation` proves that legal server
+steps other than signing preserve both the stored CertificateVerify and its
+signing-input snapshot. The legality and server-role premises matter: sending
+CertificateVerify must use the stored value, and client-only receive/verify
+events are excluded. Failed signing also preserves these fields.
+`LocalTrace.signature_source_follows` consequently shows that a final
+signature/input pair is either unchanged from entry or comes from a successful
+signing entry in the actual journal; a failed attempt cannot serve as its
+producer. These are operational provenance results, not a total
 probabilistic controller interpretation. The outer handshake workflow
 currently forgets the journal while retaining its earlier entropy and
 selection-source guarantees.
