@@ -38,6 +38,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.NoPSKExecution` | Constructs the nine-query no-PSK schedule, derives readiness from the honest DH execution, proves all nine key/log rows and their parent/transcript layout, and establishes acceptance by the mode/share checks for compatible transcripts. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
+| `Atlas.KeySchedule.Checkpoints` | Accepted hello parses give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces
@@ -80,6 +81,14 @@ hello/server-Finished transcripts, not on the shared secret or computed keys.
 The checked execution requires both transcripts to parse as SHA-256 without a
 selected PSK and to identify the generated DH pair; it does not bypass the
 structured model's frontend checks.
+`Checkpoints` derives these compatibility conditions from stored hello
+messages, checkpoint definitions, accepted hello parses, and the selected
+mode/shares. It uses prefix stability of the actual wire parser, including
+trailing encrypted-handshake messages. The state-machine receive predicate
+provides parseback directly for ClientHello; for ServerHello, the caller must
+retain the actual parser's success fact rather than infer it from the weaker
+raw-message predicate. The no-PSK mode premise still comes from the canonical
+ServerHello producer.
 This proves the real-Core schedule execution for those transcripts; a driver
 compiler must still construct server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
