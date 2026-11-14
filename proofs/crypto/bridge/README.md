@@ -31,6 +31,8 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling of two independent 32-byte seeds and agreement of both option-valued results. |
+| `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
+| `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces
@@ -61,6 +63,15 @@ these raw transcript prefixes and selected the right mode/share handles is
 still a separate obligation: the reachable-state theorem alone does not
 construct a structured-Core history or compile a probabilistic execution.
 
+The transcript adapter scans extension tag 41 (`pre_shared_key`) explicitly:
+Atlas's generated extension enum represents it as an **unknown extension**,
+not as a dedicated PSK constructor. It rejects selected-PSK messages rather
+than inferring no-PSK from the absence of a named constructor. Its no-PSK
+producer uses `Serializer.Handshake.poc_canonical_sh`, the same shape required
+by the actual ServerHello serializer's contract. The general state-machine
+ServerHello matching predicate does not by itself exclude unknown extensions;
+carrying this implementation-specific shape through execution is still required.
+
 ## Representation bounds and trust boundary
 
 For any chosen finite transcript bound `limit`, primitive agreement covers
@@ -90,7 +101,8 @@ from-scratch, admission-free audit must separately verify those dependencies.
 The structured `TLS.Security.bound` now supports both selected-PSK and no-PSK
 transcripts. This bridge establishes exact real computations, not primitive
 security assumptions or probability preservation. Remaining obligations include
-RFC mode/share parsing and raw-execution/checkpoint correspondence,
+carrying the verified wire-mode/share adapter and canonical ServerHello shape
+through raw execution, raw-execution/checkpoint correspondence,
 refinement of the actual RNG to the ideal entropy model, a probabilistic
 execution/observation model, consistent
 replacement of keys **and their uses**, and composition with the idealization
