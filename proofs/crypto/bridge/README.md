@@ -88,6 +88,10 @@ unchanged, including its failure paths. `local_event_trace` relates the
 actual final log snapshot to the entry history, rather than requiring Pulse
 to infer a suffix from list append. The legacy APIs use the same bodies and
 allocate/free only erased logs.
+`Client.Driver.BufferedNetwork.process_local_event_traced` preserves this
+same trace across actual channel writing and canonical-progress updates.
+Its response and wire-log guarantees are unchanged; the outer client action
+scheduler and recursive handshake loop still need the shared-log connection.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns

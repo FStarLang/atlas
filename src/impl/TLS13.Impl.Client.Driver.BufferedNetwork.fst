@@ -25,6 +25,9 @@ module DL = TLS13.Impl.Client.DrainLoop
 module DP = TLS13.Impl.Client.DrainProgress
 module V = Pulse.Lib.Vec
 module DS = TLS13.Impl.Client.Driver.State
+module HLocal = TLS13.Impl.Handle.Local
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -1177,7 +1180,10 @@ fn drain_pending_internal
   ()
 }
 
-fn process_local_event
+#push-options "--z3rlimit 10"
+
+fn process_local_event_traced
+  (#log:GR.ref RT.trace)
   (d:top_buffered_driver)
   (kind:CT.local_event_kind)
   (payload:array U8.t)
@@ -1188,6 +1194,7 @@ fn process_local_event
   (app_out_len:SZ.t)
   requires
     top_buffered_driver_exactly d 'st0 'buffered 'buffered_len **
+    GR.pts_to log 'history **
     pts_to payload 'payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -1200,6 +1207,7 @@ fn process_local_event
   ensures
     exists* st1 network_out_bytes app_out_bytes.
       top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      HLocal.traced_local_event log 'history 'st0 st1 kind result.local_write_resp **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -1261,7 +1269,8 @@ fn process_local_event
       d.top_buffered_driver_core.buffered_driver_client
       'st0);
   let resp =
-    C.process_local_event
+    C.process_local_event_traced
+      #log
       d.top_buffered_driver_core.buffered_driver_client
       kind
       payload
@@ -1414,6 +1423,54 @@ fn process_local_event
     local_write_written = written;
   })
 }
+
+fn process_local_event
+  (d:top_buffered_driver)
+  (kind:CT.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    top_buffered_driver_exactly d 'st0 'buffered 'buffered_len **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
+  returns result:local_write_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        CT.local_event_end_to_end_correct 'st0 st1 result.local_write_resp kind
+          (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
+        result.local_write_written == result.local_write_resp.CT.network_out_len /\
+        (result.local_write_resp.CT.status == CT.StepOk ==>
+          SZ.v result.local_write_written <=
+            SZ.v result.local_write_resp.CT.network_out_len))
+{
+  let log = GR.alloc #RT.trace [];
+  let result = process_local_event_traced #log d kind payload payload_len
+    network_out network_out_len app_out app_out_len;
+  with st1. assert (top_buffered_driver_exactly d st1 'buffered 'buffered_len);
+  unfold (HLocal.traced_local_event log [] 'st0 st1 kind result.local_write_resp);
+  with final_history. assert (GR.pts_to log final_history);
+  GR.free log;
+  result
+}
+
+#pop-options
 
 noextract
 unfold let client_endpoint
