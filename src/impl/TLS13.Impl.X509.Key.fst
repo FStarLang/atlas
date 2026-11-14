@@ -256,7 +256,9 @@ fn ec_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t)) (n: SZ
   requires S.pts_to s #pm w ** A.pts_to dst d ** pure (Seq.length d == SZ.v cap /\ SZ.v n > 0 /\ SZ.fits (SZ.v n + 1))
   returns r: bool
   ensures S.pts_to s #pm w ** (exists* d'. A.pts_to dst d' **
-          pure (Seq.length d' == SZ.v cap /\ (r ==> SZ.v n <= SZ.v cap /\
+          pure (Seq.length d' == SZ.v cap /\
+                r == (SZ.v n <= SZ.v cap && Some? (KS.ec_point w (SZ.v n))) /\
+                (r ==> SZ.v n <= SZ.v cap /\
                 KS.ec_point w (SZ.v n) == Some (Seq.slice d' 0 (SZ.v n)))))
 {
   S.pts_to_len s;
@@ -291,6 +293,9 @@ fn ec_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t)) (n: SZ
 
 type key_out = { kind: U8.t; n: SZ.t; e: SZ.t }
 
+let p256_complete (o:option C.raw_public_key) (kind:U8.t) (capacity:nat) : prop =
+  forall point. o == Some (C.RawP256 point) /\ 64 <= capacity ==> kind == 2uy
+
 let no_key : key_out = { kind = 0uy; n = 0sz; e = 0sz }
 
 let out_ok (o: option C.raw_public_key) (r: key_out) (dk de: Seq.seq U8.t) : prop =
@@ -312,6 +317,14 @@ let bits_raw (rsa p256 p384: bool) (u: U8.t) (b: Seq.seq U8.t) : GTot (option C.
   else if p384 then
     (match KS.ec_point b 96 with Some p -> Some (C.RawP384 p) | None -> None)
   else None
+
+#push-options "--z3rlimit 10"
+let p256_bits_shape (rsa p256 p384:bool) (u:U8.t) (w:B.bytes)
+  : Lemma (forall point.
+      bits_raw rsa p256 p384 u w == Some (C.RawP256 point) ==>
+      not rsa /\ p256 /\ u == 0uy /\ KS.ec_point w 64 == Some point)
+= ()
+#pop-options
 
 let rsa_out (p256 p384: bool) (w: Seq.seq U8.t) (n e: SZ.t) (dk de: Seq.seq U8.t)
 : Lemma (requires SZ.v n > 0 /\ SZ.v e > 0 /\ SZ.v n <= Seq.length dk /\ SZ.v e <= Seq.length de /\
@@ -337,8 +350,10 @@ fn bits_key (rsa p256 p384: bool) (u: U8.t) (s: S.slice U8.t) (#pm: perm) (#w: G
   returns r: key_out
   ensures S.pts_to s #pm w ** (exists* dk' de'. A.pts_to key dk' ** A.pts_to exp de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
-                out_ok (bits_raw rsa p256 p384 u w) r dk' de'))
+                out_ok (bits_raw rsa p256 p384 u w) r dk' de' /\
+                p256_complete (bits_raw rsa p256 p384 u w) r.kind (SZ.v kcap)))
 {
+  p256_bits_shape rsa p256 p384 u w;
   if (u <> 0uy) {
     no_key
   } else if rsa {
@@ -383,7 +398,8 @@ fn spki_key (x: t_SubjectPublicKeyInfo) (#pm: perm) (#y: Ghost.erased XP.spki)
   returns r: key_out
   ensures spki_rel pm x y ** (exists* dk' de'. A.pts_to key dk' ** A.pts_to exp de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
-                out_ok (KS.spki_raw_public_key y) r dk' de'))
+                out_ok (KS.spki_raw_public_key y) r dk' de' /\
+                p256_complete (KS.spki_raw_public_key y) r.kind (SZ.v kcap)))
 {
   unfold spki_rel;
   let rsa = alg_is KS.rsa_encryption_oid lit_rsa_oid KS.der_null lit_der_null x.algorithm;
@@ -411,6 +427,18 @@ let cert_out (w: Seq.seq U8.t) (v: XP.certificate)
         (ensures KS.certificate_key w == KS.spki_raw_public_key (XP.tbs_spki (XP.cert_tbs v)))
 = ()
 
+#push-options "--z3rlimit 10"
+let incomplete_cert (w:B.bytes) (o:SZ.t) (ok:bool)
+  : Lemma
+      (requires LPS.validator_postcond #asn1_strong_parser_kind
+          (I.asn1_as_parser X.k_Certificate) 0sz w o ok /\
+        not (ok && SZ.v o = Seq.length w))
+      (ensures KS.certificate_key w == None)
+=
+  assert (Seq.equal (Seq.slice w 0 (Seq.length w)) w);
+  assert (XP.parse_full X.k_Certificate w == None)
+#pop-options
+
 #push-options "--z3rlimit 80"
 fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (key: A.array U8.t) (kcap: SZ.t) (#dk: Ghost.erased (Seq.seq U8.t))
@@ -420,7 +448,8 @@ fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   returns r: key_out
   ensures S.pts_to s #pm w ** (exists* dk' de'. A.pts_to key dk' ** A.pts_to exp de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
-                out_ok (KS.certificate_key w) r dk' de'))
+                out_ok (KS.certificate_key w) r dk' de' /\
+                p256_complete (KS.certificate_key w) r.kind (SZ.v kcap)))
 {
   S.pts_to_len s;
   let mut off = 0sz;
@@ -451,10 +480,23 @@ fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
     r
   } else {
     with dk de. assert (A.pts_to key dk ** A.pts_to exp de);
+    incomplete_cert w o ok;
     no_key_ok (KS.certificate_key w) dk de;
     no_key
   }
 }
+#pop-options
+
+#push-options "--z3rlimit 10"
+let wrap_p256_complete (c:B.bytes) (len:nat) (kind:U8.t) (capacity:nat)
+  : Lemma
+      (requires len <= B.length c /\
+        p256_complete (KS.certificate_key (Seq.slice c 0 len)) kind capacity)
+      (ensures p256_complete
+        (C.certificate_raw_public_key (CL.raw_slice c 0 len)) kind capacity)
+=
+  TLS13.X509.KeySpec.Def.certificate_raw_public_key_def (Seq.slice c 0 len);
+  assert (CL.raw_slice c 0 len == Seq.slice c 0 len)
 #pop-options
 
 #push-options "--using_facts_from '* -ASN1 -LowParse -TLS13.Wire.Generated.X509 -TLS13.X509.Profile'"
@@ -504,6 +546,10 @@ fn certificate_raw_public_key
           pure (B.length key_bytes == SZ.v key_capacity /\
                 B.length exponent_bytes == SZ.v exponent_capacity /\
                 Seq.length lens_values == 2 /\
+                p256_complete
+                  (C.certificate_raw_public_key
+                    (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len)))
+                  kind (SZ.v key_capacity) /\
                 SZ.v (Seq.index lens_values 0) <= SZ.v key_capacity /\
                 SZ.v (Seq.index lens_values 1) <= SZ.v exponent_capacity /\
                 (kind == 1uy ==>
@@ -533,6 +579,7 @@ fn certificate_raw_public_key
   elim_trade _ _;
   with dk de. assert (A.pts_to key dk ** A.pts_to exponent de);
   wrap_ok 'certificate_bytes (SZ.v certificate_len) r dk de;
+  wrap_p256_complete 'certificate_bytes (SZ.v certificate_len) r.kind (SZ.v key_capacity);
   lens.(0sz) <- r.n;
   lens.(1sz) <- r.e;
   r.kind

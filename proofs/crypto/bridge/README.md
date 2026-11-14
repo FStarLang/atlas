@@ -164,6 +164,14 @@ between 8 and 72 bytes. The runtime encoder is unchanged; the new proofs
 use rlimit 10. Propagating these exact results through the credential's
 stored private material and the public signing API remains necessary for
 a complete nonce-to-public-signature correspondence.
+For this connection, `X509.Key.certificate_raw_public_key` also proves
+P-256 extraction completeness when the output buffer has at least 64 bytes.
+The proof follows the actual EC-point copy, algorithm selection, and
+whole-certificate validator, including validation failure and trailing input.
+`Client.CertificateVerify.verify_peer_signature` consequently exposes exact
+Boolean verification for a P-256 credential and the P-256/SHA-256 scheme,
+not only soundness of successful verification. The other algorithms retain
+their previous contracts; neither parser nor verifier runtime behavior changes.
 `Server.Auth.process_sign_certificate_verify_traced` carries that same log
 through the actual transcript hashing, signature-input construction, signing,
 and state update. Its `StepOk` response is equivalent to the signer returning

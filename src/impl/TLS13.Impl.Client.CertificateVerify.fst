@@ -28,7 +28,7 @@ module U8 = FStar.UInt8
 inline_for_extraction noextract
 let raw_key_capacity : SZ.t = 1024sz
 
-#push-options "--z3rlimit 20"
+#push-options "--z3rlimit 10 --ifuel 2"
 fn verify_peer_signature
   (certificate:array U8.t)
   (certificate_len:SZ.t)
@@ -49,11 +49,19 @@ fn verify_peer_signature
   ensures pts_to certificate 'certificate_bytes **
           pts_to input 'input_bytes **
           pts_to sg 'sg_bytes **
-          pure (ok ==>
+          pure ((ok ==>
                 C.verify_signature (reveal sch)
                   (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len))
                   (CL.raw_slice 'input_bytes 0 (SZ.v input_len))
-                  (CL.raw_slice 'sg_bytes 0 (SZ.v sg_len)) == true)
+                  (CL.raw_slice 'sg_bytes 0 (SZ.v sg_len)) == true) /\
+                (reveal sch == T.Ecdsa_secp256r1_sha256 /\
+                 C.credential_signature_scheme
+                   (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len)) ==
+                   T.Ecdsa_secp256r1_sha256 ==>
+                 ok == C.verify_signature (reveal sch)
+                   (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len))
+                   (CL.raw_slice 'input_bytes 0 (SZ.v input_len))
+                   (CL.raw_slice 'sg_bytes 0 (SZ.v sg_len))))
 {
   let mut key = [| 0uy; raw_key_capacity |];
   let mut exponent = [| 0uy; raw_key_capacity |];
@@ -61,6 +69,8 @@ fn verify_peer_signature
   let kind =
     K.certificate_raw_public_key
       certificate certificate_len key raw_key_capacity exponent raw_key_capacity lens;
+  C.lemma_credential_signature_scheme_def
+    (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len));
   C.lemma_verify_signature_def (reveal sch)
     (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len))
     (CL.raw_slice 'input_bytes 0 (SZ.v input_len))
