@@ -7,6 +7,8 @@ open Pulse.Lib.Array.PtsTo
 
 module B = TLS13.Bytes
 module BS = Common.BufferedStream
+module NetworkOutput = TLS13.Impl.Server.Driver.NetworkOutput
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module BT = Common.BufferedTCP
 module CI = Common.ChannelImplementation
 module CL = TLS13.ConnectionLog
@@ -566,6 +568,10 @@ fn process
             (Ghost.reveal model)
             (SZ.v buffer_resp.ST.consumed_len))
           sent);
+    NetworkOutput.lemma_empty
+      (Ghost.reveal st).endpoint_connection st1 buffer_resp
+      (BT.pending (Ghost.reveal model)) network_out_bytes app_out_bytes;
+    NetworkOutput.lemma_zero_output buffer_resp.ST.response network_out_bytes;
     let written =
       BT.write
         e.endpoint_driver.buffered_driver_channel
@@ -573,6 +579,7 @@ fn process
         buffer_resp.ST.response.ST.network_out_len;
     assert (pure (
       written == buffer_resp.ST.response.ST.network_out_len));
+    assert (pure (written == 0sz));
     let sent_delta =
       Ghost.hide
         (ST.response_network_out
@@ -1240,7 +1247,8 @@ fn read
         exists* st1 network_out_bytes app_out_bytes.
           S.traced_local_transition log 'history 'st0 st1 'credential_identity
             (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
-          DS.buffered_driver_exactly
+          Interrupted.after_write
+            (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
             d
             st1
             'certificate_chain
@@ -1272,8 +1280,8 @@ fn read
               (Ghost.reveal 'payload_bytes) /\
             st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
               'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-            result.local_write_written ==
-              result.local_write_resp.ST.network_out_len)
+            SZ.v result.local_write_written <=
+              SZ.v result.local_write_resp.ST.network_out_len)
     {
       unfold (DS.buffered_driver_exactly
         d
@@ -1353,11 +1361,10 @@ fn read
           d.buffered_driver_channel
           network_out
           resp.ST.network_out_len;
-      assert (pure (written == resp.ST.network_out_len));
       assert (pure (SZ.v written <= B.length network_out_bytes));
       let sent_delta =
         Ghost.hide
-          (ST.response_network_out resp network_out_bytes);
+          (CPI.output_prefix network_out_bytes written);
       assert (pure (Seq.equal
         (if SZ.v written <= B.length network_out_bytes
          then Seq.slice network_out_bytes 0 (SZ.v written)
@@ -1423,7 +1430,7 @@ fn read
         st1.CS.cs_wire_log.CL.raw_sent
         (B.append
           'st0.CS.cs_wire_log.CL.raw_sent
-          (Ghost.reveal sent_delta))));
+          (ST.response_network_out resp network_out_bytes))));
       assert (pure (Seq.equal
         st1.CS.cs_wire_log.CL.raw_received
         'st0.CS.cs_wire_log.CL.raw_received));
@@ -1446,7 +1453,7 @@ fn read
       assert (pure (DS.server_driver_wire_logs_match_witness
         st1
         received
-        (Ghost.reveal sent')
+        st1.CS.cs_wire_log.CL.raw_sent
         committed
         (BT.pending model)
         'buffered_len));
@@ -1468,7 +1475,7 @@ fn read
         kind
         (Ghost.reveal 'payload_bytes)
         sent
-        (Ghost.reveal sent')
+        st1.CS.cs_wire_log.CL.raw_sent
         network_out_bytes
         app_out_bytes;
       DL.lemma_server_driver_local_write_correct_preserves_supported_profile_selection
@@ -1480,7 +1487,7 @@ fn read
         (Ghost.reveal 'certificate_chain)
         (Ghost.reveal 'credential_identity)
         sent
-        (Ghost.reveal sent');
+        st1.CS.cs_wire_log.CL.raw_sent;
       ST.lemma_server_local_event_preserves_config
         'st0
         st1
@@ -1493,24 +1500,17 @@ fn read
         st1
         (Ghost.reveal 'certificate_chain)
         (Ghost.reveal 'credential_identity)));
-      fold (DS.buffered_driver_indexed
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len
-        model
-        received
-        committed
-        (Ghost.reveal sent'));
-      fold (DS.buffered_driver_exactly
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len);
+      rewrite (BT.is_buffered d.buffered_driver_channel
+        model received committed (Ghost.reveal sent'))
+        as (BT.is_buffered d.buffered_driver_channel model received committed
+          (Seq.append sent (CPI.output_prefix network_out_bytes written)));
+      rewrite (MR.pts_to d.buffered_driver_tcp_history #1.0R
+        (DS.server_driver_history received (Ghost.reveal sent')))
+        as (MR.pts_to d.buffered_driver_tcp_history #1.0R
+          (DS.server_driver_history received
+            (Seq.append sent (CPI.output_prefix network_out_bytes written))));
+      Interrupted.finish_write d written resp.ST.network_out_len 'buffered 'buffered_len;
+      Interrupted.package_write d (SZ.eq written resp.ST.network_out_len);
       ({
         local_write_resp = resp;
         local_write_written = written;
@@ -1564,7 +1564,8 @@ fn process_local_event
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
@@ -1579,7 +1580,7 @@ fn process_local_event
           'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-        result.local_write_written == result.local_write_resp.ST.network_out_len)
+        SZ.v result.local_write_written <= SZ.v result.local_write_resp.ST.network_out_len)
 {
   let log = GR.alloc #RT.trace [];
   let result = process_local_event_traced #log
@@ -1587,7 +1588,8 @@ fn process_local_event
   S.forget_local_transition #log kind result.local_write_resp;
   with st1 network_out_bytes app_out_bytes.
     assert (
-      DS.buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       S.traced_local_event log [] kind result.local_write_resp **
       pts_to network_out network_out_bytes **

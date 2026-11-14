@@ -1119,7 +1119,7 @@ fn write
          then Seq.slice (Ghost.reveal 'bytes) 0 (SZ.v written)
          else Seq.create 0 0uy)) **
     pts_to data 'bytes **
-    pure (written == len)
+    pure (SZ.v written <= SZ.v len)
 {
   unfold (is_buffered
     b
@@ -1136,7 +1136,6 @@ fn write
       V.pts_to b.bt_storage #1.0R raw **
       Box.pts_to b.bt_filled filled);
   let written = TCP.write b.bt_channel data len;
-  assert (pure (written == len));
   fold (is_buffered
     b
     (Ghost.reveal model)

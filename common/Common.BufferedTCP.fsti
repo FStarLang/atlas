@@ -538,7 +538,7 @@ fn write
          then Seq.slice (Ghost.reveal 'bytes) 0 (SZ.v written)
          else Seq.create 0 0uy)) **
     pts_to data 'bytes **
-    pure (written == len)
+    pure (SZ.v written <= SZ.v len)
 
 fn close
   (b:t)

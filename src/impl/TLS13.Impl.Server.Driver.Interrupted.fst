@@ -22,7 +22,40 @@ module SZ = FStar.SizeT
 #set-options "--z3rlimit 10"
 
 ghost
+fn package_write (d:DS.buffered_driver) (complete:bool)
+requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len
+{
+  if complete {
+    rewrite (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len 'model 'received 'committed 'sent)
+      as (settled_indexed true d 'st 'certificate_chain 'credential_identity
+        'buffered 'buffered_len 'model 'received 'committed 'sent);
+    unfold (settled_indexed true d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len 'model 'received 'committed 'sent);
+    fold (DS.buffered_driver_exactly d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len);
+    fold (after_write true d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    rewrite (after_write true d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len)
+      as (after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len)
+  } else {
+    rewrite (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len 'model 'received 'committed 'sent)
+      as (settled_indexed false d 'st 'certificate_chain 'credential_identity
+        'buffered 'buffered_len 'model 'received 'committed 'sent);
+    unfold (settled_indexed false d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len 'model 'received 'committed 'sent);
+    fold (exactly d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    fold (after_write false d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    rewrite (after_write false d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len)
+      as (after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len)
+  }
+}
+
+ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
+  (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires
   S.connection_exactly d.DS.buffered_driver_server 'st **
   O.is_server_credentials d.DS.buffered_driver_credentials
@@ -37,9 +70,9 @@ requires
     SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length 'output /\
     BT.same_storage d.DS.buffered_driver_channel d.DS.buffered_driver_storage /\
     BT.capacity 'model == SZ.v DS.driver_rx_capacity /\
-    Seq.equal (BT.pending 'model) 'buffered /\
+    Seq.equal (BT.pending 'model) buffered /\
     DS.server_driver_wire_logs_match_witness 'st 'received
-      'st.CS.cs_wire_log.CL.raw_sent 'committed 'buffered 'buffered_len /\
+      'st.CS.cs_wire_log.CL.raw_sent 'committed buffered buffered_len /\
     Seq.equal 'st.CS.cs_wire_log.CL.raw_sent
       (Seq.append 'sent_before (CPI.output_prefix 'output requested)) /\
     ST.server_end_to_end_invariant 'st /\
@@ -47,7 +80,7 @@ requires
     DS.server_driver_supported_profile_selection 'st 'credential_identity)
 ensures
   settled_indexed (SZ.eq written requested) d 'st 'certificate_chain 'credential_identity
-    'buffered 'buffered_len 'model 'received 'committed
+    buffered buffered_len 'model 'received 'committed
     (Seq.append 'sent_before (CPI.output_prefix 'output written))
 {
   H.lemma_append_partial 'sent_before 'output (SZ.v requested) (SZ.v written);
@@ -55,30 +88,30 @@ ensures
     (Seq.append 'sent_before (CPI.output_prefix 'output requested));
   if SZ.eq written requested {
     fold (DS.buffered_driver_indexed d 'st 'certificate_chain 'credential_identity
-      'buffered 'buffered_len 'model 'received 'committed
+      buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
     fold (settled_indexed true d 'st 'certificate_chain 'credential_identity
-      'buffered 'buffered_len 'model 'received 'committed
+      buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
     rewrite (settled_indexed true d 'st 'certificate_chain 'credential_identity
-      'buffered 'buffered_len 'model 'received 'committed
+      buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)))
       as (settled_indexed (SZ.eq written requested) d 'st 'certificate_chain 'credential_identity
-        'buffered 'buffered_len 'model 'received 'committed
+        buffered buffered_len 'model 'received 'committed
         (Seq.append 'sent_before (CPI.output_prefix 'output written)))
   } else {
     assert (pure (SZ.v written < SZ.v requested));
     fold (indexed d 'st 'certificate_chain 'credential_identity
-      'buffered 'buffered_len 'model 'received 'committed
+      buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
     fold (settled_indexed false d 'st 'certificate_chain 'credential_identity
-      'buffered 'buffered_len 'model 'received 'committed
+      buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
     rewrite (settled_indexed false d 'st 'certificate_chain 'credential_identity
-      'buffered 'buffered_len 'model 'received 'committed
+      buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)))
       as (settled_indexed (SZ.eq written requested) d 'st 'certificate_chain 'credential_identity
-        'buffered 'buffered_len 'model 'received 'committed
+        buffered buffered_len 'model 'received 'committed
         (Seq.append 'sent_before (CPI.output_prefix 'output written)))
   }
 }

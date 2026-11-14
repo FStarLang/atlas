@@ -8,6 +8,7 @@ open Pulse.Lib.Array.PtsTo
 module B = TLS13.Bytes
 module Bounds = TLS13.Impl.ConnectionState.Bounds
 module BS = Common.BufferedStream
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module CM = TLS13.Impl.ConnectionState.Model
 module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
@@ -135,7 +136,8 @@ fn process_local_event_traced
     exists* st1 network_out_bytes app_out_bytes.
       S.traced_local_transition log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
-      DS.buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
@@ -153,7 +155,7 @@ fn process_local_event_traced
           'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-        result.local_write_written == result.local_write_resp.ST.network_out_len)
+        SZ.v result.local_write_written <= SZ.v result.local_write_resp.ST.network_out_len)
 
 fn process_local_event
   (d:DS.buffered_driver)
@@ -188,7 +190,8 @@ fn process_local_event
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
         d
         st1
         'certificate_chain
@@ -217,8 +220,8 @@ fn process_local_event
           (Ghost.reveal 'payload_bytes) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-        result.local_write_written ==
-          result.local_write_resp.ST.network_out_len)
+        SZ.v result.local_write_written <=
+          SZ.v result.local_write_resp.ST.network_out_len)
 
 noextract
 let completed_drive_correct

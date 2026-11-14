@@ -21,7 +21,40 @@ module C = TLS13.Impl.Client
 #set-options "--z3rlimit 10"
 
 ghost
+fn package_write (d:DS.top_buffered_driver) (complete:bool)
+requires settled_indexed complete d.DS.top_buffered_driver_core
+  'st 'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write complete d 'st 'buffered 'buffered_len
+{
+  if complete {
+    rewrite (settled_indexed complete d.DS.top_buffered_driver_core
+      'st 'buffered 'buffered_len 'model 'received 'committed 'sent)
+      as (settled_indexed true d.DS.top_buffered_driver_core
+        'st 'buffered 'buffered_len 'model 'received 'committed 'sent);
+    unfold (settled_indexed true d.DS.top_buffered_driver_core
+      'st 'buffered 'buffered_len 'model 'received 'committed 'sent);
+    fold (DS.buffered_driver_exactly d.DS.top_buffered_driver_core 'st 'buffered 'buffered_len);
+    fold (DS.top_buffered_driver_exactly d 'st 'buffered 'buffered_len);
+    fold (after_write true d 'st 'buffered 'buffered_len);
+    rewrite (after_write true d 'st 'buffered 'buffered_len)
+      as (after_write complete d 'st 'buffered 'buffered_len)
+  } else {
+    rewrite (settled_indexed complete d.DS.top_buffered_driver_core
+      'st 'buffered 'buffered_len 'model 'received 'committed 'sent)
+      as (settled_indexed false d.DS.top_buffered_driver_core
+        'st 'buffered 'buffered_len 'model 'received 'committed 'sent);
+    unfold (settled_indexed false d.DS.top_buffered_driver_core
+      'st 'buffered 'buffered_len 'model 'received 'committed 'sent);
+    fold (exactly d.DS.top_buffered_driver_core 'st 'buffered 'buffered_len);
+    fold (after_write false d 'st 'buffered 'buffered_len);
+    rewrite (after_write false d 'st 'buffered 'buffered_len)
+      as (after_write complete d 'st 'buffered 'buffered_len)
+  }
+}
+
+ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
+  (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires
   C.connection_exactly d.DS.buffered_driver_client 'st **
   DS.buffered_driver_canonical_progress d 'st **
@@ -34,13 +67,13 @@ requires
     SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length 'output /\
     BT.same_storage d.DS.buffered_driver_channel d.DS.buffered_driver_storage /\
     BT.capacity 'model == SZ.v DS.driver_rx_capacity /\
-    Seq.equal (BT.pending 'model) 'buffered /\
+    Seq.equal (BT.pending 'model) buffered /\
     DS.client_driver_wire_logs_match_witness 'st 'received
-      'st.CS.cs_wire_log.CL.raw_sent 'committed 'buffered 'buffered_len /\
+      'st.CS.cs_wire_log.CL.raw_sent 'committed buffered buffered_len /\
     Seq.equal 'st.CS.cs_wire_log.CL.raw_sent
       (Seq.append 'sent_before (CPI.output_prefix 'output requested)))
 ensures
-  settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+  settled_indexed (SZ.eq written requested) d 'st buffered buffered_len
     'model 'received 'committed
     (Seq.append 'sent_before (CPI.output_prefix 'output written))
 {
@@ -48,26 +81,26 @@ ensures
   Seq.lemma_eq_elim 'st.CS.cs_wire_log.CL.raw_sent
     (Seq.append 'sent_before (CPI.output_prefix 'output requested));
   if SZ.eq written requested {
-    fold (DS.buffered_driver_indexed d 'st 'buffered 'buffered_len
+    fold (DS.buffered_driver_indexed d 'st buffered buffered_len
       'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
-    fold (settled_indexed true d 'st 'buffered 'buffered_len
+    fold (settled_indexed true d 'st buffered buffered_len
       'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
-    rewrite (settled_indexed true d 'st 'buffered 'buffered_len
+    rewrite (settled_indexed true d 'st buffered buffered_len
       'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
-      as (settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+      as (settled_indexed (SZ.eq written requested) d 'st buffered buffered_len
         'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
   } else {
     assert (pure (SZ.v written < SZ.v requested));
-    fold (indexed d 'st 'buffered 'buffered_len 'model 'received 'committed
+    fold (indexed d 'st buffered buffered_len 'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
-    fold (settled_indexed false d 'st 'buffered 'buffered_len
+    fold (settled_indexed false d 'st buffered buffered_len
       'model 'received 'committed
       (Seq.append 'sent_before (CPI.output_prefix 'output written)));
-    rewrite (settled_indexed false d 'st 'buffered 'buffered_len
+    rewrite (settled_indexed false d 'st buffered buffered_len
       'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
-      as (settled_indexed (SZ.eq written requested) d 'st 'buffered 'buffered_len
+      as (settled_indexed (SZ.eq written requested) d 'st buffered buffered_len
         'model 'received 'committed (Seq.append 'sent_before (CPI.output_prefix 'output written)))
   }
 }

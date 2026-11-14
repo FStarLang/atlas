@@ -28,6 +28,9 @@ module DS = TLS13.Impl.Client.Driver.State
 module HLocal = TLS13.Impl.Handle.Local
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module NetworkOutput = TLS13.Impl.Client.Driver.NetworkOutput
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
+module CPI = Common.ProtocolImplementation
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -549,6 +552,11 @@ fn process
             (Ghost.reveal model)
             (SZ.v buffer_resp.CT.consumed_len))
           sent);
+    NetworkOutput.lemma_empty
+      (Ghost.reveal st).endpoint_connection st1 buffer_resp
+      (BT.pending (Ghost.reveal model))
+      (Ghost.reveal st).endpoint_network_out network_out_bytes
+      (Ghost.reveal st).endpoint_app_out app_out_bytes;
     let written =
       BT.write
         e.endpoint_driver.top_buffered_driver_core.buffered_driver_channel
@@ -1206,7 +1214,9 @@ fn process_local_event_traced
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+        d st1 'buffered 'buffered_len **
       HLocal.traced_local_event log 'history 'st0 st1 kind result.local_write_resp **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
@@ -1222,11 +1232,8 @@ fn process_local_event_traced
           (Ghost.reveal 'payload_bytes)
           network_out_bytes
           app_out_bytes /\
-        result.local_write_written ==
-          result.local_write_resp.CT.network_out_len /\
-        (result.local_write_resp.CT.status == CT.StepOk ==>
-          SZ.v result.local_write_written <=
-            SZ.v result.local_write_resp.CT.network_out_len))
+        SZ.v result.local_write_written <=
+          SZ.v result.local_write_resp.CT.network_out_len)
 {
   unfold (top_buffered_driver_exactly
     d
@@ -1334,15 +1341,9 @@ fn process_local_event_traced
       (if SZ.v written <= B.length network_out_bytes
        then Seq.slice network_out_bytes 0 (SZ.v written)
        else B.empty));
-  assert (pure (written == resp.CT.network_out_len));
   assert (pure (SZ.v written <= B.length network_out_bytes));
   Seq.lemma_len_append sent (Seq.slice network_out_bytes 0 (SZ.v written));
   Seq.lemma_len_slice network_out_bytes 0 (SZ.v written);
-  assert (pure (Seq.equal
-    (if SZ.v written <= B.length network_out_bytes
-     then Seq.slice network_out_bytes 0 (SZ.v written)
-     else B.empty)
-    (CT.response_network_out resp network_out_bytes)));
   assert (pure (Seq.equal sent 'st0.CS.cs_wire_log.CL.raw_sent));
   Seq.lemma_eq_elim sent 'st0.CS.cs_wire_log.CL.raw_sent;
   assert (pure (Seq.equal
@@ -1372,10 +1373,7 @@ fn process_local_event_traced
   assert (pure (client_driver_wire_logs_match_witness
     st1
     received
-    (B.append sent
-      (if SZ.v written <= B.length network_out_bytes
-       then Seq.slice network_out_bytes 0 (SZ.v written)
-       else B.empty))
+    st1.CS.cs_wire_log.CL.raw_sent
     committed
     (Ghost.reveal 'buffered)
     (Ghost.reveal 'buffered_len)));
@@ -1396,28 +1394,24 @@ fn process_local_event_traced
   fold (buffered_driver_canonical_progress
     d.top_buffered_driver_core
     st1);
-  fold (buffered_driver_indexed
-    d.top_buffered_driver_core
-    st1
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len)
-    model
-    received
-    committed
+  rewrite (BT.is_buffered d.top_buffered_driver_core.buffered_driver_channel
+    model received committed
     (B.append sent
       (if SZ.v written <= B.length network_out_bytes
        then Seq.slice network_out_bytes 0 (SZ.v written)
-       else B.empty)));
-  fold (buffered_driver_exactly
-    d.top_buffered_driver_core
-    st1
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
-  fold (top_buffered_driver_exactly
-    d
-    st1
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
+       else B.empty)))
+    as (BT.is_buffered d.top_buffered_driver_core.buffered_driver_channel
+      model received committed (Seq.append sent (CPI.output_prefix network_out_bytes written)));
+  rewrite (MR.pts_to d.top_buffered_driver_core.buffered_driver_tcp_history #1.0R
+    (wire_history received (B.append sent
+      (if SZ.v written <= B.length network_out_bytes
+       then Seq.slice network_out_bytes 0 (SZ.v written)
+       else B.empty))))
+    as (MR.pts_to d.top_buffered_driver_core.buffered_driver_tcp_history #1.0R
+      (wire_history received (Seq.append sent (CPI.output_prefix network_out_bytes written))));
+  Interrupted.finish_write d.top_buffered_driver_core written resp.CT.network_out_len
+    'buffered 'buffered_len;
+  Interrupted.package_write d (SZ.eq written resp.CT.network_out_len);
   ({
     local_write_resp = resp;
     local_write_written = written;
@@ -1446,7 +1440,9 @@ fn process_local_event
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      Interrupted.after_write
+        (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+        d st1 'buffered 'buffered_len **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -1455,15 +1451,15 @@ fn process_local_event
         B.length app_out_bytes == SZ.v app_out_len /\
         CT.local_event_end_to_end_correct 'st0 st1 result.local_write_resp kind
           (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
-        result.local_write_written == result.local_write_resp.CT.network_out_len /\
-        (result.local_write_resp.CT.status == CT.StepOk ==>
-          SZ.v result.local_write_written <=
-            SZ.v result.local_write_resp.CT.network_out_len))
+        SZ.v result.local_write_written <=
+          SZ.v result.local_write_resp.CT.network_out_len)
 {
   let log = GR.alloc #RT.trace [];
   let result = process_local_event_traced #log d kind payload payload_len
     network_out network_out_len app_out app_out_len;
-  with st1. assert (top_buffered_driver_exactly d st1 'buffered 'buffered_len);
+  with st1. assert (Interrupted.after_write
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
+    d st1 'buffered 'buffered_len);
   unfold (HLocal.traced_local_event log [] 'st0 st1 kind result.local_write_resp);
   with final_history. assert (GR.pts_to log final_history);
   GR.free log;

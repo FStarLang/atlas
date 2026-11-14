@@ -17,6 +17,7 @@ module U8 = FStar.UInt8
 module HLocal = TLS13.Impl.Handle.Local
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 
 fn drain_pending_internal
   (d:DS.top_buffered_driver)
@@ -52,7 +53,9 @@ fn process_local_event_traced
   returns result:DS.local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      Interrupted.after_write
+        (SZ.eq result.DS.local_write_written result.DS.local_write_resp.CT.network_out_len)
+        d st1 'buffered 'buffered_len **
       HLocal.traced_local_event log 'history 'st0 st1 kind result.DS.local_write_resp **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
@@ -62,10 +65,8 @@ fn process_local_event_traced
         B.length app_out_bytes == SZ.v app_out_len /\
         CT.local_event_end_to_end_correct 'st0 st1 result.DS.local_write_resp kind
           (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
-        result.DS.local_write_written == result.DS.local_write_resp.CT.network_out_len /\
-        (result.DS.local_write_resp.CT.status == CT.StepOk ==>
-          SZ.v result.DS.local_write_written <=
-            SZ.v result.DS.local_write_resp.CT.network_out_len))
+        SZ.v result.DS.local_write_written <=
+          SZ.v result.DS.local_write_resp.CT.network_out_len)
 
 fn process_local_event
   (d:DS.top_buffered_driver)
@@ -89,7 +90,9 @@ fn process_local_event
   returns result:DS.local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      Interrupted.after_write
+        (SZ.eq result.DS.local_write_written result.DS.local_write_resp.CT.network_out_len)
+        d st1 'buffered 'buffered_len **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -104,11 +107,8 @@ fn process_local_event
           (Ghost.reveal 'payload_bytes)
           network_out_bytes
           app_out_bytes /\
-        result.DS.local_write_written ==
-          result.DS.local_write_resp.CT.network_out_len /\
-        (result.DS.local_write_resp.CT.status == CT.StepOk ==>
-          SZ.v result.DS.local_write_written <=
-            SZ.v result.DS.local_write_resp.CT.network_out_len))
+        SZ.v result.DS.local_write_written <=
+          SZ.v result.DS.local_write_resp.CT.network_out_len)
 
 noextract
 val public_drive_post:

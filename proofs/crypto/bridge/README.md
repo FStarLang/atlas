@@ -6,16 +6,19 @@ Pulse key-schedule contracts to the real computations of the
 SHA-256, and a 32-byte accepted shared secret**, including the X25519 profile.
 It does not prove a probabilistic refinement of the Atlas state machine.
 
-**Execution trust gap:** `common/Common.TCP.fsti` still promises `n == len`
-for `write`, although `c_stubs/common_tcp_custard.c` can return a smaller
-count on an I/O error. Its `read_full` contract now covers bounded short
-counts and exact received prefixes. The affected sample readers reject
+**Transport integration in progress:** `common/Common.TCP.fsti` now gives
+bounded counts and exact physical prefixes for both `read_full` and `write`,
+matching short transfers from `c_stubs/common_tcp_custard.c`.
+`Common.BufferedTCP.write` also exposes the bounded count.
+The affected sample readers reject
 incomplete frames rather than parsing unwritten buffer bytes; framed TFTP
 and YMODEM readers present an empty logical input on an incomplete frame,
 retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
-prefix of a four-byte input and failed writes. The write contract and
-dependent channel/driver proofs still need correction before transferring
+prefix of a four-byte input and failed writes. The full bridge currently
+fails verification in higher-level TLS callers that still assume complete
+writes, including `Client.Driver.Core` and `Server.Driver.BufferedHandshake`.
+Their ownership and failure propagation must be updated before transferring
 security to complete endpoint executions including failure.
 
 The generic sample driver now accepts bounded write counts from its endpoint
@@ -23,7 +26,7 @@ hooks, stops with `DriverRunTransportFailed` on a short write, and retains the
 actual sent prefix separately from the protocol-produced history. The Calc,
 TFTP, and YMODEM adapters preserve those distinct histories through cleanup.
 The extracted Calc regression exercises this failure path against the actual
-C transport. This prepares those callers for the write-contract correction.
+C transport. These callers verify against the corrected write contract.
 The HTTP sample likewise reports incomplete sends, stops before subsequent
 segments or response reads after a short write, and propagates send failure
 through request/response exchanges. Its extracted short-I/O tests exercise
@@ -38,9 +41,13 @@ cleanup discipline. Their `finish_write` lemmas construct live or interrupted
 ownership for an arbitrary bounded returned count, using the exact physical
 prefix and an already-updated history reference; they do not assume that a
 write completed. The prefix lemma is shared with the generic protocol driver.
-Normal live-driver ownership remains unchanged. These
-operations are not yet wired into the TLS write paths, so they do not by
-themselves close the external write-contract gap.
+Normal live-driver ownership remains unchanged. Both `Driver.BufferedNetwork`
+modules now use this ownership for local writes and retain their existing
+entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
+lemmas prove that receive-side processing emits no bytes, including rejection
+and the client's coalesced-handshake case, so those writes cannot be partial.
+The remaining handshake/raw-write sites, higher-level workflows, and final
+endpoint security transfer are not yet adapted.
 
 From the Atlas root, after `./setup.sh`:
 

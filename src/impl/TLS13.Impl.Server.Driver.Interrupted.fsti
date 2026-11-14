@@ -80,8 +80,29 @@ let settled_indexed
   else indexed d st certificate_chain credential_identity
     buffered buffered_len model received committed sent
 
+noextract
+let after_write
+  (complete:bool)
+  (d:DS.buffered_driver)
+  (st:CS.connection_state)
+  (certificate_chain:B.bytes)
+  (credential_identity:CS.server_credential_identity)
+  (buffered:B.bytes)
+  (buffered_len:SZ.t)
+  : slprop =
+  if complete
+  then DS.buffered_driver_exactly d st certificate_chain credential_identity buffered buffered_len
+  else exactly d st certificate_chain credential_identity buffered buffered_len
+
+ghost
+fn package_write (d:DS.buffered_driver) (complete:bool)
+requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len
+
 ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
+  (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires
   S.connection_exactly d.DS.buffered_driver_server 'st **
   O.is_server_credentials d.DS.buffered_driver_credentials
@@ -96,9 +117,9 @@ requires
     SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length 'output /\
     BT.same_storage d.DS.buffered_driver_channel d.DS.buffered_driver_storage /\
     BT.capacity 'model == SZ.v DS.driver_rx_capacity /\
-    Seq.equal (BT.pending 'model) 'buffered /\
+    Seq.equal (BT.pending 'model) buffered /\
     DS.server_driver_wire_logs_match_witness 'st 'received
-      'st.CS.cs_wire_log.CL.raw_sent 'committed 'buffered 'buffered_len /\
+      'st.CS.cs_wire_log.CL.raw_sent 'committed buffered buffered_len /\
     Seq.equal 'st.CS.cs_wire_log.CL.raw_sent
       (Seq.append 'sent_before (CPI.output_prefix 'output requested)) /\
     ST.server_end_to_end_invariant 'st /\
@@ -106,7 +127,7 @@ requires
     DS.server_driver_supported_profile_selection 'st 'credential_identity)
 ensures
   settled_indexed (SZ.eq written requested) d 'st 'certificate_chain 'credential_identity
-    'buffered 'buffered_len 'model 'received 'committed
+    buffered buffered_len 'model 'received 'committed
     (Seq.append 'sent_before (CPI.output_prefix 'output written))
 
 noextract

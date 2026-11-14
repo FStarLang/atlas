@@ -123,7 +123,7 @@ fn write (ch: channel) (buf: array U8.t) (len: SZ.t)
                then Seq.slice (Ghost.reveal 'bytes) 0 (SZ.v n)
                else Seq.create 0 0uy)) **
           pts_to buf 'bytes **
-          pure (n == len)
+          pure (SZ.v n <= SZ.v len)
 
 fn close (ch: channel)
   requires is_channel ch 'received 'sent
