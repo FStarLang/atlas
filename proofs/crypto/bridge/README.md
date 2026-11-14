@@ -109,8 +109,16 @@ processing and fuel-bounded draining now share that log too: each action draws
 at most once, every draw has width 32, and any failed RNG event is the final
 event and entails `LocalStepFailed`. Exhaustion is retained separately from
 success. These operations preserve the exact stored server selection.
-Handshake-loop refresh and the outer client driver still need to carry the
-shared log; this is not yet whole-endpoint execution refinement.
+`Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual
+handshake loop, including its refreshed 128-byte material, signing, and network
+processing. Its draw count is bounded by outer fuel. Every failed draw is
+terminal: a failed 128-byte refresh corresponds exactly to
+`HandshakeRandomFailed`, while a failed 32-byte signing draw entails
+`HandshakeStepFailed`. Exhaustion, selection rejection, and HRR-sentinel
+collision retain their distinct outcomes and successful entropy events.
+The initializer and loop accept the same log, but the outer client driver,
+selected-seed provenance across server-flight/network transitions, and
+probabilistic observation refinement remain unfinished.
 Buffered local-event processing also preserves the exact stored server
 selection, including its random and private-share material, not only the
 supported-profile predicate. This exposes the existing preservation argument

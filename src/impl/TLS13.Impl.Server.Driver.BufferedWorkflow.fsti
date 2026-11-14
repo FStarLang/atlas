@@ -11,6 +11,9 @@ module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module List = FStar.List.Tot
 
 type handshake_status =
   | HandshakeOk
@@ -24,6 +27,74 @@ noeq type handshake_result = {
   handshake_status: handshake_status;
   handshake_pending_len: SZ.t;
 }
+
+let rec finished_draws (last:handshake_status) (draws:RT.trace) : Tot prop =
+  match draws with
+  | [] -> last <> HandshakeRandomFailed
+  | event::rest ->
+    (event.RT.width == 32 \/ event.RT.width == 128) /\
+    (if Some? event.RT.value then finished_draws last rest
+     else rest == [] /\
+       ((event.RT.width == 32 /\ last == HandshakeStepFailed) \/
+        (event.RT.width == 128 /\ last == HandshakeRandomFailed)))
+
+let bounded_draws (fuel:nat) (last:handshake_status) (draws:RT.trace) : prop =
+  List.length draws <= fuel /\ finished_draws last draws
+
+let traced_handshake
+  (log:GR.ref RT.trace) (history:RT.trace) (fuel:nat) (last:handshake_status)
+  : slprop =
+  exists* draws.
+    GR.pts_to log (List.append history draws) **
+    pure (bounded_draws fuel last draws)
+
+fn run_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (material_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  (buffered_len:SZ.t)
+  (local_fuel:SZ.t)
+  (fuel:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to material_payload 'material_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'buffered == SZ.v buffered_len /\
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'material_bytes == SZ.v DS.driver_material_capacity /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      network_out_len == DS.driver_network_out_capacity /\
+      app_out_len == DS.driver_app_out_capacity /\
+      CM.can_start_server 'st0)
+  returns result:handshake_result
+  ensures
+    exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
+      traced_handshake log (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status **
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity
+        buffered_after result.handshake_pending_len **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to material_payload material_after **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length buffered_after == SZ.v result.handshake_pending_len /\
+        B.length material_after == SZ.v DS.driver_material_capacity /\
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        (result.handshake_status == HandshakeOk ==>
+         st1.CS.cs_model.CS.model_control == CS.ControlApplicationData))
 
 fn run
   (d:DS.buffered_driver)

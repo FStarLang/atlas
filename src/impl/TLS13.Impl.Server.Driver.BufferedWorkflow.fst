@@ -30,6 +30,114 @@ module O = TLS13.Impl.ServerCredentials
 module U16 = FStar.UInt16
 module GNG = TLS13.Wire.Generated.NamedGroup
 module KEX = TLS13.KEX
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module List = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
+
+let rec local_draws
+  (draws:RT.trace) (local:BL.local_status) (last:handshake_status)
+  : Lemma
+    (requires BL.finished_draws local draws /\
+      last <> HandshakeRandomFailed /\
+      (local == BL.LocalStepFailed ==> last == HandshakeStepFailed))
+    (ensures finished_draws last draws)
+  =
+  match draws with
+  | [] -> ()
+  | event::rest ->
+    if Some? event.RT.value then local_draws rest local last
+    else ()
+
+let rec append_finished
+  (first rest:RT.trace) (last:handshake_status)
+  : Lemma
+    (requires finished_draws HandshakeOk first /\ finished_draws last rest)
+    (ensures finished_draws last (List.append first rest))
+  =
+  match first with
+  | [] -> ()
+  | event::tail ->
+    if Some? event.RT.value then append_finished tail rest last
+    else ()
+
+ghost fn close_draws
+  (#log:GR.ref RT.trace)
+  (#history:RT.trace)
+  (#draws:RT.trace)
+  (fuel:nat)
+  (last:handshake_status)
+  requires GR.pts_to log (List.append history draws) **
+           pure (bounded_draws fuel last draws)
+  ensures traced_handshake log history fuel last
+{
+  introduce exists* (suffix:RT.trace).
+    GR.pts_to log (List.append history suffix) **
+    pure (bounded_draws fuel last suffix)
+    with draws;
+  fold (traced_handshake log history fuel last);
+}
+
+ghost fn close_empty_draws
+  (#log:GR.ref RT.trace)
+  (fuel:nat)
+  (last:handshake_status)
+  requires GR.pts_to log 'history ** pure (last <> HandshakeRandomFailed)
+  ensures traced_handshake log (Ghost.reveal 'history) fuel last
+{
+  LP.append_l_nil (Ghost.reveal 'history);
+  close_draws #log #(Ghost.reveal 'history) #[] fuel last;
+}
+
+ghost fn close_local_draws
+  (#log:GR.ref RT.trace)
+  (local:BL.local_status)
+  (fuel:nat)
+  (last:handshake_status)
+  requires BL.traced_actions log 'history 1 local **
+           pure (1 <= fuel /\ last <> HandshakeRandomFailed /\
+             (local == BL.LocalStepFailed ==> last == HandshakeStepFailed))
+  ensures traced_handshake log 'history fuel last
+{
+  unfold (BL.traced_actions log 'history 1 local);
+  with draws. assert (GR.pts_to log (List.append 'history draws));
+  local_draws draws local last;
+  close_draws #log #'history #draws fuel last;
+}
+
+ghost fn join_draws
+  (#log:GR.ref RT.trace)
+  (#history:RT.trace)
+  (#first:RT.trace)
+  (remaining:nat)
+  (budget:nat)
+  (last:handshake_status)
+  requires traced_handshake log (List.append history first) remaining last **
+           pure (List.length first <= 1 /\ finished_draws HandshakeOk first /\
+             remaining + 1 <= budget)
+  ensures traced_handshake log history budget last
+{
+  unfold (traced_handshake log (List.append history first) remaining last);
+  with rest.
+    assert (GR.pts_to log (List.append (List.append history first) rest));
+  append_finished first rest last;
+  LP.append_length first rest;
+  LP.append_assoc history first rest;
+  close_draws #log #history #(List.append first rest) budget last;
+}
+
+ghost fn widen_draws
+  (#log:GR.ref RT.trace)
+  (small:nat)
+  (large:nat)
+  (last:handshake_status)
+  requires traced_handshake log 'history small last ** pure (small <= large)
+  ensures traced_handshake log 'history large last
+{
+  unfold (traced_handshake log 'history small last);
+  with draws. assert (GR.pts_to log (List.append 'history draws));
+  close_draws #log #'history #draws large last;
+}
 
 fn control_snapshot
   (d:DS.buffered_driver)
@@ -227,6 +335,7 @@ fn selection_ready
 }
 
 fn rec drive_handshake
+  (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
   (material_payload:array U8.t)
@@ -238,6 +347,7 @@ fn rec drive_handshake
   (local_fuel:SZ.t)
   (fuel:SZ.t)
   requires
+    GR.pts_to log 'history **
     DS.buffered_driver_exactly
       d
       'st0
@@ -260,6 +370,7 @@ fn rec drive_handshake
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
+      traced_handshake log (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status **
       DS.buffered_driver_exactly
         d
         st1
@@ -281,6 +392,7 @@ fn rec drive_handshake
   decreases (SZ.v fuel)
 {
   if (fuel = 0sz) {
+    close_empty_draws #log (SZ.v fuel) HandshakeExhausted;
     ({
       handshake_status = HandshakeExhausted;
       handshake_pending_len = buffered_len;
@@ -293,6 +405,7 @@ fn rec drive_handshake
       assert (pure (CR.control_snapshot_matches snapshot 'st0));
       assert (pure (
         'st0.CS.cs_model.CS.model_control == CS.ControlApplicationData));
+      close_empty_draws #log (SZ.v fuel) HandshakeOk;
       ({
         handshake_status = HandshakeOk;
         handshake_pending_len = buffered_len;
@@ -300,6 +413,7 @@ fn rec drive_handshake
     } else {
       let failed = snapshot.CR.snapshot_control_tag = 5uy;
       if failed {
+        close_empty_draws #log (SZ.v fuel) HandshakeStepFailed;
         ({
           handshake_status = HandshakeStepFailed;
           handshake_pending_len = buffered_len;
@@ -314,11 +428,15 @@ fn rec drive_handshake
             'st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsClientHelloReceived));
           let material_ok =
-            Crypto.random_bytes
+            RT.random_bytes #log
               material_payload
               DS.driver_material_capacity;
           with material_bytes.
             assert (pts_to material_payload material_bytes);
+          let draw : Ghost.erased RT.event =
+            Ghost.hide (RT.recorded 128 material_ok material_bytes);
+          assert (GR.pts_to log
+            (List.append (Ghost.reveal 'history) [Ghost.reveal draw]));
           if material_ok {
             assert (pure (B.length material_bytes == 128));
             Seq.lemma_len_slice material_bytes 0 32;
@@ -365,7 +483,7 @@ fn rec drive_handshake
                     BH.ServerFlightOk -> {
                       let next_fuel = SZ.sub fuel 1sz;
                       assert (pure (SZ.v next_fuel < SZ.v fuel));
-                      drive_handshake
+                      let result = drive_handshake #log
                         d
                         empty_payload
                         material_payload
@@ -375,9 +493,14 @@ fn rec drive_handshake
                         app_out_len
                         buffered_len
                         local_fuel
-                        next_fuel
+                        next_fuel;
+                      join_draws #log #(Ghost.reveal 'history)
+                        #[Ghost.reveal draw] (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
+                      result
                     }
                     _ -> {
+                      close_draws #log #(Ghost.reveal 'history)
+                        #[Ghost.reveal draw] (SZ.v fuel) HandshakeStepFailed;
                       ({
                         handshake_status = HandshakeStepFailed;
                         handshake_pending_len = buffered_len;
@@ -404,7 +527,7 @@ fn rec drive_handshake
                     BH.ServerFlightOk -> {
                       let next_fuel = SZ.sub fuel 1sz;
                       assert (pure (SZ.v next_fuel < SZ.v fuel));
-                      drive_handshake
+                      let result = drive_handshake #log
                         d
                         empty_payload
                         material_payload
@@ -414,9 +537,14 @@ fn rec drive_handshake
                         app_out_len
                         buffered_len
                         local_fuel
-                        next_fuel
+                        next_fuel;
+                      join_draws #log #(Ghost.reveal 'history)
+                        #[Ghost.reveal draw] (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
+                      result
                     }
                     _ -> {
+                      close_draws #log #(Ghost.reveal 'history)
+                        #[Ghost.reveal draw] (SZ.v fuel) HandshakeStepFailed;
                       ({
                         handshake_status = HandshakeStepFailed;
                         handshake_pending_len = buffered_len;
@@ -425,18 +553,24 @@ fn rec drive_handshake
                   }
                 }
               } else {
+                close_draws #log #(Ghost.reveal 'history)
+                  #[Ghost.reveal draw] (SZ.v fuel) HandshakeSentinelCollision;
                 ({
                   handshake_status = HandshakeSentinelCollision;
                   handshake_pending_len = buffered_len;
                 })
               }
             } else {
+              close_draws #log #(Ghost.reveal 'history)
+                #[Ghost.reveal draw] (SZ.v fuel) HandshakeSelectionNotReady;
               ({
                 handshake_status = HandshakeSelectionNotReady;
                 handshake_pending_len = buffered_len;
               })
             }
           } else {
+            close_draws #log #(Ghost.reveal 'history)
+              #[Ghost.reveal draw] (SZ.v fuel) HandshakeRandomFailed;
             ({
               handshake_status = HandshakeRandomFailed;
               handshake_pending_len = buffered_len;
@@ -444,7 +578,7 @@ fn rec drive_handshake
           }
         } else {
           let local =
-            BL.process_ready_empty_local_action_once
+            BL.process_ready_empty_local_action_once_traced #log
               d
               empty_payload
               network_out
@@ -453,9 +587,13 @@ fn rec drive_handshake
               app_out_len;
           match local {
             BL.LocalProcessed -> {
+              unfold (BL.traced_actions log (Ghost.reveal 'history) 1 BL.LocalProcessed);
+              with draws.
+                assert (GR.pts_to log (List.append (Ghost.reveal 'history) draws));
+              local_draws draws BL.LocalProcessed HandshakeOk;
               let next_fuel = SZ.sub fuel 1sz;
               assert (pure (SZ.v next_fuel < SZ.v fuel));
-              drive_handshake
+              let result = drive_handshake #log
                 d
                 empty_payload
                 material_payload
@@ -465,9 +603,16 @@ fn rec drive_handshake
                 app_out_len
                 buffered_len
                 local_fuel
-                next_fuel
+                next_fuel;
+              join_draws #log #(Ghost.reveal 'history) #draws
+                (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
+              result
             }
             BL.LocalNotReady -> {
+              unfold (BL.traced_actions log (Ghost.reveal 'history) 1 BL.LocalNotReady);
+              with draws.
+                assert (GR.pts_to log (List.append (Ghost.reveal 'history) draws));
+              local_draws draws BL.LocalNotReady HandshakeOk;
               let network =
                 BN.drive
                   d
@@ -481,7 +626,7 @@ fn rec drive_handshake
                 BS.DriveYield _ _ _ _ -> {
                   let next_fuel = SZ.sub fuel 1sz;
                   assert (pure (SZ.v next_fuel < SZ.v fuel));
-                  drive_handshake
+                  let result = drive_handshake #log
                     d
                     empty_payload
                     material_payload
@@ -491,12 +636,15 @@ fn rec drive_handshake
                     app_out_len
                     network.BN.completed_drive_pending_len
                     local_fuel
-                    next_fuel
+                    next_fuel;
+                  join_draws #log #(Ghost.reveal 'history) #draws
+                    (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
+                  result
                 }
                 BS.DriveProgress _ _ _ -> {
                   let next_fuel = SZ.sub fuel 1sz;
                   assert (pure (SZ.v next_fuel < SZ.v fuel));
-                  drive_handshake
+                  let result = drive_handshake #log
                     d
                     empty_payload
                     material_payload
@@ -506,9 +654,15 @@ fn rec drive_handshake
                     app_out_len
                     network.BN.completed_drive_pending_len
                     local_fuel
-                    next_fuel
+                    next_fuel;
+                  join_draws #log #(Ghost.reveal 'history) #draws
+                    (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
+                  result
                 }
                 BS.DriveExhausted -> {
+                  local_draws draws BL.LocalNotReady HandshakeExhausted;
+                  close_draws #log #(Ghost.reveal 'history) #draws
+                    (SZ.v fuel) HandshakeExhausted;
                   ({
                     handshake_status = HandshakeExhausted;
                     handshake_pending_len =
@@ -516,6 +670,9 @@ fn rec drive_handshake
                   })
                 }
                 _ -> {
+                  local_draws draws BL.LocalNotReady HandshakeStepFailed;
+                  close_draws #log #(Ghost.reveal 'history) #draws
+                    (SZ.v fuel) HandshakeStepFailed;
                   ({
                     handshake_status = HandshakeStepFailed;
                     handshake_pending_len =
@@ -525,6 +682,7 @@ fn rec drive_handshake
               }
             }
             _ -> {
+              close_local_draws #log local (SZ.v fuel) HandshakeStepFailed;
               ({
                 handshake_status = HandshakeStepFailed;
                 handshake_pending_len = buffered_len;
@@ -537,7 +695,8 @@ fn rec drive_handshake
   }
 }
 
-fn run
+fn run_traced
+  (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
   (material_payload:array U8.t)
@@ -549,6 +708,7 @@ fn run
   (local_fuel:SZ.t)
   (fuel:SZ.t)
   requires
+    GR.pts_to log 'history **
     DS.buffered_driver_exactly
       d
       'st0
@@ -572,6 +732,7 @@ fn run
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
+      traced_handshake log (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status **
       DS.buffered_driver_exactly
         d
         st1
@@ -592,6 +753,7 @@ fn run
          st1.CS.cs_model.CS.model_control == CS.ControlApplicationData))
 {
   if (fuel = 0sz) {
+    close_empty_draws #log (SZ.v fuel) HandshakeExhausted;
     ({
       handshake_status = HandshakeExhausted;
       handshake_pending_len = buffered_len;
@@ -607,7 +769,7 @@ fn run
         app_out_len;
     let next_fuel = SZ.sub fuel 1sz;
     assert (pure (SZ.v next_fuel < SZ.v fuel));
-    drive_handshake
+    let result = drive_handshake #log
       d
       empty_payload
       material_payload
@@ -617,6 +779,72 @@ fn run
       app_out_len
       buffered_len
       local_fuel
-      next_fuel
+      next_fuel;
+    widen_draws #log (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
+    result
   }
+}
+
+fn run
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (material_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  (buffered_len:SZ.t)
+  (local_fuel:SZ.t)
+  (fuel:SZ.t)
+  requires
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to material_payload 'material_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'buffered == SZ.v buffered_len /\
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'material_bytes == SZ.v DS.driver_material_capacity /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      network_out_len == DS.driver_network_out_capacity /\
+      app_out_len == DS.driver_app_out_capacity /\
+      CM.can_start_server 'st0)
+  returns result:handshake_result
+  ensures
+    exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity
+        buffered_after result.handshake_pending_len **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to material_payload material_after **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length buffered_after == SZ.v result.handshake_pending_len /\
+        B.length material_after == SZ.v DS.driver_material_capacity /\
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        (result.handshake_status == HandshakeOk ==>
+         st1.CS.cs_model.CS.model_control == CS.ControlApplicationData))
+{
+  let log = GR.alloc #RT.trace [];
+  let result = run_traced #log
+    d empty_payload material_payload network_out network_out_len
+    app_out app_out_len buffered_len local_fuel fuel;
+  with st1 buffered_after material_after network_out_bytes app_out_bytes.
+    assert (
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity
+        buffered_after result.handshake_pending_len **
+      traced_handshake log [] (SZ.v fuel) result.handshake_status **
+      pts_to material_payload material_after **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes);
+  unfold (traced_handshake log [] (SZ.v fuel) result.handshake_status);
+  with draws. assert (GR.pts_to log (List.append [] draws));
+  GR.free log;
+  result
 }
