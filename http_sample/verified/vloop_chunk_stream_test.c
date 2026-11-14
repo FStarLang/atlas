@@ -79,9 +79,9 @@ int main(int argc, char **argv) {
     close(sv[1]);
     Common_TCP_channel ch = Common_TCP_channel_of_fd(sv[0]);
     /* http_server_send_stream writes the whole encoded stream then closes. */
-    http_server_send_stream(ch, stream, enclen);
+    bool sent = http_server_send_stream(ch, stream, enclen);
     free(stream); free(infile);
-    _exit(0);
+    _exit(sent ? 0 : 1);
   }
 
   /* -- parent: the VERIFIED receiver ------------------------------------- */
@@ -100,6 +100,7 @@ int main(int argc, char **argv) {
   waitpid(pid, &status, 0);
 
   int ok = vok
+        && WIFEXITED(status) && WEXITSTATUS(status) == 0
         && (off == flen)
         && (flen == 0 || memcmp(outbuf, infile, flen) == 0);
   printf("verified chunked stream: sent %zu byte(s) in %zu chunk(s) (%zu encoded); "

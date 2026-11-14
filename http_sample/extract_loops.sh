@@ -42,6 +42,7 @@ for E in \
   HTTP.Impl.Codec.Length.http_recv_request_head \
   HTTP.Impl.Server.Loop.Length.http_server_run_length \
   HTTP.Impl.Server.Loop.Length.http_server_run_length_full \
+  HTTP.Impl.Server.Loop.Length.http_server_run_length_var \
   HTTP.Impl.Server.Loop.Length.http_server_exchange_length \
   HTTP.Impl.Server.Loop.Length.http_server_exchange_length_head \
   HTTP.Impl.Client.Loop.Length.http_client_run_length \

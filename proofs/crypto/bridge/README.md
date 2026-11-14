@@ -24,6 +24,10 @@ actual sent prefix separately from the protocol-produced history. The Calc,
 TFTP, and YMODEM adapters preserve those distinct histories through cleanup.
 The extracted Calc regression exercises this failure path against the actual
 C transport. This prepares those callers for the write-contract correction.
+The HTTP sample likewise reports incomplete sends, stops before subsequent
+segments or response reads after a short write, and propagates send failure
+through request/response exchanges. Its extracted short-I/O tests exercise
+actual socket failures and nonzero partial writes.
 
 The client and server `Driver.Interrupted` modules provide separate ownership
 for a physically sent strict prefix of the protocol-produced wire log. They

@@ -76,9 +76,9 @@ int main(int argc, char **argv) {
     uint8_t *term    = malloc(8);                   /* the empty last-chunk */
     /* http_server_run frames the file as one chunk + terminator, sends both,
        and closes the channel — all verified. */
-    http_server_run(ch, infile, flen, scratch, term);
+    bool sent = http_server_run(ch, infile, flen, scratch, term);
     free(scratch); free(term); free(infile);
-    _exit(0);
+    _exit(sent ? 0 : 1);
   }
 
   /* ── parent: the VERIFIED receiver ────────────────────────────────────── */
@@ -94,12 +94,17 @@ int main(int argc, char **argv) {
      the agreed flen, reads the body, validates framing, and writes the decoded
      payload into outbuf — all verified. */
   bool vok = http_client_run(rch, hdr, body, outbuf, flen);
+  uint8_t terminator[8];
+  bool terminated = vok
+    && Common_TCP_read_full(rch, terminator, sizeof terminator) == sizeof terminator
+    && memcmp(terminator, "0000\r\n\r\n", sizeof terminator) == 0;
   Common_TCP_close(rch);
 
   int status = 0;
   waitpid(pid, &status, 0);
 
-  int ok = vok && (flen == 0 || memcmp(outbuf, infile, flen) == 0);
+  int ok = vok && terminated && WIFEXITED(status) && WEXITSTATUS(status) == 0
+        && (flen == 0 || memcmp(outbuf, infile, flen) == 0);
   printf("verified-loop transfer: sent %zu byte(s) as 1 chunk; verified receiver decoded %zu byte(s); content %s\n",
          flen, ok ? flen : (size_t)0, ok ? "MATCH" : "DIFFER");
 

@@ -192,7 +192,8 @@ fn http_client_exchange_length
   Codec.lemma_fits32 (Prims.op_Plus 4 (SZ.v target_len));
   Codec.lemma_fits32 (Prims.op_Plus (Prims.op_Plus 4 (SZ.v target_len)) 13);
   let rlen = SZ.add (SZ.add 4sz target_len) 13sz;
-  let _nw = TCP.write ch reqbuf rlen;
+  let nw = TCP.write ch reqbuf rlen;
+  if not (SZ.eq nw rlen) { return false; };
   let ok = http_client_run_length_full ch headbuf pcode plen body out flen;
   ok
 }

@@ -160,7 +160,12 @@ fn http_get
   Resp.lemma_fits32 (4 + SZ.v target_len + 17 + SZ.v host_len);
   Resp.lemma_fits32 (4 + SZ.v target_len + 17 + SZ.v host_len + 23);
   let rlen_req = SZ.add (SZ.add (SZ.add (SZ.add 4sz target_len) 17sz) host_len) 23sz;
-  let _nw = TCP.write ch reqbuf rlen_req;
+  let nw = TCP.write ch reqbuf rlen_req;
+  if not (SZ.eq nw rlen_req) {
+    prlen := 0sz;
+    pcl := 0ul;
+    return false;
+  };
   recv_to_eof ch buf cap tmp tmpcap prlen;
   let rl = !prlen;
   let ok = Resp.http_parse_response_head buf rl pcode pchunked phas_cl pcl phead;

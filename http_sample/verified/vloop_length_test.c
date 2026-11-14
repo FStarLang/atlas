@@ -67,9 +67,9 @@ int main(int argc, char **argv) {
     uint8_t *scratch = malloc(flen ? flen : 1);     /* stages the body segment */
     /* http_server_run_length frames the body through http_emit_body and sends
        it, then closes the channel — all verified. */
-    http_server_run_length(ch, infile, flen, scratch);
+    bool sent = http_server_run_length(ch, infile, flen, scratch);
     free(scratch); free(infile);
-    _exit(0);
+    _exit(sent ? 0 : 1);
   }
 
   /* ── parent: the VERIFIED receiver ────────────────────────────────────── */
@@ -88,7 +88,8 @@ int main(int argc, char **argv) {
   int status = 0;
   waitpid(pid, &status, 0);
 
-  int ok = vok && (flen == 0 || memcmp(outbuf, infile, flen) == 0);
+  int ok = vok && WIFEXITED(status) && WEXITSTATUS(status) == 0
+        && (flen == 0 || memcmp(outbuf, infile, flen) == 0);
   printf("verified-length transfer: sent %zu byte(s) as a Content-Length body; verified receiver decoded %zu byte(s); content %s\n",
          flen, ok ? flen : (size_t)0, ok ? "MATCH" : "DIFFER");
 

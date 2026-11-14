@@ -71,9 +71,9 @@ int main(int argc, char **argv) {
     uint8_t *scratch = malloc(flen ? flen : 1);    /* stages the body segment  */
     /* http_server_run_length_full emits head(STATUS,flen) via http_emit_response,
        sends it, then frames+sends the body and closes -- all verified. */
-    http_server_run_length_full(ch, (uint16_t)STATUS, infile, flen, headbuf, scratch);
+    bool sent = http_server_run_length_full(ch, (uint16_t)STATUS, infile, flen, headbuf, scratch);
     free(headbuf); free(scratch); free(infile);
-    _exit(0);
+    _exit(sent ? 0 : 1);
   }
 
   /* -- parent: the VERIFIED receiver ------------------------------------- */
@@ -96,6 +96,7 @@ int main(int argc, char **argv) {
   waitpid(pid, &status, 0);
 
   int ok = vok
+        && WIFEXITED(status) && WEXITSTATUS(status) == 0
         && (rcode == STATUS)
         && ((size_t)rlen == flen)
         && (flen == 0 || memcmp(outbuf, infile, flen) == 0);

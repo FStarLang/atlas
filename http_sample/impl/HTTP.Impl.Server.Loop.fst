@@ -44,7 +44,8 @@ let lemma_fits32 (x:nat)
     FStar.SizeT.fits_u32_implies_fits x
 
 (* Send a whole (<=65535-byte) file body over `ch` as one HTTP chunk plus the
-   RFC empty last-chunk, then close the channel.
+   RFC empty last-chunk, then close the channel. Return false on a short write
+   without sending any subsequent segment.
 
    `scratch` is an (8 + file_len)-byte staging buffer for the data chunk;
    `term` is a dedicated 8-byte buffer for the terminator.  Both are supplied by
@@ -64,6 +65,7 @@ fn http_server_run
           SZ.v file_len <= 65535 /\
           Seq.length 's == 8 + SZ.v file_len /\
           Seq.length 't == 8)
+  returns complete: bool
   ensures
     pts_to file 'f **
     (exists* (s':Seq.seq U8.t) (t':Seq.seq U8.t).
@@ -74,9 +76,13 @@ fn http_server_run
   Codec.http_emit_chunk file file_len scratch;
   lemma_fits32 (8 + SZ.v file_len);
   let n1 = TCP.write ch scratch (8sz + file_len);
+  if not (SZ.eq n1 (8sz + file_len)) {
+    TCP.close ch;
+    return false;
+  };
   (* Frame the terminating empty chunk and push it. *)
   Codec.http_emit_empty_chunk term;
   let n2 = TCP.write ch term 8sz;
   TCP.close ch;
-  ()
+  SZ.eq n2 8sz
 }

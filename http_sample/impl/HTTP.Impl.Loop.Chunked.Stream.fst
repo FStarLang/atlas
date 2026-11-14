@@ -30,18 +30,20 @@ module R      = Pulse.Lib.Reference
 module Stream = HTTP.Impl.Codec.Chunked.Stream
 module S      = HTTP.Wire.Chunked.Stream
 
-(* Send a pre-built encoded chunk stream and close. *)
+(* Send a pre-built encoded chunk stream and close, reporting complete transfer. *)
 #push-options "--z3rlimit 60 --fuel 1 --ifuel 1"
 fn http_server_send_stream (ch: TCP.channel) (buf: array U8.t) (enclen: SZ.t)
   requires
     TCP.is_channel ch 'received 'sent **
     pts_to buf 'b **
     pure (SZ.v enclen <= Seq.length 'b)
+  returns complete: bool
   ensures
     pts_to buf 'b
 {
-  let _n = TCP.write ch buf enclen;
+  let n = TCP.write ch buf enclen;
   TCP.close ch;
+  SZ.eq n enclen
 }
 #pop-options
 

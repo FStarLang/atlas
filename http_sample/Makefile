@@ -165,7 +165,15 @@ vloop-length-test: extract-loops
 	@$(EXTRACT_DIR)/vloop_length_test $(VERIFIED_DIR)/dummy.txt
 
 # Run both framings' verified<->verified interop tests.
-vloop-tests: vloop-test vloop-length-test vloop-length-full-test vloop-length-exchange-test chunk-stream-test vloop-chunk-stream-test request-emit-test response-parse-test response-emit-var-test header-parse-test request-line-test request-post-test framing-test method-test limits-test connclose-test get-test get-chunked-test get-chunked-var-test
+vloop-tests: vloop-test vloop-length-test vloop-length-full-test vloop-length-exchange-test chunk-stream-test vloop-chunk-stream-test request-emit-test response-parse-test response-emit-var-test header-parse-test request-line-test request-post-test framing-test method-test limits-test connclose-test get-test get-chunked-test get-chunked-var-test short-io-test
+
+.PHONY: short-io-test
+short-io-test: extract-loops
+	$(CC) $(CFLAGS_VLOOP) -o $(EXTRACT_DIR)/short_io_test \
+	  $(VERIFIED_DIR)/short_io_test.c $(EXTRACT_DIR)/HTTP_Verified.c \
+	  $(STUBS_DIR)/common_tcp_custard.c $(STUBS_DIR)/common_tcp_stubs.c \
+	  -Wl,--wrap=Common_TCP_write,--wrap=Common_TCP_read,--wrap=Common_TCP_read_full
+	@$(EXTRACT_DIR)/short_io_test
 
 vloop-chunk-stream-test: extract-loops
 	@echo "Building the verified chunked streaming transfer test ..."

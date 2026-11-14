@@ -30,7 +30,8 @@ open HTTP.Wire.Length
 
 open FStar.SizeT { (+), (-), ( * ), (/), (%), (<), (<=), (>), (>=) }
 (* Send a whole file body over `ch` as a Content-Length delimited segment, then
-   close the channel.  `scratch` (file_len bytes) stages the body; `body_ok`
+   close the channel, reporting complete transfer. `scratch` (file_len bytes)
+   stages the body; `body_ok`
    guarantees the segment cannot be confused with a request/response line. *)
 fn http_server_run_length
   (ch: TCP.channel)
@@ -44,6 +45,7 @@ fn http_server_run_length
     pure (Seq.length 'f == SZ.v file_len /\
           Seq.length 's == SZ.v file_len /\
           body_ok 'f)
+  returns complete: bool
   ensures
     pts_to file 'f **
     (exists* (s':Seq.seq U8.t).
@@ -52,13 +54,14 @@ fn http_server_run_length
   Codec.http_emit_body file file_len scratch;
   let n1 = TCP.write ch scratch file_len;
   TCP.close ch;
-  ()
+  SZ.eq n1 file_len
 }
 
 (* Full Content-Length *exchange* send driver: emit the 43-byte response head
    (status `code`, Content-Length `file_len`) via the verified codec leaf
    `http_emit_response`, push it, then send the body verbatim and close.  The
-   companion `http_client_run_length_full` reads the head to learn the length. *)
+   companion `http_client_run_length_full` reads the head to learn the length.
+   A short write returns false without sending any subsequent segment. *)
 #push-options "--z3rlimit 100 --fuel 2 --ifuel 2"
 fn http_server_run_length_full
   (ch: TCP.channel)
@@ -79,6 +82,7 @@ fn http_server_run_length_full
           Prims.op_Less_Equals 100 (U16.v code) /\
           Prims.op_Less (U16.v code) 1000 /\
           Prims.op_Less (SZ.v file_len) W.max_len8)
+  returns complete: bool
   ensures
     pts_to file 'f **
     (exists* (hb' s':Seq.seq U8.t).
@@ -87,10 +91,14 @@ fn http_server_run_length_full
   let flen32 = SZ.sizet_to_uint32 file_len;
   Codec.http_emit_response code flen32 headbuf;
   let nh = TCP.write ch headbuf 43sz;
+  if not (SZ.eq nh 43sz) {
+    TCP.close ch;
+    return false;
+  };
   Codec.http_emit_body file file_len scratch;
   let nb = TCP.write ch scratch file_len;
   TCP.close ch;
-  ()
+  SZ.eq nb file_len
 }
 #pop-options
 
@@ -122,6 +130,7 @@ fn http_server_run_length_var
           Prims.op_Less_Equals 100 (U16.v code) /\
           Prims.op_Less (U16.v code) 1000 /\
           Prims.op_Less (SZ.v file_len) W.max_len8)
+  returns complete: bool
   ensures
     pts_to file 'f **
     (exists* (hb' s':Seq.seq U8.t).
@@ -132,10 +141,14 @@ fn http_server_run_length_var
   Codec.lemma_dec_width_u32_le10 flen32;
   let hlen = SZ.add 35sz (Codec.dec_width_u32 flen32);
   let nh = TCP.write ch headbuf hlen;
+  if not (SZ.eq nh hlen) {
+    TCP.close ch;
+    return false;
+  };
   Codec.http_emit_body file file_len scratch;
   let nb = TCP.write ch scratch file_len;
   TCP.close ch;
-  ()
+  SZ.eq nb file_len
 }
 #pop-options
 
@@ -143,7 +156,8 @@ fn http_server_run_length_var
    `reqlen`-byte request head, parse it via the verified codec leaf
    `http_recv_request` to recover the request target (its length reported in
    `ptlen`), then send the response head+body exactly as
-   `http_server_run_length_full` does, closing the channel.  On `okr` the received
+   `http_server_run_length_full` does, closing the channel. Success requires
+   both request parsing and complete response transfer. On `okr` the received
    request bytes parse to `Msg_request tk` with `tk` the recovered target slice. *)
 #push-options "--z3rlimit 100 --fuel 2 --ifuel 2"
 fn http_server_exchange_length
@@ -187,8 +201,8 @@ fn http_server_exchange_length
     return false;
   };
   let okr = Codec.http_recv_request reqbuf reqlen ptlen;
-  http_server_run_length_full ch code file file_len headbuf scratch;
-  okr
+  let complete = http_server_run_length_full ch code file file_len headbuf scratch;
+  okr && complete
 }
 #pop-options
 
@@ -198,7 +212,8 @@ fn http_server_exchange_length
    so it is NOT read here via `read_full`), which the verified headers-tolerant
    codec leaf `http_recv_request_head` parses to recover the request target
    (length in `ptlen`); then the response head+body are sent exactly as
-   `http_server_run_length_full` does, closing the channel.  On `okr` the received
+   `http_server_run_length_full` does, closing the channel. Success requires
+   both request parsing and complete response transfer. On `okr` the received
    bytes match `parse_request_line` with `tk` the recovered target slice. *)
 #push-options "--z3rlimit 100 --fuel 2 --ifuel 2"
 fn http_server_exchange_length_head
@@ -237,7 +252,7 @@ fn http_server_exchange_length_head
             parse_request_line rq' == Some tk)))
 {
   let okr = Codec.http_recv_request_head reqbuf reqlen ptlen;
-  http_server_run_length_full ch code file file_len headbuf scratch;
-  okr
+  let complete = http_server_run_length_full ch code file file_len headbuf scratch;
+  okr && complete
 }
 #pop-options
