@@ -8,6 +8,8 @@ open Pulse.Lib.Array.PtsTo
 module B = TLS13.Bytes
 module CI = Common.ChannelImplementation
 module CPI = Common.ProtocolImplementation
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
+module History = Common.TCP.History
 module A = Pulse.Lib.Array
 module Bounds = TLS13.Impl.ConnectionState.Bounds
 module CL = TLS13.ConnectionLog
@@ -874,6 +876,90 @@ let lemma_server_driver_local_write_correct_preserves_supported_profile_selectio
   assert (server_driver_supported_profile_selection st1 credential_identity)
 
 #pop-options
+let lemma_actual_write_correct_intro
+  (st0 st1:CS.connection_state)
+  (result:raw_write_result)
+  (kind:ST.local_event_kind)
+  (payload sent network_out app_out:B.bytes)
+  : Lemma
+      (requires
+        ST.server_local_event_end_to_end_correct
+          st0 st1 result.raw_write_resp kind payload network_out app_out /\
+        SZ.v result.raw_write_written <= SZ.v result.raw_write_resp.ST.network_out_len)
+      (ensures server_driver_actual_write_correct st0 st1 result kind payload sent
+        (B.append sent (CPI.output_prefix network_out result.raw_write_written)))
+=
+  let sent' = B.append sent (CPI.output_prefix network_out result.raw_write_written) in
+  let witness out app =
+    ST.server_local_event_end_to_end_correct
+      st0 st1 result.raw_write_resp kind payload out app /\
+    SZ.v result.raw_write_written <= SZ.v result.raw_write_resp.ST.network_out_len /\
+    Seq.equal sent' (B.append sent (CPI.output_prefix out result.raw_write_written))
+  in
+  FStar.Classical.exists_intro (fun app -> witness network_out app) app_out;
+  FStar.Classical.exists_intro (fun out -> exists app. witness out app) network_out
+
+let lemma_partial_write_prefix
+  (st0 st1:CS.connection_state)
+  (resp:ST.server_response)
+  (kind:ST.local_event_kind)
+  (payload sent network_out app_out:B.bytes)
+  (written:SZ.t)
+  : Lemma
+      (requires
+        ST.server_local_event_end_to_end_correct
+          st0 st1 resp kind payload network_out app_out /\
+        Seq.equal sent st0.CS.cs_wire_log.CL.raw_sent /\
+        SZ.v written < SZ.v resp.ST.network_out_len /\
+        SZ.v resp.ST.network_out_len <= B.length network_out)
+      (ensures
+        History.bytes_exact_prefix
+          (B.append sent (CPI.output_prefix network_out written))
+          st1.CS.cs_wire_log.CL.raw_sent /\
+        B.length (B.append sent (CPI.output_prefix network_out written)) <
+          B.length st1.CS.cs_wire_log.CL.raw_sent /\
+        st1.CS.cs_model.CS.model_config == st0.CS.cs_model.CS.model_config)
+=
+  lemma_local_event_wire_lengths st0 st1 resp kind payload network_out app_out;
+  Seq.lemma_eq_elim sent st0.CS.cs_wire_log.CL.raw_sent;
+  Seq.lemma_eq_elim st1.CS.cs_wire_log.CL.raw_sent
+    (B.append sent (CPI.output_prefix network_out resp.ST.network_out_len));
+  History.lemma_append_partial sent network_out (SZ.v resp.ST.network_out_len) (SZ.v written);
+  lemma_server_driver_local_write_correct_intro
+    st0 st1 resp kind payload sent st1.CS.cs_wire_log.CL.raw_sent network_out app_out;
+  lemma_server_driver_local_write_correct_preserves_config
+    st0 st1 resp kind payload sent st1.CS.cs_wire_log.CL.raw_sent
+
+ghost
+fn restore_exact_output (parent exact:array U8.t) (len:SZ.t)
+requires
+  A.pts_to_mask parent #1.0R 'mask (fun k -> True /\ ~(0 <= k /\ k < SZ.v len)) **
+  pts_to exact 'output **
+  pure (
+    SZ.v len <= A.length parent /\
+    exact == A.gsub parent 0 (SZ.v len) /\
+    B.length 'output == SZ.v len /\
+    SZ.v len <= Seq.length 'mask /\
+    (forall (i:nat). i < Seq.length 'mask ==> Some? (Seq.index 'mask i)))
+ensures exists* joined.
+  pts_to parent joined ** pure (B.length joined == Seq.length 'mask)
+{
+  A.to_mask exact;
+  with exact_mask.
+    assert (A.pts_to_mask exact #1.0R exact_mask (fun _ -> True));
+  rewrite (A.pts_to_mask exact #1.0R exact_mask (fun _ -> True))
+    as (A.pts_to_mask (A.gsub parent 0 (SZ.v len)) #1.0R exact_mask (fun _ -> True));
+  A.return_sub parent #1.0R #'mask #exact_mask
+    #(fun k -> True /\ ~(0 <= k /\ k < SZ.v len))
+    #(fun _ -> True) #0 #(SZ.v len);
+  with joined_mask.
+    assert (A.pts_to_mask parent #1.0R joined_mask
+      (fun k -> (True /\ ~(0 <= k /\ k < SZ.v len)) \/
+        (0 <= k /\ k < SZ.v len /\ True)));
+  lemma_joined_mask_all_some joined_mask exact_mask 'mask (SZ.v len);
+  A.from_mask parent;
+}
+
 fn process_local_event_and_write_once
   (d:server_driver)
   (kind:ST.local_event_kind)
@@ -919,9 +1005,9 @@ fn process_local_event_and_write_once
                   B.length (W.serialize_handshake
                     (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                     13 + B.length (Ghost.reveal 'certificate_chain)))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -929,10 +1015,10 @@ fn process_local_event_and_write_once
             'received
             sent' **
           pts_to payload 'payload_bytes **
-          pure (server_driver_local_write_correct
+          pure (server_driver_actual_write_correct
             'st0
             st1
-            resp
+            result
             kind
             (Ghost.reveal 'payload_bytes)
             (Ghost.reveal 'sent)
@@ -1038,6 +1124,32 @@ fn process_local_event_and_write_once
       concrete_ch
       (V.vec_to_array d.server_driver_network_out)
       resp.ST.network_out_len;
+  let complete = SZ.eq written resp.ST.network_out_len;
+  if not complete {
+    assert (pure (SZ.v written < SZ.v resp.ST.network_out_len));
+    lemma_partial_write_prefix 'st0 st1 resp kind 'payload_bytes 'sent
+      network_out_bytes app_out_bytes written;
+    V.to_vec_pts_to d.server_driver_network_out;
+    V.to_vec_pts_to d.server_driver_app_out;
+    fold (server_driver_buffers d buffered buffered_len);
+    CPI.lemma_bytes_extends_refl 'received;
+    CPI.lemma_bytes_extends_append 'sent (CPI.output_prefix network_out_bytes written);
+    advance_server_driver_io_history d 'received 'sent 'received
+      (B.append 'sent (CPI.output_prefix network_out_bytes written));
+    rewrite (Box.pts_to d.server_driver_channel (Some ch))
+      as (Box.pts_to d.server_driver_channel (Some concrete_ch));
+    rewrite (IO.is_channel concrete_ch 'received
+      (B.append 'sent (if SZ.v written <= B.length network_out_bytes
+        then Seq.slice network_out_bytes 0 (SZ.v written) else B.empty)))
+      as (IO.is_channel concrete_ch 'received
+        (B.append 'sent (CPI.output_prefix network_out_bytes written)));
+    Interrupted.close_raw d concrete_ch;
+    let result = { raw_write_resp = resp; raw_write_written = written; };
+    lemma_actual_write_correct_intro 'st0 st1 result kind 'payload_bytes 'sent
+      network_out_bytes app_out_bytes;
+    Interrupted.reindex_raw d false (raw_write_complete result);
+    return result;
+  };
   assert (pure (written == resp.ST.network_out_len));
   assert (pure (SZ.v written <= B.length network_out_bytes));
   rewrite
@@ -1283,7 +1395,11 @@ fn process_local_event_and_write_once
        else B.empty)) /\
      st1.CS.cs_model.CS.model_config ==
        'st0.CS.cs_model.CS.model_config));
-  resp
+  let result = { raw_write_resp = resp; raw_write_written = written; };
+  lemma_actual_write_correct_intro 'st0 st1 result kind 'payload_bytes 'sent
+    network_out_bytes app_out_bytes;
+  Interrupted.keep_raw_live d (raw_write_complete result);
+  result
 }
 
 fn process_empty_local_event_and_write_once
@@ -1326,19 +1442,19 @@ fn process_empty_local_event_and_write_once
                B.length (W.serialize_handshake
                  (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                  13 + B.length (Ghost.reveal 'certificate_chain)))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-           server_driver_connected
+           Interrupted.raw_after_write (raw_write_complete result)
              d
              st1
              'certificate_chain
              'credential_identity
              'received
              sent' **
-           pure (server_driver_local_write_correct
+           pure (server_driver_actual_write_correct
              'st0
              st1
-             resp
+             result
              kind
              B.empty
              (Ghost.reveal 'sent)
@@ -1372,14 +1488,14 @@ fn process_empty_local_event_and_write_once
        empty_payload
        0sz;
   with st1 sent'.
-    assert (server_driver_connected
+    assert (Interrupted.raw_after_write (raw_write_complete resp)
       d
       st1
       'certificate_chain
       'credential_identity
       'received
       sent');
-  assert (pure (server_driver_local_write_correct
+  assert (pure (server_driver_actual_write_correct
     'st0
     st1
     resp
@@ -1387,7 +1503,7 @@ fn process_empty_local_event_and_write_once
     empty_payload_bytes
     (Ghost.reveal 'sent)
     sent'));
-  assert (pure (server_driver_local_write_correct
+  assert (pure (server_driver_actual_write_correct
     'st0
     st1
     resp
@@ -1395,14 +1511,6 @@ fn process_empty_local_event_and_write_once
     B.empty
     (Ghost.reveal 'sent)
     sent'));
-  lemma_server_driver_local_write_correct_preserves_config
-    'st0
-    st1
-    resp
-    kind
-    B.empty
-    (Ghost.reveal 'sent)
-    sent';
   resp
 }
 
@@ -1448,19 +1556,19 @@ fn process_empty_local_event_exact_network_len_and_write_once
                   B.length (W.serialize_handshake
                     (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                     13 + B.length (Ghost.reveal 'certificate_chain)))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
             'credential_identity
             'received
             sent' **
-          pure (server_driver_local_write_correct
+          pure (server_driver_actual_write_correct
             'st0
             st1
-            resp
+            result
             kind
             B.empty
             (Ghost.reveal 'sent)
@@ -1625,6 +1733,35 @@ fn process_empty_local_event_exact_network_len_and_write_once
       concrete_ch
       exact_network_out
       resp.ST.network_out_len;
+  let complete = SZ.eq written resp.ST.network_out_len;
+  if not complete {
+    assert (pure (SZ.v written < SZ.v resp.ST.network_out_len));
+    lemma_partial_write_prefix 'st0 st1 resp kind B.empty 'sent
+      network_out_bytes app_out_bytes written;
+    restore_exact_output (V.vec_to_array d.server_driver_network_out)
+      exact_network_out exact_network_out_len;
+    V.to_vec_pts_to d.server_driver_empty_payload;
+    V.to_vec_pts_to d.server_driver_network_out;
+    V.to_vec_pts_to d.server_driver_app_out;
+    fold (server_driver_buffers d buffered buffered_len);
+    CPI.lemma_bytes_extends_refl 'received;
+    CPI.lemma_bytes_extends_append 'sent (CPI.output_prefix network_out_bytes written);
+    advance_server_driver_io_history d 'received 'sent 'received
+      (B.append 'sent (CPI.output_prefix network_out_bytes written));
+    rewrite (Box.pts_to d.server_driver_channel (Some ch))
+      as (Box.pts_to d.server_driver_channel (Some concrete_ch));
+    rewrite (IO.is_channel concrete_ch 'received
+      (B.append 'sent (if SZ.v written <= B.length network_out_bytes
+        then Seq.slice network_out_bytes 0 (SZ.v written) else B.empty)))
+      as (IO.is_channel concrete_ch 'received
+        (B.append 'sent (CPI.output_prefix network_out_bytes written)));
+    Interrupted.close_raw d concrete_ch;
+    let result = { raw_write_resp = resp; raw_write_written = written; };
+    lemma_actual_write_correct_intro 'st0 st1 result kind B.empty 'sent
+      network_out_bytes app_out_bytes;
+    Interrupted.reindex_raw d false (raw_write_complete result);
+    return result;
+  };
   assert (pure (written == resp.ST.network_out_len));
   assert (pure (SZ.v written <= B.length network_out_bytes));
   rewrite
@@ -1786,54 +1923,8 @@ fn process_empty_local_event_exact_network_len_and_write_once
     st1
     (Ghost.reveal 'credential_identity)));
 
-  A.to_mask exact_network_out;
-  with exact_network_out_mask_after.
-    assert (A.pts_to_mask exact_network_out #1.0R exact_network_out_mask_after (fun _ -> True));
-  assert (pure (forall (i:nat). i < Seq.length exact_network_out_mask_after ==>
-    Some? (Seq.index exact_network_out_mask_after i)));
-  assert (pure (forall (i:nat). i < Seq.length exact_network_out_mask_after ==>
-    Seq.index exact_network_out_mask_after i == Some (Seq.index network_out_bytes i)));
-  rewrite
-    (A.pts_to_mask exact_network_out #1.0R exact_network_out_mask_after (fun _ -> True))
-    as
-    (A.pts_to_mask
-      (A.gsub (V.vec_to_array d.server_driver_network_out) 0 (SZ.v exact_network_out_len))
-      #1.0R
-      exact_network_out_mask_after
-      (fun _ -> True));
-  A.return_sub
-    (V.vec_to_array d.server_driver_network_out)
-    #1.0R
-    #network_out_mask
-    #exact_network_out_mask_after
-    #(fun k -> True /\ ~(0 <= k /\ k < SZ.v exact_network_out_len))
-    #(fun _ -> True)
-    #0
-    #(SZ.v exact_network_out_len);
-  with network_out_joined_mask.
-    assert (A.pts_to_mask (V.vec_to_array d.server_driver_network_out) #1.0R network_out_joined_mask
-      (fun k ->
-        (True /\ ~(0 <= k /\ k < SZ.v exact_network_out_len)) \/
-        (0 <= k /\ k < SZ.v exact_network_out_len /\ True)));
-  assert (pure (Seq.length network_out_joined_mask ==
-    Seq.length network_out_mask));
-  assert (pure (Seq.length exact_network_out_mask_after ==
-    SZ.v exact_network_out_len));
-  assert (pure (forall (i:nat). i < Seq.length network_out_joined_mask ==>
-    ((True /\ ~(0 <= i /\ i < SZ.v exact_network_out_len)) \/
-     (0 <= i /\ i < SZ.v exact_network_out_len /\ True))));
-  lemma_joined_mask_all_some
-    network_out_joined_mask
-    exact_network_out_mask_after
-    network_out_mask
-    (SZ.v exact_network_out_len);
-  assert (pure (forall (i:nat). i < Seq.length network_out_joined_mask ==>
-    Some? (Seq.index network_out_joined_mask i)));
-  A.from_mask (V.vec_to_array d.server_driver_network_out);
-  with joined_network_out.
-    assert (pts_to (V.vec_to_array d.server_driver_network_out) joined_network_out);
-  assert (pure (B.length joined_network_out == SZ.v driver_network_out_capacity));
-
+  restore_exact_output (V.vec_to_array d.server_driver_network_out)
+    exact_network_out exact_network_out_len;
   V.to_vec_pts_to d.server_driver_empty_payload;
   V.to_vec_pts_to d.server_driver_network_out;
   V.to_vec_pts_to d.server_driver_app_out;
@@ -1890,7 +1981,11 @@ fn process_empty_local_event_exact_network_len_and_write_once
     app_out_bytes;
   assert (pure (st1.CS.cs_model.CS.model_config ==
     'st0.CS.cs_model.CS.model_config));
-  resp
+  let result = { raw_write_resp = resp; raw_write_written = written; };
+  lemma_actual_write_correct_intro 'st0 st1 result kind B.empty 'sent
+    network_out_bytes app_out_bytes;
+  Interrupted.keep_raw_live d (raw_write_complete result);
+  result
 }
 
 #push-options "--using_facts_from '* -TLS13.Impl.Server.Driver.LocalSlices -TLS13.Impl.Server.Driver.LocalLengths -TLS13.Impl.Server.Driver.LocalReady'"
@@ -1918,9 +2013,9 @@ fn process_send_certificate_exact_and_write_once
                  B.length (W.serialize_handshake
                    (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                    13 + B.length (Ghost.reveal 'certificate_chain))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -2031,9 +2126,9 @@ fn process_send_certificate_verify_exact_and_write_once
                   B.length 'st0.CS.cs_model.CS.model_handshake.CS.hs_transcript +
                     B.length (W.serialize_handshake (M.CertificateVerify cv)) <=
                     Bounds.max_transcript_len))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -2183,6 +2278,23 @@ fn check_certificate_chain_nonempty
 }
 
 #pop-options
+fn classify_raw_write (d:server_driver) (result:raw_write_result)
+requires Interrupted.raw_after_write (raw_write_complete result)
+  d 'st 'certificate_chain 'credential_identity 'received 'sent
+returns status:server_driver_local_status
+ensures Interrupted.raw_after_write (status <> ServerDriverLocalTransportFailed)
+  d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  pure (status <> ServerDriverLocalNotReady /\ status <> ServerDriverLocalUnsupported)
+{
+  let status =
+    if not (raw_write_complete result) { ServerDriverLocalTransportFailed }
+    else if (result.raw_write_resp.ST.status = ST.StepOk) { ServerDriverLocalProcessed }
+    else { ServerDriverLocalStepFailed };
+  Interrupted.reindex_raw d (raw_write_complete result)
+    (status <> ServerDriverLocalTransportFailed);
+  status
+}
+
 fn process_ready_empty_local_action_once
   (d:server_driver)
   requires server_driver_connected
@@ -2193,27 +2305,12 @@ fn process_ready_empty_local_action_once
               'received
               'sent
   returns status:server_driver_local_status
-  ensures (match status with
-            | ServerDriverLocalProcessed
-            | ServerDriverLocalStepFailed ->
-              exists* st1 sent'.
-                server_driver_connected
-                  d
-                  st1
-                  'certificate_chain
-                  'credential_identity
-                  'received
-                  sent' **
-                pure (st1.CS.cs_model.CS.model_config ==
-                  'st0.CS.cs_model.CS.model_config)
-            | _ ->
-              server_driver_connected
-                d
-                'st0
-                'certificate_chain
-                'credential_identity
-                'received
-                'sent)
+  ensures exists* st1 sent'.
+    Interrupted.raw_after_write (status <> ServerDriverLocalTransportFailed)
+      d st1 'certificate_chain 'credential_identity 'received sent' **
+    pure (st1.CS.cs_model.CS.model_config == 'st0.CS.cs_model.CS.model_config /\
+      (status == ServerDriverLocalNotReady \/ status == ServerDriverLocalUnsupported ==>
+        st1 == 'st0 /\ sent' == 'sent))
 {
   unfold (server_driver_connected
     d
@@ -2261,12 +2358,14 @@ fn process_ready_empty_local_action_once
     match action.ST.next_local_kind {
        ST.LocalStartServer -> {
          assert (pure (CM.can_start_server 'st0));
-         let resp = start_server_once d;
-         if (resp.ST.status = ST.StepOk) {
+         let start_resp = start_server_once d;
+         let status = if (start_resp.ST.status = ST.StepOk) {
            ServerDriverLocalProcessed
          } else {
            ServerDriverLocalStepFailed
-         }
+         };
+         Interrupted.keep_raw_live d (status <> ServerDriverLocalTransportFailed);
+         status
        }
        ST.LocalInstallServerHandshakeTrafficKeys -> {
          assert (pure (ST.server_local_event_input_ready
@@ -2283,11 +2382,7 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalInstallClientHandshakeTrafficKeys -> {
          assert (pure (ST.server_local_event_input_ready
@@ -2304,11 +2399,7 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalInstallServerApplicationTrafficKeys -> {
          assert (pure (ST.server_local_event_input_ready
@@ -2325,11 +2416,7 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalInstallClientApplicationTrafficKeys -> {
          assert (pure (ST.server_local_event_input_ready
@@ -2346,11 +2433,7 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalSendEncryptedExtensions -> {
          assert (pure (ST.server_local_event_input_ready
@@ -2368,11 +2451,7 @@ fn process_ready_empty_local_action_once
              d
              action.ST.next_local_kind
              28sz;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalSendCertificate -> {
          // Establish the input-ready facts for the Certificate send from
@@ -2407,12 +2486,9 @@ fn process_ready_empty_local_action_once
              (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
              13 + B.length (Ghost.reveal 'certificate_chain)));
            let resp = process_send_certificate_exact_and_write_once d;
-           if (resp.ST.status = ST.StepOk) {
-             ServerDriverLocalProcessed
-           } else {
-             ServerDriverLocalStepFailed
-           }
+           classify_raw_write d resp
          } else {
+           Interrupted.keep_raw_live d (ServerDriverLocalStepFailed <> ServerDriverLocalTransportFailed);
            ServerDriverLocalStepFailed
          }
        }
@@ -2442,11 +2518,7 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalSendCertificateVerify -> {
          // input_ready facts for CertificateVerify come from next_local_action_sound
@@ -2475,11 +2547,7 @@ fn process_ready_empty_local_action_once
                (Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify))) <=
              Bounds.max_transcript_len));
          let resp = process_send_certificate_verify_exact_and_write_once d;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalSendServerFinished -> {
          assert (pure (ST.server_local_event_input_ready
@@ -2497,11 +2565,7 @@ fn process_ready_empty_local_action_once
              d
              action.ST.next_local_kind
              58sz;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalVerifyClientFinished -> {
          // input_ready facts for VerifyClientFinished come from next_local_action_sound
@@ -2541,11 +2605,7 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        ST.LocalSendKeyUpdate -> {
          // RFC 8446 4.6.3 response to a peer update_requested.  The scheduler
@@ -2560,17 +2620,15 @@ fn process_ready_empty_local_action_once
            process_empty_local_event_and_write_once
              d
              action.ST.next_local_kind;
-         if (resp.ST.status = ST.StepOk) {
-           ServerDriverLocalProcessed
-         } else {
-           ServerDriverLocalStepFailed
-         }
+         classify_raw_write d resp
        }
        _ -> {
+         Interrupted.keep_raw_live d (ServerDriverLocalUnsupported <> ServerDriverLocalTransportFailed);
          ServerDriverLocalUnsupported
        }
     }
   } else {
+    Interrupted.keep_raw_live d (ServerDriverLocalNotReady <> ServerDriverLocalTransportFailed);
     ServerDriverLocalNotReady
   }
 }
@@ -2587,7 +2645,8 @@ fn rec drain_ready_empty_local_actions
              'sent
   returns result:server_driver_local_drain_result
   ensures exists* st1 sent'.
-           server_driver_connected
+           Interrupted.raw_after_write
+             (result.server_driver_local_drain_last <> ServerDriverLocalTransportFailed)
              d
              st1
              'certificate_chain
@@ -2605,12 +2664,15 @@ fn rec drain_ready_empty_local_actions
        server_driver_local_drain_last = ServerDriverLocalNotReady;
        server_driver_local_drain_exhausted = true;
     };
+    Interrupted.keep_raw_live d
+      (result.server_driver_local_drain_last <> ServerDriverLocalTransportFailed);
     result
   } else {
     assert (pure (0 < SZ.v fuel));
     let status = process_ready_empty_local_action_once d;
     match status {
        ServerDriverLocalProcessed -> {
+         Interrupted.resume_raw d (status <> ServerDriverLocalTransportFailed);
          with st1 sent'.
            assert (server_driver_connected
              d
@@ -2625,7 +2687,8 @@ fn rec drain_ready_empty_local_actions
          assert (pure (SZ.v next_fuel < SZ.v fuel));
          let result = drain_ready_empty_local_actions d next_fuel;
          with st2 sent2.
-           assert (server_driver_connected
+           assert (Interrupted.raw_after_write
+             (result.server_driver_local_drain_last <> ServerDriverLocalTransportFailed)
              d
              st2
              'certificate_chain
@@ -2638,39 +2701,13 @@ fn rec drain_ready_empty_local_actions
            'st0.CS.cs_model.CS.model_config));
          result
        }
-       ServerDriverLocalStepFailed -> {
-         with st1 sent'.
-           assert (server_driver_connected
-             d
-             st1
-             'certificate_chain
-             'credential_identity
-             'received
-             sent' **
-           pure (st1.CS.cs_model.CS.model_config ==
-             'st0.CS.cs_model.CS.model_config));
+       _ -> {
          let result:server_driver_local_drain_result = {
-          server_driver_local_drain_last = ServerDriverLocalStepFailed;
+          server_driver_local_drain_last = status;
           server_driver_local_drain_exhausted = false;
          };
-         result
-       }
-       ServerDriverLocalNotReady -> {
-         assert (pure ('st0.CS.cs_model.CS.model_config ==
-           'st0.CS.cs_model.CS.model_config));
-         let result:server_driver_local_drain_result = {
-           server_driver_local_drain_last = ServerDriverLocalNotReady;
-           server_driver_local_drain_exhausted = false;
-         };
-         result
-       }
-       ServerDriverLocalUnsupported -> {
-         assert (pure ('st0.CS.cs_model.CS.model_config ==
-           'st0.CS.cs_model.CS.model_config));
-         let result:server_driver_local_drain_result = {
-           server_driver_local_drain_last = ServerDriverLocalUnsupported;
-           server_driver_local_drain_exhausted = false;
-         };
+         Interrupted.reindex_raw d (status <> ServerDriverLocalTransportFailed)
+           (result.server_driver_local_drain_last <> ServerDriverLocalTransportFailed);
          result
        }
     }
@@ -2695,9 +2732,9 @@ fn send_application_data_once
                       'st0
                       ST.LocalSendApplicationData
                       (Ghost.reveal 'payload_bytes))
-    returns resp:ST.server_response
+    returns result:raw_write_result
     ensures exists* st1 sent'.
-             server_driver_connected
+             Interrupted.raw_after_write (raw_write_complete result)
                d
                st1
                'certificate_chain
@@ -2705,10 +2742,10 @@ fn send_application_data_once
                'received
                sent' **
              pts_to payload 'payload_bytes **
-             pure (server_driver_local_write_correct
+             pure (server_driver_actual_write_correct
                'st0
                st1
-               resp
+               result
                ST.LocalSendApplicationData
                (Ghost.reveal 'payload_bytes)
                (Ghost.reveal 'sent)
@@ -2740,19 +2777,19 @@ fn send_application_data_once
                 'st0
                 ST.LocalSendCloseNotify
                 B.empty)
-    returns resp:ST.server_response
+    returns result:raw_write_result
     ensures exists* st1 sent'.
-             server_driver_connected
+             Interrupted.raw_after_write (raw_write_complete result)
                d
                st1
                'certificate_chain
                'credential_identity
                'received
                sent' **
-             pure (server_driver_local_write_correct
+             pure (server_driver_actual_write_correct
                'st0
                st1
-               resp
+               result
                ST.LocalSendCloseNotify
                B.empty
                (Ghost.reveal 'sent)
@@ -2794,9 +2831,9 @@ fn send_application_data_once
                 B.length (W.serialize_handshake
                   (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                   13 + B.length (Ghost.reveal 'certificate_chain))
-    returns resp:ST.server_response
+    returns result:raw_write_result
     ensures exists* st1 sent'.
-             server_driver_connected
+             Interrupted.raw_after_write (raw_write_complete result)
                d
                st1
                'certificate_chain
@@ -2824,9 +2861,9 @@ fn send_application_data_once
                 B.empty
                 (Ghost.reveal 'certificate_chain)
                 (Ghost.reveal 'credential_identity))
-    returns resp:ST.server_response
+    returns result:raw_write_result
     ensures exists* st1 sent'.
-             server_driver_connected
+             Interrupted.raw_after_write (raw_write_complete result)
                d
                st1
                'certificate_chain
@@ -2862,9 +2899,9 @@ fn send_application_data_once
                    Bounds.max_transcript_len /\
                  CM.can_verify_client_finished 'st0
                    (Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished)))
-    returns resp:ST.server_response
+    returns result:raw_write_result
     ensures exists* st1 sent'.
-             server_driver_connected
+             Interrupted.raw_after_write (raw_write_complete result)
                d
                st1
                'certificate_chain

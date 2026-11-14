@@ -10,6 +10,8 @@ module Bounds = TLS13.Impl.ConnectionState.Bounds
 module CS = TLS13.Spec.StateMachine
 module CM = TLS13.Impl.ConnectionState.Model
 module DS = TLS13.Impl.Server.Driver.State
+module CPI = Common.ProtocolImplementation
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module M = TLS13.Messages
 module Sem = TLS13.Wire.Semantics
 module SS = TLS13.Impl.Server.Send
@@ -24,6 +26,28 @@ type server_driver_local_status =
   | ServerDriverLocalStepFailed
   | ServerDriverLocalNotReady
   | ServerDriverLocalUnsupported
+  | ServerDriverLocalTransportFailed
+
+noeq type raw_write_result = {
+  raw_write_resp: ST.server_response;
+  raw_write_written: SZ.t;
+}
+
+let raw_write_complete (result:raw_write_result) : bool =
+  SZ.eq result.raw_write_written result.raw_write_resp.ST.network_out_len
+
+noextract
+let server_driver_actual_write_correct
+  (st0 st1:CS.connection_state)
+  (result:raw_write_result)
+  (kind:ST.local_event_kind)
+  (payload sent sent':B.bytes)
+  : prop =
+  exists network_out app_out.
+    ST.server_local_event_end_to_end_correct
+      st0 st1 result.raw_write_resp kind payload network_out app_out /\
+    SZ.v result.raw_write_written <= SZ.v result.raw_write_resp.ST.network_out_len /\
+    Seq.equal sent' (B.append sent (CPI.output_prefix network_out result.raw_write_written))
 
 type server_driver_local_drain_result = {
   server_driver_local_drain_last: server_driver_local_status;
@@ -185,9 +209,9 @@ fn process_local_event_and_write_once
                   B.length (W.serialize_handshake
                     (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                     13 + B.length (Ghost.reveal 'certificate_chain)))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -195,10 +219,10 @@ fn process_local_event_and_write_once
             'received
             sent' **
           pts_to payload 'payload_bytes **
-          pure (server_driver_local_write_correct
+          pure (server_driver_actual_write_correct
             'st0
             st1
-            resp
+            result
             kind
             (Ghost.reveal 'payload_bytes)
             (Ghost.reveal 'sent)
@@ -246,19 +270,19 @@ fn process_empty_local_event_and_write_once
               B.length (W.serialize_handshake
                 (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
                 13 + B.length (Ghost.reveal 'certificate_chain)))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
             'credential_identity
             'received
             sent' **
-          pure (server_driver_local_write_correct
+          pure (server_driver_actual_write_correct
             'st0
             st1
-            resp
+            result
             kind
             B.empty
             (Ghost.reveal 'sent)
@@ -276,27 +300,12 @@ fn process_ready_empty_local_action_once
              'received
              'sent
   returns status:server_driver_local_status
-  ensures (match status with
-           | ServerDriverLocalProcessed
-           | ServerDriverLocalStepFailed ->
-            exists* st1 sent'.
-              DS.server_driver_connected
-                d
-                st1
-                'certificate_chain
-                'credential_identity
-                'received
-                sent' **
-              pure (st1.CS.cs_model.CS.model_config ==
-                'st0.CS.cs_model.CS.model_config)
-           | _ ->
-            DS.server_driver_connected
-              d
-              'st0
-              'certificate_chain
-              'credential_identity
-              'received
-              'sent)
+  ensures exists* st1 sent'.
+    Interrupted.raw_after_write (status <> ServerDriverLocalTransportFailed)
+      d st1 'certificate_chain 'credential_identity 'received sent' **
+    pure (st1.CS.cs_model.CS.model_config == 'st0.CS.cs_model.CS.model_config /\
+      (status == ServerDriverLocalNotReady \/ status == ServerDriverLocalUnsupported ==>
+        st1 == 'st0 /\ sent' == 'sent))
 
 fn drain_ready_empty_local_actions
   (d:DS.server_driver)
@@ -310,7 +319,8 @@ fn drain_ready_empty_local_actions
            'sent
   returns result:server_driver_local_drain_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write
+            (result.server_driver_local_drain_last <> ServerDriverLocalTransportFailed)
             d
             st1
             'certificate_chain
@@ -337,9 +347,9 @@ fn send_application_data_once
                    'st0
                    ST.LocalSendApplicationData
                    (Ghost.reveal 'payload_bytes))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -347,10 +357,10 @@ fn send_application_data_once
             'received
             sent' **
           pts_to payload 'payload_bytes **
-          pure (server_driver_local_write_correct
+          pure (server_driver_actual_write_correct
             'st0
             st1
-            resp
+            result
             ST.LocalSendApplicationData
             (Ghost.reveal 'payload_bytes)
             (Ghost.reveal 'sent)
@@ -369,19 +379,19 @@ fn send_close_notify_once
              'st0
              ST.LocalSendCloseNotify
              B.empty)
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
             'credential_identity
             'received
             sent' **
-          pure (server_driver_local_write_correct
+          pure (server_driver_actual_write_correct
             'st0
             st1
-            resp
+            result
             ST.LocalSendCloseNotify
             B.empty
             (Ghost.reveal 'sent)
@@ -412,9 +422,9 @@ fn send_certificate_once
             B.length (W.serialize_handshake
               (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
               13 + B.length (Ghost.reveal 'certificate_chain))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -437,9 +447,9 @@ fn sign_certificate_verify_once
              B.empty
              (Ghost.reveal 'certificate_chain)
              (Ghost.reveal 'credential_identity))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain
@@ -470,9 +480,9 @@ fn verify_client_finished_once
                Bounds.max_transcript_len /\
              CM.can_verify_client_finished 'st0
                (Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished)))
-  returns resp:ST.server_response
+  returns result:raw_write_result
   ensures exists* st1 sent'.
-          DS.server_driver_connected
+          Interrupted.raw_after_write (raw_write_complete result)
             d
             st1
             'certificate_chain

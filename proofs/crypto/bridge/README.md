@@ -15,12 +15,11 @@ incomplete frames rather than parsing unwritten buffer bytes; framed TFTP
 and YMODEM readers present an empty logical input on an incomplete frame,
 retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
-prefix of a four-byte input and failed writes. The full bridge currently
-has not yet passed verification in all higher-level TLS callers that still
-assume complete writes, including the server's raw
-local writers. Their ownership and failure propagation
-must be updated before transferring
-security to complete endpoint executions including failure.
+prefix of a four-byte input and failed writes. The affected TLS writers now
+verify with bounded counts, including the server's legacy raw local writers.
+Full bridge integration and extracted endpoint regressions must still be
+rerun before transferring security to complete endpoint executions including
+failure.
 
 The generic sample driver now accepts bounded write counts from its endpoint
 hooks, stops with `DriverRunTransportFailed` on a short write, and retains the
@@ -47,8 +46,17 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining raw-write sites and
-final endpoint security transfer are not yet adapted.
+The final endpoint security transfer remains unfinished.
+
+The server's legacy raw `Driver.Local` writers return the actual protocol
+response and physical write count. Their correctness predicate relates the
+state transition to the complete generated output and the physical history
+to precisely the written prefix. On an incomplete write they close the
+socket once, preserve the resulting state and exact history snapshot, and
+return closed ownership. The local-action dispatcher reports
+`ServerDriverLocalTransportFailed`, and draining stops without another
+operation or close. Exact-output slice restoration is shared by the complete
+and interrupted paths. The interface and complete implementation verify.
 
 The client `Driver.Core` local-action drain and handshake workflows now retain
 conditional live/interrupted ownership and stop on incomplete writes. Their
