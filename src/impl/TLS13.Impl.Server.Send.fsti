@@ -126,6 +126,16 @@ val lemma_mk_server_hello_witness_bytesize
         (M.ServerHello (mk_server_hello_witness g random key_share session_id cs)))
         == 58 + Seq.length key_share + Seq.length session_id)
 
+val lemma_mk_server_hello_witness_eq_poc
+  (g:GNG.namedGroup) (random key_share session_id:B.bytes) (cs:GCS.cipherSuite)
+  : Lemma
+      (requires Seq.length random == 32 /\
+        (random <: Seq.lseq U8.t 32) <> GSHbody.serverHello_body_cst /\
+        Seq.length session_id <= 32 /\
+        32 <= Seq.length key_share /\ Seq.length key_share <= 65)
+      (ensures mk_server_hello_witness g random key_share session_id cs ==
+        SerH.poc_canonical_sh random key_share session_id g cs)
+
 (* Build-direction bridge (server ServerHello): the Model-level canonical
    builder [CM.server_hello_of_selection] coincides with the send-path witness
    [mk_server_hello_witness] applied to the selection's own group, random,
