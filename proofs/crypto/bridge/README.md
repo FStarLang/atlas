@@ -64,6 +64,12 @@ As in the underlying serializer, it leaves the record state unchanged:
 sequence advancement belongs to the surrounding send transition. This is a
 record-output correspondence, not yet a complete network-observation theorem
 or an AEAD security claim.
+`sealed_serialized` recovers the canonical header and exact serialization
+from existing sent-seal and record-parseback contracts, without assuming a new
+wire equation. `server_response` then identifies a successful protected
+handshake response's actual output prefix with the same traffic-output encoder.
+This concerns produced packet bytes; it does not assert that a failing TCP
+write delivered the entire packet.
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces

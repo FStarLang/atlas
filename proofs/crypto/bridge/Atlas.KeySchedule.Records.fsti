@@ -22,6 +22,8 @@ module CS = TLS13.Spec.StateMachine
 module KM = TLS13.Spec.StateMachine.KeyMaterial
 module Reachable = Atlas.KeySchedule.Reachable
 module D = Atlas.KeySchedule.Derivations
+module ST = TLS13.Impl.Server.Types
+module CL = TLS13.ConnectionLog
 
 let traffic_state (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
   : GTot R.direction_state =
@@ -68,6 +70,34 @@ val serialized_correspondence (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat)
   : Lemma
       (requires serialized (traffic_state epoch alg sequence traffic) msg raw)
       (ensures raw == packet alg sequence traffic (W.serialize_handshake msg))
+
+val sealed_serialized (state:R.direction_state) (msg:M.handshake_msg) (raw:B.bytes)
+  : Lemma
+      (requires Canon.sent_single_protected_message_seal_from state (M.TlsHandshake msg) raw)
+      (ensures serialized state msg raw /\ B.length (W.serialize_handshake msg) + 17 <= 16640)
+
+val sealed_correspondence (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat)
+  (traffic:C.secret) (msg:M.handshake_msg) (raw:B.bytes)
+  : Lemma
+      (requires Canon.sent_single_protected_message_seal_from
+        (traffic_state epoch alg sequence traffic) (M.TlsHandshake msg) raw)
+      (ensures raw == packet alg sequence traffic (W.serialize_handshake msg))
+
+val server_response (limit:nat) (f:encoder) (epoch:R.epoch) (alg:C.aead_alg)
+  (sequence:nat) (traffic:C.secret)
+  (before after:CS.connection_state) (response:ST.server_response)
+  (kind:ST.local_event_kind) (msg:M.handshake_msg)
+  (payload raw_sent raw_received network application:B.bytes)
+  : Lemma
+      (requires 16640 <= limit /\ realizes limit alg sequence f /\
+        before.CS.cs_model.CS.model_record.CS.record_write ==
+          traffic_state epoch alg sequence traffic /\
+        not (CS.network_message_is_cleartext CL.Sent (M.TlsHandshake msg)) /\
+        ST.legal_local_response before after response kind payload
+          (CS.ConnNetworkEvent { CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg })
+          raw_sent raw_received network application)
+      (ensures ST.response_network_out response network ==
+        E.to_bytes (f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic)))
 
 let handshake_traffic (role:CS.endpoint_role) (material:D.material) : C.secret =
   E.decode (match role with

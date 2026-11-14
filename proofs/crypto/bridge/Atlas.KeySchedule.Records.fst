@@ -21,11 +21,14 @@ module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module Ser = TLS13.Impl.Serializer
 module Reveal = TLS13.Wire.Spec.RevealDecode
+module WireRecord = TLS13.Wire.Spec.Reveal.Record
 module ID = FStar.IndefiniteDescription
 module CS = TLS13.Spec.StateMachine
 module KM = TLS13.Spec.StateMachine.KeyMaterial
 module Reachable = Atlas.KeySchedule.Reachable
 module D = Atlas.KeySchedule.Derivations
+module ST = TLS13.Impl.Server.Types
+module CL = TLS13.ConnectionLog
 
 #set-options "--z3rlimit 10 --fuel 2 --ifuel 1"
 
@@ -71,6 +74,46 @@ let serialized_correspondence epoch alg sequence traffic msg raw =
   Seq.lemma_eq_elim (Canon.record_header_aad raw)
     (Canon.application_data_record_header (B.length (W.serialize_handshake msg) + 17));
   Reveal.lemma_serialize_tls_message_handshake msg
+
+let sealed_serialized state msg raw =
+  let ciphertext = ID.indefinite_description_ghost B.bytes
+    (fun ciphertext ->
+      W.parse_record raw == Some (T.Application_data, ciphertext, B.length raw) /\
+      R.seal state (Canon.record_header_aad raw)
+        { R.content_type=T.Application_data;
+          R.fragment=Canon.sent_tls_inner_plaintext_fragment (M.TlsHandshake msg) } ==
+        Some (ciphertext, R.next_seq state)) in
+  W.lemma_parse_record_serializes raw;
+  W.lemma_parse_record_fragment_bound raw;
+  Seq.lemma_eq_intro (Seq.slice raw 0 (B.length raw)) raw;
+  Seq.lemma_eq_elim (W.serialize_record T.Application_data ciphertext)
+    (Seq.slice raw 0 (B.length raw));
+  Reveal.lemma_serialize_tls_message_handshake msg;
+  WireRecord.lemma_serialize_plaintext_reveal
+    { M.content_type=T.Handshake; M.fragment=W.serialize_handshake msg };
+  (match state.R.key, state.R.static_iv with
+   | Some key, Some iv ->
+     assert (B.length ciphertext == B.length (W.serialize_handshake msg) + 17)
+   | _, _ -> assert False);
+  WireRecord.lemma_application_data_record_aad ciphertext;
+  assert (Seq.equal (Canon.record_header_aad raw)
+    (Canon.application_data_record_header (B.length (W.serialize_handshake msg) + 17)))
+
+let sealed_correspondence epoch alg sequence traffic msg raw =
+  sealed_serialized (traffic_state epoch alg sequence traffic) msg raw;
+  serialized_correspondence epoch alg sequence traffic msg raw
+
+let server_response limit f epoch alg sequence traffic before after response kind msg
+    payload raw_sent raw_received network application =
+  assert (Canon.sent_event_seal_projection before.CS.cs_model
+    (CS.ConnNetworkEvent { CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg })
+    raw_sent);
+  assert (Canon.sent_single_protected_message_seal_from
+    (traffic_state epoch alg sequence traffic) (M.TlsHandshake msg) raw_sent);
+  sealed_serialized (traffic_state epoch alg sequence traffic) msg raw_sent;
+  serialized_correspondence epoch alg sequence traffic msg raw_sent;
+  correspondence limit alg sequence f (W.serialize_handshake msg) traffic;
+  Seq.lemma_eq_elim (ST.response_network_out response network) raw_sent
 
 private let installed (alg:C.aead_alg) (traffic:C.secret) (state:R.direction_state)
   : Lemma
