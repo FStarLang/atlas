@@ -23,3 +23,16 @@ val independent_expectation (n m:nat)
   : Lemma
       (D.expect (independent n m) (fun pair -> left (fst pair) *. right (snd pair)) ==
         D.expect (sample n) left *. D.expect (sample m) right)
+
+let attempt (n:nat) (failure:D.weight) : D.dist (option (B.bytes_of_len n)) =
+  D.Weighted failure (D.Return None) (D.map (fun bytes -> Some bytes) (sample n))
+
+val attempt_normalized (n:nat) (failure:D.weight)
+  : Lemma (D.mass (attempt n failure) == 1.0R)
+
+val failure_probability (n:nat) (failure:D.weight)
+  : Lemma (D.probability (attempt n failure) (fun result -> None? result) == D.weight_value failure)
+
+val success_point (n:nat) (failure:D.weight) (target:B.bytes_of_len n)
+  : Lemma (D.probability (attempt n failure) (fun result -> result = Some target) ==
+      (1.0R -. D.weight_value failure) *. W.point_mass (8*n))

@@ -40,3 +40,20 @@ let independent_expectation n m left right =
     (fun x -> D.expect (continuation x) test)
     (fun x -> D.expect (sample m) right *. left x);
   D.expect_scale (sample n) (D.expect (sample m) right) left
+
+let attempt_normalized n failure =
+  normalized n;
+  D.expect_map (sample n) (fun bytes -> Some bytes) (fun _ -> 1.0R)
+
+let failure_probability n failure =
+  let test = D.indicator (fun result -> None? result) in
+  D.expect_map (sample n) (fun bytes -> Some bytes) test;
+  D.expect_ext (sample n) (fun bytes -> test (Some bytes)) (fun _ -> 0.0R);
+  D.expect_scale (sample n) 0.0R (fun _ -> 1.0R)
+
+let success_point n failure target =
+  let test = D.indicator (fun result -> result = Some target) in
+  D.expect_map (sample n) (fun bytes -> Some bytes) test;
+  D.expect_ext (sample n) (fun bytes -> test (Some bytes))
+    (D.indicator (fun bytes -> bytes = target));
+  uniform_point n target
