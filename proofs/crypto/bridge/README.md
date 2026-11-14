@@ -31,7 +31,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.EntropyPartition` | A uniform buffer partitions into independent uniform slices. Covers the server's actual 128-byte material layout, preserves RNG failure in the expectation equation, and gives exact probability `2^-256` for any particular 32-byte server random, including the HRR sentinel. |
-| `Atlas.KeySchedule.RandomTrace` | A normalized ideal per-call trace step, with failure policy depending only on call sizes and success flags. Uses the event type of the separately verified erased RNG logger; does not assert that the actual RNG satisfies the ideal law. |
+| `Atlas.KeySchedule.RandomTrace` | An explicit conditional per-call entropy contract and its composition over bounded adaptive call traces. Proves expectation equivalence and normalization, including failure and stopping. Does not assert that the OS RNG satisfies the contract or that endpoint execution already matches the trace interpreter. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
 | `Atlas.KeySchedule.DH` | Instantiates the structured Core's total DH interface with encoded X25519 seeds and shares. The completion agrees exactly on honest generated peers; equal public shares preserve the shared secret even when raw private seeds differ. |
 | `Atlas.KeySchedule.DHExecution` | The actual two-`Generate`/`Combine` Core program has exactly the independent raw-seed distribution, including its final state. It installs the honest shared key and its direct log row, even if the second public share overwrites the first exponent. |
@@ -68,8 +68,19 @@ exactly one event to a linearly owned ghost log. Successful events retain
 the actual bytes; failed events retain the failure marker while the contract
 still returns ownership of the actual output buffer. The logger itself
 depends on no SSProve probability model. It is not yet threaded through the
-endpoint drivers: logging alone neither proves independence nor supplies
-the missing per-call probabilistic external contract.
+endpoint drivers: logging alone does not prove independence.
+
+`RandomTrace.per_call` states the external conditional law for one RNG call
+given its complete prior entropy history. Successful bytes are uniform and
+fresh; the failure policy sees only prior call widths and success flags.
+`run_refines` derives full trace expectation equivalence for any bounded
+adaptive call controller from this per-call law, rather than assuming
+whole-execution equivalence. The controller can inspect bytes, stop early,
+or continue after failure; `run_normalized` retains all probability mass.
+Fuel exhaustion returns the current trace, not a successful TLS outcome.
+Connecting actual endpoint control flow and observations to this interpreter,
+and identifying its source with the OS primitive under that external law,
+remain separate obligations.
 
 The acceptance proof is exposed by
 `TLS13.Crypto.Spec.lemma_x25519_shared_accepts`. The underlying
