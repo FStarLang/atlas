@@ -97,8 +97,15 @@ startup/unchanged-log classification, while no-op and external-payload choices
 leave the log untouched. `driver_handshake_step_traced` and
 `top_driver_process_one_local_action_traced` retain this relation through
 certificate validation and CertificateVerify processing, including failed
-authentication attempts. The recursive client handshake still needs the
-shared-log connection.
+authentication attempts. `driver_handshake_traced` carries the same log
+through the actual recursive handshake, including network progress, pending
+handshake draining, and every return. `Client.RandomTrace` proves the
+composition bound: at most four calls per unit of outer fuel, each of width
+32 or 96. Any failed RNG event entails `DriverWorkflowStepFailed`; unlike
+the server, a failed client draw need not be the last event because startup
+attempts all its draws. The legacy handshake wraps this same implementation
+with an erased log. Whole-run stored-start provenance and the outer TCP
+connection wrapper remain separate obligations.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns

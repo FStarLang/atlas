@@ -49,6 +49,7 @@ module BN = TLS13.Impl.Client.Driver.BufferedNetwork
 module HLocal = TLS13.Impl.Handle.Local
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module RTrace = TLS13.Impl.Client.RandomTrace
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -661,6 +662,22 @@ let ready_action_trace
       result.ready_local_action.CT.next_local_kind result.ready_local_resp final_history
   else
     final_history == history
+
+let ready_action_trace_bounds
+  (history:RT.trace) (before after:CS.connection_state)
+  (result:ready_local_action_result) (final_history:RT.trace)
+  : Lemma
+      (requires ready_action_trace history before after result final_history)
+      (ensures RTrace.bounded_trace 1
+        (result.ready_local_processed &&
+         result.ready_local_resp.CT.status = CT.IllegalTransition)
+        history final_history)
+=
+  if result.ready_local_processed then
+    RTrace.local history final_history before after
+      result.ready_local_action.CT.next_local_kind result.ready_local_resp
+  else
+    RTrace.empty 1 false history
 
 fn process_ready_internal_local_action_once_traced
   (#log:GR.ref RT.trace)
@@ -1868,7 +1885,8 @@ fn top_driver_process_one_local_action
   result
 }
 
-fn rec driver_handshake
+fn rec driver_handshake_traced
+  (#log:GR.ref RT.trace)
   (d:top_driver)
   (empty_payload:array U8.t)
   (buffered_len:SZ.t)
@@ -1888,6 +1906,7 @@ fn rec driver_handshake
   (local_fuel:SZ.t)
   (fuel:SZ.t)
   requires top_driver_exactly d 'st0 'buffered buffered_len **
+           GR.pts_to log 'history **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out 'old_network_out **
            pts_to auth_leaf_der 'old_auth_leaf_der **
@@ -1909,8 +1928,12 @@ fn rec driver_handshake
                  B.length 'old_app_out == SZ.v app_out_len /\
                  L.max_record_fragment_len <= SZ.v app_out_len)
   returns result: driver_workflow_result
-  ensures exists* st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
+  ensures exists* st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes final_history.
            top_driver_exactly d st1 buffered_after result.driver_workflow_rx_len **
+           GR.pts_to log final_history **
+           pure (RTrace.bounded_trace (SZ.v fuel)
+             (result.driver_workflow_status = DriverWorkflowStepFailed)
+             'history final_history) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to auth_leaf_der auth_leaf_der_bytes **
@@ -1934,6 +1957,8 @@ fn rec driver_handshake
                   CS.protected_handshake_buffer_empty st1.CS.cs_model))
   decreases (SZ.v fuel)
 {
+  RTrace.empty (SZ.v fuel) false 'history;
+  RTrace.empty (SZ.v fuel) true 'history;
   let no_op_resp = {
     CT.network_out_len = 0sz;
     CT.app_out_len = 0sz;
@@ -2021,7 +2046,8 @@ fn rec driver_handshake
         })
       } else {
         let local =
-          top_driver_process_one_local_action
+          top_driver_process_one_local_action_traced
+            #log
             d
             empty_payload
             network_out
@@ -2045,6 +2071,12 @@ fn rec driver_handshake
                   pts_to auth_cv_input auth_cv_input_local **
                   pts_to auth_signature auth_signature_local **
                   pts_to app_out app_out_local);
+        with local_history. assert (GR.pts_to log local_history);
+        ready_action_trace_bounds 'history st_snapshot st_local local local_history;
+        RTrace.weaken 1 (SZ.v fuel)
+          (local.ready_local_processed &&
+           local.ready_local_resp.CT.status = CT.IllegalTransition)
+          true 'history local_history;
         assert (pure (st_local.CS.cs_model.CS.model_config ==
           st_snapshot.CS.cs_model.CS.model_config));
         assert (pure (st_local.CS.cs_model.CS.model_config ==
@@ -2103,7 +2135,8 @@ fn rec driver_handshake
               CT.client_end_to_end_invariant st_drained));
             let next_fuel = SZ.sub fuel 1sz;
             assert (pure (SZ.v next_fuel < SZ.v fuel));
-            driver_handshake
+            let result = driver_handshake_traced
+              #log
               d
               empty_payload
               buffered_len
@@ -2121,7 +2154,12 @@ fn rec driver_handshake
               app_out
               app_out_len
               local_fuel
-              next_fuel
+              next_fuel;
+            with final_history. assert (GR.pts_to log final_history);
+            RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
+              (result.driver_workflow_status = DriverWorkflowStepFailed)
+              'history local_history final_history;
+            result
           } else {
             ({
               driver_workflow_status = DriverWorkflowStepFailed;
@@ -2134,6 +2172,7 @@ fn rec driver_handshake
             })
           }
         } else {
+          RTrace.weaken 1 (SZ.v fuel) false false 'history local_history;
           let still_ready = local.ready_local_action.CT.next_local_ready;
           if still_ready {
             ({
@@ -2168,7 +2207,8 @@ fn rec driver_handshake
               BS.DriveYield network_result consumed output fuel_left -> {
                 let next_fuel = SZ.sub fuel 1sz;
                 assert (pure (SZ.v next_fuel < SZ.v fuel));
-                driver_handshake
+                let result = driver_handshake_traced
+                  #log
                   d
                   empty_payload
                   network.BN.completed_drive_pending_len
@@ -2186,12 +2226,18 @@ fn rec driver_handshake
                   app_out
                   app_out_len
                   local_fuel
-                  next_fuel
+                  next_fuel;
+                with final_history. assert (GR.pts_to log final_history);
+                RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
+                  (result.driver_workflow_status = DriverWorkflowStepFailed)
+                  'history local_history final_history;
+                result
               }
               BS.DriveProgress network_result consumed fuel_left -> {
                 let next_fuel = SZ.sub fuel 1sz;
                 assert (pure (SZ.v next_fuel < SZ.v fuel));
-                driver_handshake
+                let result = driver_handshake_traced
+                  #log
                   d
                   empty_payload
                   network.BN.completed_drive_pending_len
@@ -2209,7 +2255,12 @@ fn rec driver_handshake
                   app_out
                   app_out_len
                   local_fuel
-                  next_fuel
+                  next_fuel;
+                with final_history. assert (GR.pts_to log final_history);
+                RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
+                  (result.driver_workflow_status = DriverWorkflowStepFailed)
+                  'history local_history final_history;
+                result
               }
               BS.DriveReject network_result status fuel_left -> {
                 ({
@@ -2266,4 +2317,80 @@ fn rec driver_handshake
       }
     }
   }
+}
+
+fn driver_handshake
+  (d:top_driver)
+  (empty_payload:array U8.t)
+  (buffered_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (auth_leaf_der:array U8.t)
+  (auth_leaf_der_len:SZ.t)
+  (auth_payload:array U8.t)
+  (auth_cv_input:array U8.t)
+  (auth_cv_input_len:SZ.t)
+  (auth_signature:array U8.t)
+  (auth_signature_len:SZ.t)
+  (certificate_public_key_len:SZ.t)
+  (server_finished_payload_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  (local_fuel:SZ.t)
+  (fuel:SZ.t)
+  requires top_driver_exactly d 'st0 'buffered buffered_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to auth_leaf_der 'old_auth_leaf_der **
+           pts_to auth_payload 'old_auth_payload **
+           pts_to auth_cv_input 'old_auth_cv_input **
+           pts_to auth_signature 'old_auth_signature **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'empty_payload_bytes == 0 /\
+                 B.length 'buffered == SZ.v buffered_len /\
+                 B.length 'old_network_out == SZ.v network_out_len /\
+                 B.length 'old_auth_leaf_der == SZ.v auth_leaf_der_len /\
+                 B.length 'old_auth_payload == SZ.v certificate_public_key_len /\
+                 B.length 'old_auth_cv_input == SZ.v auth_cv_input_len /\
+                 B.length 'old_auth_signature == SZ.v auth_signature_len /\
+                 Bounds.max_handshake_flight_len <= SZ.v auth_leaf_der_len /\
+                 SZ.v certificate_public_key_len <= Bounds.max_public_key_len /\
+                 Bounds.max_certificate_verify_input_len <= SZ.v auth_cv_input_len /\
+                 L.max_signature_len <= SZ.v auth_signature_len /\
+                 B.length 'old_app_out == SZ.v app_out_len /\
+                 L.max_record_fragment_len <= SZ.v app_out_len)
+  returns result: driver_workflow_result
+  ensures exists* st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
+           top_driver_exactly d st1 buffered_after result.driver_workflow_rx_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out network_out_bytes **
+           pts_to auth_leaf_der auth_leaf_der_bytes **
+           pts_to auth_payload auth_payload_bytes **
+           pts_to auth_cv_input auth_cv_input_bytes **
+           pts_to auth_signature auth_signature_bytes **
+           pts_to app_out app_out_bytes **
+           pure (B.length auth_leaf_der_bytes == SZ.v auth_leaf_der_len /\
+                 B.length auth_payload_bytes == SZ.v certificate_public_key_len /\
+                 B.length auth_cv_input_bytes == SZ.v auth_cv_input_len /\
+                 B.length auth_signature_bytes == SZ.v auth_signature_len /\
+                 B.length buffered_after == SZ.v result.driver_workflow_rx_len /\
+                 B.length network_out_bytes == SZ.v network_out_len /\
+                 B.length app_out_bytes == SZ.v app_out_len /\
+                 st1.CS.cs_model.CS.model_config ==
+                   'st0.CS.cs_model.CS.model_config /\
+                 (CT.client_end_to_end_invariant 'st0 ==>
+                  CT.client_end_to_end_invariant st1) /\
+                 (result.driver_workflow_status == DriverWorkflowOk ==>
+                  st1.CS.cs_model.CS.model_control == CS.ControlApplicationData /\
+                  CS.protected_handshake_buffer_empty st1.CS.cs_model))
+{
+  let log = GR.alloc #RT.trace [];
+  let result = driver_handshake_traced #log d empty_payload buffered_len
+    network_out network_out_len auth_leaf_der auth_leaf_der_len auth_payload
+    auth_cv_input auth_cv_input_len auth_signature auth_signature_len
+    certificate_public_key_len server_finished_payload_len app_out app_out_len
+    local_fuel fuel;
+  with final_history. assert (GR.pts_to log final_history);
+  GR.free log;
+  result
 }
