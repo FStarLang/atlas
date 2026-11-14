@@ -8,6 +8,7 @@ open Pulse.Lib.Array.PtsTo
 module B = TLS13.Bytes
 module BC = TLS13.Impl.Server.Driver.BufferedChannel
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module BR = TLS13.Impl.Server.Driver.BufferedReceive
 module BS = TLS13.Impl.Server.Driver.BufferedSend
 module BT = Common.BufferedTCP
@@ -260,7 +261,8 @@ fn run
         DS.driver_app_out_capacity;
     with st1 empty_payload1 network_out1 app_out1.
       assert (
-        DS.buffered_driver_exactly
+        Interrupted.after_write
+          (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
           (DS.top_server_as_buffered d concrete_channel)
           st1 certificate_chain credential_identity
           (BT.pending model) concrete_buffered_len **
@@ -273,6 +275,26 @@ fn run
         pts_to
           (V.vec_to_array d.top_server_driver_app_out)
           app_out1);
+    V.to_vec_pts_to d.top_server_driver_empty_payload;
+    V.to_vec_pts_to d.top_server_driver_network_out;
+    V.to_vec_pts_to d.top_server_driver_app_out;
+    fold (DS.top_server_driver_buffers d);
+    let complete = SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len;
+    if not complete {
+      Interrupted.reindex (DS.top_server_as_buffered d concrete_channel)
+        (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len) false;
+      unfold (Interrupted.after_write false (DS.top_server_as_buffered d concrete_channel)
+        st1 certificate_chain credential_identity (BT.pending model) concrete_buffered_len);
+      Interrupted.package_top d concrete_channel;
+      Interrupted.open_top_interrupted d;
+      Interrupted.close d;
+      with received1 sent1.
+        assert (DS.top_server_driver_io_history_snapshot d received1 sent1);
+      unfold (DS.top_server_driver_io_history_snapshot d received1 sent1);
+      return BufferedCloseFailed;
+    };
+    Interrupted.resume (DS.top_server_as_buffered d concrete_channel)
+      (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
     unfold (DS.buffered_driver_exactly
       (DS.top_server_as_buffered d concrete_channel)
       st1 certificate_chain credential_identity
@@ -292,10 +314,6 @@ fn run
       st1 certificate_chain credential_identity
       (BT.pending model1) concrete_buffered_len
       model1 received1 committed1 sent1);
-    V.to_vec_pts_to d.top_server_driver_empty_payload;
-    V.to_vec_pts_to d.top_server_driver_network_out;
-    V.to_vec_pts_to d.top_server_driver_app_out;
-    fold (DS.top_server_driver_buffers d);
     fold (DS.top_server_driver_connected_indexed
       d st1 certificate_chain credential_identity
       received1 sent1 concrete_channel model1

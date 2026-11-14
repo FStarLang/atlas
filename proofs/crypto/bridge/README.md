@@ -101,6 +101,9 @@ the interrupted ownership and complete entropy/signing trace to its caller.
 `BufferedAcceptTransportFailed`; normal branches retain their existing
 behavior. Both wrappers and the interrupted-ownership implementation verify,
 and the bridge build explicitly includes the accept implementation.
+`BufferedClose` also stops immediately on an incomplete close-notify write,
+closes the interrupted transport, and reports `BufferedCloseFailed` rather
+than entering the peer-wait loop. Its complete implementation verifies.
 The raw-driver writers and server application workflows remain pending.
 
 From the Atlas root, after `./setup.sh`:
