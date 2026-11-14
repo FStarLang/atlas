@@ -32,6 +32,12 @@ val received_client (raw:B.bytes) (ch:CH.clientHello)
       (requires CS.received_cleartext_tls_message_raw (M.TlsHandshake (M.ClientHello ch)) raw)
       (ensures parseback (M.ClientHello ch))
 
+val supported_server (sh:SH.serverHello) (share:C.x25519_public)
+  : Lemma
+      (requires T.server_mode sh == Some (Check.WithoutPSK TLS.Types.SHA256) /\
+        CS.server_hello_kex sh == Some (| C.KexX25519, share |))
+      (ensures parseback (M.ServerHello sh))
+
 val hello_prefix (ch:CH.clientHello) (sh:SH.serverHello) (tail:B.bytes)
   : Lemma
       (requires parseback (M.ClientHello ch) /\ parseback (M.ServerHello sh))
@@ -54,7 +60,7 @@ val compatible (limit:nat) (parse:Check.transcript{T.agrees limit parse})
   (hello:B.bytes{B.length hello <= limit}) (finished:B.bytes{B.length finished <= limit})
   : Lemma
       (requires hs.hs_client_hello == Some ch /\ hs.hs_server_hello == Some sh /\
-        parseback (M.ClientHello ch) /\ parseback (M.ServerHello sh) /\
+        parseback (M.ClientHello ch) /\
         Corr.transcript_checkpoint_bytes Id.TH_SH hs == Some hello /\
         Corr.transcript_checkpoint_bytes Id.TH_SF hs == Some finished /\
         T.server_mode sh == Some (Check.WithoutPSK TLS.Types.SHA256) /\

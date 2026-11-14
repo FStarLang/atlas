@@ -39,7 +39,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.NoPSKExecution` | Constructs the nine-query no-PSK schedule, derives readiness from the honest DH execution, proves all nine key/log rows and their parent/transcript layout, and establishes acceptance by the mode/share checks for compatible transcripts. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
-| `Atlas.KeySchedule.Checkpoints` | Accepted hello parses give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
+| `Atlas.KeySchedule.Checkpoints` | Accepted ClientHello parsing and supported ServerHello mode/share give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -99,10 +99,13 @@ structured model's frontend checks.
 messages, checkpoint definitions, accepted hello parses, and the selected
 mode/shares. It uses prefix stability of the actual wire parser, including
 trailing encrypted-handshake messages. The state-machine receive predicate
-provides parseback directly for ClientHello; for ServerHello, the caller must
-retain the actual parser's success fact rather than infer it from the weaker
-raw-message predicate. The no-PSK mode premise still comes from the canonical
-ServerHello producer.
+provides parseback directly for ClientHello. For ServerHello,
+`supported_server` derives parseback from the supported no-PSK/SHA-256 mode
+and selected X25519 share, using the generated codec's round trip and the
+actual parser's representability check. `compatible` therefore needs no
+separate ServerHello parse-success premise. This does not strengthen the
+weaker raw-message predicate; the no-PSK mode premise still comes from the
+canonical ServerHello producer.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.

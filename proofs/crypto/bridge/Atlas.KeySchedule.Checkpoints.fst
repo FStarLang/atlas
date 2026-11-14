@@ -10,6 +10,12 @@ module Seq = FStar.Seq
 module SP = FStar.Seq.Properties
 module T = Atlas.KeySchedule.Transcript
 module Encoding = Atlas.KeySchedule.Encoding
+module Sem = TLS13.Wire.Semantics
+module SH = TLS13.Wire.Generated.ServerHello
+module SHB = TLS13.Wire.Generated.ServerHello_body
+module G = TLS13.Wire.Generated.Handshake
+module R = TLS13.Wire.Spec.Reveal.Handshake
+module LP = LowParse.Spec
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -27,6 +33,21 @@ let received_client raw ch =
     W.parse_record_wire raw == Some (TLS13.Types.Handshake,fragment,B.length raw) /\
     W.parse_tls_message TLS13.Types.Handshake fragment == Some (M.TlsHandshake (M.ClientHello ch))
   with (parsed fragment (M.ClientHello ch))
+
+let supported_server sh share =
+  W.lemma_serverHello_representable sh;
+  assert (Some? (Sem.serverHello_kex_share sh));
+  match sh.SH.body with
+  | SHB.HelloRetryRequest _ -> ()
+  | SHB.ServerHello_body_false body ->
+    assert (W.serverHello_representable sh);
+    W.lemma_synth_handshake_msg_server_hello_sh sh body;
+    R.lemma_serialize_handshake_server_hello sh;
+    let wire = W.serialize_handshake (M.ServerHello sh) in
+    Seq.lemma_eq_elim wire (LP.serialize G.handshake_serializer (G.Body_server_hello sh));
+    LP.parse_serialize G.handshake_serializer (G.Body_server_hello sh);
+    R.lemma_ptm_handshake_some wire (G.Body_server_hello sh) (M.ServerHello sh);
+    parsed wire (M.ServerHello sh)
 
 let hello_prefix ch sh tail =
   let first = W.serialize_handshake (M.ClientHello ch) in
@@ -72,6 +93,7 @@ let checkpoint_hellos hs ch sh hello finished =
             iota; zeta]; FStar.Tactics.smt ())
 
 let compatible limit parse hs ch sh client server hello finished =
+  supported_server sh server;
   checkpoint_hellos hs ch sh hello finished;
   Encoding.bytes_inverse hello;
   Encoding.bytes_inverse finished
