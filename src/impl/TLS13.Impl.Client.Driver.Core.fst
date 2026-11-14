@@ -998,7 +998,8 @@ let lemma_ready_local_action_progress
   else
     assert (EC.client_progress_preorder #CTypes.client_local_event st0 st1)
 
-fn driver_handshake_step
+fn driver_handshake_step_traced
+  (#log:GR.ref RT.trace)
   (d:top_driver)
   (empty_payload:array U8.t)
   (network_out:array U8.t)
@@ -1008,6 +1009,7 @@ fn driver_handshake_step
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires top_driver_exactly d 'st0 'buffered 'pending_len **
+           GR.pts_to log 'history **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out 'old_network_out **
            pts_to app_out 'old_app_out **
@@ -1015,8 +1017,10 @@ fn driver_handshake_step
                  B.length 'old_network_out == SZ.v network_out_len /\
                  B.length 'old_app_out == SZ.v app_out_len)
   returns result: ready_local_action_result
-  ensures exists* st1 network_out_bytes app_out_bytes.
+  ensures exists* st1 network_out_bytes app_out_bytes final_history.
            top_driver_exactly d st1 'buffered 'pending_len **
+           GR.pts_to log final_history **
+           pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to app_out app_out_bytes **
@@ -1049,7 +1053,8 @@ fn driver_handshake_step
                  (result.ready_local_processed == false ==> st1 == 'st0))
 {
   let result =
-    process_ready_internal_local_action_once
+    process_ready_internal_local_action_once_traced
+      #log
       d
       empty_payload
       network_out
@@ -1072,6 +1077,57 @@ fn driver_handshake_step
     app_out_bytes;
   assert (pure (st1.CS.cs_model.CS.model_config ==
     'st0.CS.cs_model.CS.model_config));
+  result
+}
+
+fn driver_handshake_step
+  (d:top_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (certificate_public_key_len:SZ.t)
+  (server_finished_payload_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires top_driver_exactly d 'st0 'buffered 'pending_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'empty_payload_bytes == 0 /\
+                 B.length 'old_network_out == SZ.v network_out_len /\
+                 B.length 'old_app_out == SZ.v app_out_len)
+  returns result: ready_local_action_result
+  ensures exists* st1 network_out_bytes app_out_bytes.
+           top_driver_exactly d st1 'buffered 'pending_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out network_out_bytes **
+           pts_to app_out app_out_bytes **
+           pure (B.length network_out_bytes == SZ.v network_out_len /\
+                 B.length app_out_bytes == SZ.v app_out_len /\
+                 C.next_local_action_sound
+                   'st0 network_out_len certificate_public_key_len
+                   server_finished_payload_len result.ready_local_action /\
+                 (result.ready_local_processed ==>
+                  result.ready_local_action.CT.next_local_ready == true /\
+                  CT.local_event_end_to_end_correct 'st0 st1
+                    result.ready_local_resp result.ready_local_action.CT.next_local_kind
+                    (Ghost.reveal 'empty_payload_bytes) network_out_bytes app_out_bytes /\
+                  (result.ready_local_resp.CT.status == CT.StepOk ==>
+                   SZ.v result.ready_local_written <=
+                   SZ.v result.ready_local_resp.CT.network_out_len) /\
+                  True) /\
+                 (result.ready_local_processed \/
+                  result.ready_local_written == 0sz) /\
+                 st1.CS.cs_model.CS.model_config ==
+                   'st0.CS.cs_model.CS.model_config /\
+                 (result.ready_local_processed == false ==> st1 == 'st0))
+{
+  let log = GR.alloc #RT.trace [];
+  let result = driver_handshake_step_traced #log d empty_payload
+    network_out network_out_len certificate_public_key_len
+    server_finished_payload_len app_out app_out_len;
+  with final_history. assert (GR.pts_to log final_history);
+  GR.free log;
   result
 }
 
@@ -1260,7 +1316,8 @@ fn driver_progress_buffered_network_step
   result
 }
 
-fn top_driver_process_one_local_action
+fn top_driver_process_one_local_action_traced
+  (#log:GR.ref RT.trace)
   (d:top_driver)
   (empty_payload:array U8.t)
   (network_out:array U8.t)
@@ -1277,6 +1334,7 @@ fn top_driver_process_one_local_action
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires top_driver_exactly d 'st0 'buffered 'pending_len **
+           GR.pts_to log 'history **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out 'old_network_out **
            pts_to auth_leaf_der 'old_auth_leaf_der **
@@ -1296,8 +1354,10 @@ fn top_driver_process_one_local_action
                  L.max_signature_len <= SZ.v auth_signature_len /\
                  B.length 'old_app_out == SZ.v app_out_len)
   returns result: ready_local_action_result
-  ensures exists* st1 network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
+  ensures exists* st1 network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes final_history.
            top_driver_exactly d st1 'buffered 'pending_len **
+           GR.pts_to log final_history **
+           pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to auth_leaf_der auth_leaf_der_bytes **
@@ -1323,7 +1383,8 @@ fn top_driver_process_one_local_action
                    TChannel.application_log 'st0)
 {
   let step =
-    driver_handshake_step
+    driver_handshake_step_traced
+      #log
       d
       empty_payload
       network_out
@@ -1337,6 +1398,7 @@ fn top_driver_process_one_local_action
             pts_to empty_payload 'empty_payload_bytes **
             pts_to network_out network_out_bytes **
             pts_to app_out app_out_bytes);
+  with step_history. assert (GR.pts_to log step_history);
   unfold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
   assert (pure (B.length network_out_bytes == SZ.v network_out_len));
   assert (pure (B.length app_out_bytes == SZ.v app_out_len));
@@ -1366,6 +1428,8 @@ fn top_driver_process_one_local_action
     fold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
     step
   } else {
+    assert (pure (step_history == 'history));
+    rewrite (GR.pts_to log step_history) as (GR.pts_to log 'history);
     assert (pure (step.ready_local_written == 0sz));
     assert (pure (st1 == 'st0));
     let ready = step.ready_local_action.CT.next_local_ready;
@@ -1437,7 +1501,8 @@ fn top_driver_process_one_local_action
                 (Ghost.reveal 'buffered)
                 (Ghost.reveal 'pending_len));
             let write_result =
-              BN.process_local_event
+              BN.process_local_event_traced
+                #log
                 (top_driver_as_buffered d)
                 CT.LocalValidateCertificate
                 auth_payload_prefix
@@ -1455,6 +1520,9 @@ fn top_driver_process_one_local_action
                       pts_to auth_payload_prefix auth_payload_prefix_bytes **
                       pts_to network_out network_out_bytes2 **
                       pts_to app_out app_out_bytes2);
+            unfold (HLocal.traced_local_event log 'history st1 st2
+              CT.LocalValidateCertificate write_result.local_write_resp);
+            with final_history. assert (GR.pts_to log final_history);
             rewrite
               (top_buffered_driver_exactly
                 (top_driver_as_buffered d)
@@ -1642,7 +1710,8 @@ fn top_driver_process_one_local_action
                 (Ghost.reveal 'buffered)
                 (Ghost.reveal 'pending_len));
             let write_result =
-              BN.process_local_event
+              BN.process_local_event_traced
+                #log
                 (top_driver_as_buffered d)
                 CT.LocalVerifyCertificateSignature
                 empty_payload
@@ -1660,6 +1729,9 @@ fn top_driver_process_one_local_action
                       pts_to empty_payload 'empty_payload_bytes **
                       pts_to network_out network_out_bytes2 **
                       pts_to app_out app_out_bytes2);
+            unfold (HLocal.traced_local_event log 'history st1 st2
+              CT.LocalVerifyCertificateSignature write_result.local_write_resp);
+            with final_history. assert (GR.pts_to log final_history);
             rewrite
               (top_buffered_driver_exactly
                 (top_driver_as_buffered d)
@@ -1723,6 +1795,77 @@ fn top_driver_process_one_local_action
       step
     }
   }
+}
+
+fn top_driver_process_one_local_action
+  (d:top_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (auth_leaf_der:array U8.t)
+  (auth_leaf_der_len:SZ.t)
+  (auth_payload:array U8.t)
+  (certificate_public_key_len:SZ.t)
+  (auth_cv_input:array U8.t)
+  (auth_cv_input_len:SZ.t)
+  (auth_signature:array U8.t)
+  (auth_signature_len:SZ.t)
+  (server_finished_payload_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires top_driver_exactly d 'st0 'buffered 'pending_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to auth_leaf_der 'old_auth_leaf_der **
+           pts_to auth_payload 'old_auth_payload **
+           pts_to auth_cv_input 'old_auth_cv_input **
+           pts_to auth_signature 'old_auth_signature **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'empty_payload_bytes == 0 /\
+                 B.length 'old_network_out == SZ.v network_out_len /\
+                 B.length 'old_auth_leaf_der == SZ.v auth_leaf_der_len /\
+                 B.length 'old_auth_payload == SZ.v certificate_public_key_len /\
+                 B.length 'old_auth_cv_input == SZ.v auth_cv_input_len /\
+                 B.length 'old_auth_signature == SZ.v auth_signature_len /\
+                 Bounds.max_handshake_flight_len <= SZ.v auth_leaf_der_len /\
+                 SZ.v certificate_public_key_len <= Bounds.max_public_key_len /\
+                 Bounds.max_certificate_verify_input_len <= SZ.v auth_cv_input_len /\
+                 L.max_signature_len <= SZ.v auth_signature_len /\
+                 B.length 'old_app_out == SZ.v app_out_len)
+  returns result: ready_local_action_result
+  ensures exists* st1 network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
+           top_driver_exactly d st1 'buffered 'pending_len **
+           pts_to empty_payload 'empty_payload_bytes **
+           pts_to network_out network_out_bytes **
+           pts_to auth_leaf_der auth_leaf_der_bytes **
+           pts_to auth_payload auth_payload_bytes **
+           pts_to auth_cv_input auth_cv_input_bytes **
+           pts_to auth_signature auth_signature_bytes **
+           pts_to app_out app_out_bytes **
+           pure (B.length network_out_bytes == SZ.v network_out_len /\
+                 B.length auth_leaf_der_bytes == SZ.v auth_leaf_der_len /\
+                 B.length auth_payload_bytes == SZ.v certificate_public_key_len /\
+                 B.length auth_cv_input_bytes == SZ.v auth_cv_input_len /\
+                 B.length auth_signature_bytes == SZ.v auth_signature_len /\
+                 B.length app_out_bytes == SZ.v app_out_len /\
+                 st1.CS.cs_model.CS.model_config ==
+                   'st0.CS.cs_model.CS.model_config /\
+                 (result.ready_local_processed \/
+                  result.ready_local_written == 0sz) /\
+                 (result.ready_local_processed ==>
+                  (CT.client_end_to_end_invariant 'st0 ==>
+                   CT.client_end_to_end_invariant st1)) /\
+                 (result.ready_local_processed == false ==> st1 == 'st0) /\
+                 TChannel.application_log st1 == TChannel.application_log 'st0)
+{
+  let log = GR.alloc #RT.trace [];
+  let result = top_driver_process_one_local_action_traced #log d empty_payload
+    network_out network_out_len auth_leaf_der auth_leaf_der_len
+    auth_payload certificate_public_key_len auth_cv_input auth_cv_input_len
+    auth_signature auth_signature_len server_finished_payload_len app_out app_out_len;
+  with final_history. assert (GR.pts_to log final_history);
+  GR.free log;
+  result
 }
 
 fn rec driver_handshake

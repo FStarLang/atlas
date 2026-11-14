@@ -94,8 +94,11 @@ Its response and wire-log guarantees are unchanged.
 `Client.Driver.Core.process_ready_internal_local_action_once_traced`
 connects the actual internal-action scheduler: processed actions retain their
 startup/unchanged-log classification, while no-op and external-payload choices
-leave the log untouched. The recursive client handshake and its authentication
-dispatch still need the shared-log connection.
+leave the log untouched. `driver_handshake_step_traced` and
+`top_driver_process_one_local_action_traced` retain this relation through
+certificate validation and CertificateVerify processing, including failed
+authentication attempts. The recursive client handshake still needs the
+shared-log connection.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns
