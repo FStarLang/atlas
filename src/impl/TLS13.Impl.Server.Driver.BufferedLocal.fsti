@@ -12,6 +12,8 @@ module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module List = FStar.List.Tot
 module ST = TLS13.Impl.Server.Types
+module LT = TLS13.Impl.Server.LocalTrace
+module O = TLS13.Impl.ServerCredentials
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 
@@ -44,6 +46,26 @@ let traced_actions
     GR.pts_to log (List.append history draws) **
     pure (bounded_draws fuel last draws)
 
+let execution
+  (before after:CS.connection_state) (identity secret:B.bytes)
+  (fuel:nat) (last:local_status) (steps:list LT.step) : prop =
+  LT.follows identity secret before after steps /\ LT.ordered steps /\
+  (last == LocalProcessed ==> LT.successful steps) /\
+  List.length steps <= fuel /\ bounded_draws fuel last (LT.draws steps)
+
+let traced_execution
+  (log:GR.ref RT.trace) (history:RT.trace)
+  (before after:CS.connection_state) (identity secret:B.bytes)
+  (fuel:nat) (last:local_status) : slprop =
+  exists* steps.
+    GR.pts_to log (List.append history (LT.draws steps)) **
+    pure (execution before after identity secret fuel last steps)
+
+ghost fn forget_execution
+  (#log:GR.ref RT.trace) (fuel:nat) (last:local_status)
+  requires traced_execution log 'history 'before 'after 'identity 'secret fuel last
+  ensures traced_actions log 'history fuel last
+
 fn process_ready_empty_local_action_once_traced
   (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
@@ -67,7 +89,8 @@ fn process_ready_empty_local_action_once_traced
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_actions log (Ghost.reveal 'history) 1 status **
+      traced_execution log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 1 status **
       DS.buffered_driver_exactly
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to empty_payload 'empty_payload_bytes **
@@ -103,7 +126,8 @@ fn drain_ready_empty_local_actions_traced
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_actions log (Ghost.reveal 'history) (SZ.v fuel) result.drain_last **
+      traced_execution log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) result.drain_last **
       DS.buffered_driver_exactly
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to empty_payload 'empty_payload_bytes **

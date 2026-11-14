@@ -30,6 +30,7 @@ module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module List = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
+module LT = TLS13.Impl.Server.LocalTrace
 
 let dispatch_draws
   (kind:ST.local_event_kind) (resp:ST.server_response) (draws:RT.trace)
@@ -73,30 +74,93 @@ ghost fn close_draws
   fold (traced_actions log history fuel last);
 }
 
-ghost fn close_empty_draws
+ghost fn forget_execution
+  (#log:GR.ref RT.trace) (fuel:nat) (last:local_status)
+  requires traced_execution log 'history 'before 'after 'identity 'secret fuel last
+  ensures traced_actions log 'history fuel last
+{
+  unfold (traced_execution log 'history 'before 'after 'identity 'secret fuel last);
+  with steps. _;
+  close_draws #log #'history #(LT.draws steps) fuel last;
+}
+
+ghost fn close_execution
+  (#log:GR.ref RT.trace) (#history:RT.trace)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#identity:B.bytes) (#secret:B.bytes) (#steps:list LT.step)
+  (fuel:nat) (last:local_status)
+  requires GR.pts_to log (List.append history (LT.draws steps)) **
+    pure (execution before after identity secret fuel last steps)
+  ensures traced_execution log history before after identity secret fuel last
+{
+  introduce exists* (events:list LT.step).
+    GR.pts_to log (List.append history (LT.draws events)) **
+    pure (execution before after identity secret fuel last events)
+    with steps;
+  fold (traced_execution log history before after identity secret fuel last);
+}
+
+ghost fn close_empty_execution
   (#log:GR.ref RT.trace)
+  (#st:CS.connection_state) (#identity:B.bytes) (#secret:B.bytes)
   (fuel:nat)
   (last:local_status)
   requires GR.pts_to log 'history
-  ensures traced_actions log (Ghost.reveal 'history) fuel last
+  ensures traced_execution log 'history st st identity secret fuel last
 {
   LP.append_l_nil (Ghost.reveal 'history);
-  close_draws #log #(Ghost.reveal 'history) #[] fuel last;
+  close_execution #log #'history #st #st #identity #secret #[] fuel last;
 }
 
-ghost fn widen_draws
+ghost fn widen_execution
   (#log:GR.ref RT.trace)
   (small:nat)
   (large:nat)
   (last:local_status)
-  requires traced_actions log 'history small last ** pure (small <= large)
-  ensures traced_actions log 'history large last
+  requires traced_execution log 'history 'before 'after 'identity 'secret small last **
+    pure (small <= large)
+  ensures traced_execution log 'history 'before 'after 'identity 'secret large last
 {
-  unfold (traced_actions log 'history small last);
-  with draws.
-    assert (GR.pts_to log (List.append 'history draws));
-  close_draws #log #'history #draws large last;
+  unfold (traced_execution log 'history 'before 'after 'identity 'secret small last);
+  with steps. _;
+  close_execution #log #'history #'before #'after #'identity #'secret #steps large last;
 }
+
+ghost fn record_dispatch
+  (#log:GR.ref RT.trace)
+  (#network:B.bytes) (#application:B.bytes)
+  (kind:ST.local_event_kind) (resp:ST.server_response)
+  requires S.traced_local_transition log 'history 'before 'after 'identity 'secret kind resp **
+    pure (ST.server_local_event_end_to_end_correct
+      'before 'after resp kind B.empty network application)
+  ensures traced_execution log 'history 'before 'after 'identity 'secret 1
+    (if resp.ST.status = ST.StepOk then LocalProcessed else LocalStepFailed)
+{
+  unfold (S.traced_local_transition log 'history 'before 'after 'identity 'secret kind resp);
+  with entropy. _;
+  let step = {
+    LT.before = Ghost.reveal 'before; LT.after = Ghost.reveal 'after;
+    LT.kind = kind; LT.response = resp; LT.entropy = entropy;
+    LT.network = network; LT.application = application
+  };
+  LT.single 'identity 'secret step;
+  dispatch_draws kind resp entropy;
+  close_execution #log #'history #'before #'after #'identity #'secret #[step] 1
+    (if resp.ST.status = ST.StepOk then LocalProcessed else LocalStepFailed);
+}
+
+let append_execution (before middle after:CS.connection_state) (identity secret:B.bytes)
+  (fuel1 fuel2:nat) (last:local_status) (left right:list LT.step)
+  : Lemma
+      (requires execution before middle identity secret fuel1 LocalProcessed left /\
+        execution middle after identity secret fuel2 last right)
+      (ensures execution before after identity secret (fuel1 + fuel2) last
+        (List.append left right) /\
+        LT.draws (List.append left right) == List.append (LT.draws left) (LT.draws right))
+  =
+  LT.append identity secret before middle after left right;
+  append_finished (LT.draws left) (LT.draws right) last;
+  LP.append_length (LT.draws left) (LT.draws right)
 
 #push-options "--z3rlimit 100"
 fn certificate_chain_length
@@ -191,7 +255,8 @@ fn process_empty_local_event_exact_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_actions log (Ghost.reveal 'history) 1 status **
+      traced_execution log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 1 status **
       DS.buffered_driver_exactly
         d
         st1
@@ -208,6 +273,7 @@ fn process_empty_local_event_exact_once
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
+  Seq.lemma_eq_intro 'empty_payload_bytes B.empty;
   A.pts_to_len network_out;
   A.to_mask network_out;
   with network_out_mask.
@@ -243,7 +309,6 @@ fn process_empty_local_event_exact_once
       exact_network_out_len
       app_out
       app_out_len;
-  S.forget_local_transition #log kind result.BN.local_write_resp;
   with st1 exact_network_out_bytes app_out_bytes.
     assert (
       DS.buffered_driver_exactly
@@ -252,6 +317,7 @@ fn process_empty_local_event_exact_once
       pts_to empty_payload 'empty_payload_bytes **
       pts_to exact_network_out exact_network_out_bytes **
       pts_to app_out app_out_bytes);
+  record_dispatch #log #exact_network_out_bytes #app_out_bytes kind result.BN.local_write_resp;
   A.to_mask exact_network_out;
   with exact_network_out_mask_after.
     assert (A.pts_to_mask
@@ -299,15 +365,9 @@ fn process_empty_local_event_exact_once
   with network_out_bytes.
     assert (pts_to network_out network_out_bytes);
   assert (pure (B.length network_out_bytes == SZ.v network_out_len));
-  unfold (S.traced_local_event log (Ghost.reveal 'history) kind result.BN.local_write_resp);
-  with draws.
-    assert (GR.pts_to log (List.append (Ghost.reveal 'history) draws));
-  dispatch_draws kind result.BN.local_write_resp draws;
   if (result.BN.local_write_resp.ST.status = ST.StepOk) {
-    close_draws #log #(Ghost.reveal 'history) #draws 1 LocalProcessed;
     LocalProcessed
   } else {
-    close_draws #log #(Ghost.reveal 'history) #draws 1 LocalStepFailed;
     LocalStepFailed
   }
 }
@@ -346,7 +406,8 @@ fn process_empty_local_event_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_actions log (Ghost.reveal 'history) 1 status **
+      traced_execution log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 1 status **
       DS.buffered_driver_exactly
         d
         st1
@@ -363,6 +424,7 @@ fn process_empty_local_event_once
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
+  Seq.lemma_eq_intro 'empty_payload_bytes B.empty;
   let result =
     BN.process_local_event_traced #log
       d
@@ -373,16 +435,11 @@ fn process_empty_local_event_once
       network_out_len
       app_out
       app_out_len;
-  S.forget_local_transition #log kind result.BN.local_write_resp;
-  unfold (S.traced_local_event log (Ghost.reveal 'history) kind result.BN.local_write_resp);
-  with draws.
-    assert (GR.pts_to log (List.append (Ghost.reveal 'history) draws));
-  dispatch_draws kind result.BN.local_write_resp draws;
+  with st1 network_out_bytes app_out_bytes. _;
+  record_dispatch #log #network_out_bytes #app_out_bytes kind result.BN.local_write_resp;
   if (result.BN.local_write_resp.ST.status = ST.StepOk) {
-    close_draws #log #(Ghost.reveal 'history) #draws 1 LocalProcessed;
     LocalProcessed
   } else {
-    close_draws #log #(Ghost.reveal 'history) #draws 1 LocalStepFailed;
     LocalStepFailed
   }
 }
@@ -415,7 +472,8 @@ fn process_ready_empty_local_action_once_traced
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_actions log (Ghost.reveal 'history) 1 status **
+      traced_execution log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 1 status **
       DS.buffered_driver_exactly
         d
         st1
@@ -603,12 +661,14 @@ fn process_ready_empty_local_action_once_traced
             app_out
             app_out_len
           } else {
-            close_empty_draws #log 1 LocalStepFailed;
+            close_empty_execution #log #'st0 #'credential_identity
+              #(O.private_material d.DS.buffered_driver_credentials) 1 LocalStepFailed;
             LocalStepFailed
           }
           }
           None -> {
-            close_empty_draws #log 1 LocalStepFailed;
+            close_empty_execution #log #'st0 #'credential_identity
+              #(O.private_material d.DS.buffered_driver_credentials) 1 LocalStepFailed;
             LocalStepFailed
           }
         }
@@ -719,12 +779,14 @@ fn process_ready_empty_local_action_once_traced
           app_out_len
       }
       _ -> {
-        close_empty_draws #log 1 LocalUnsupported;
+        close_empty_execution #log #'st0 #'credential_identity
+          #(O.private_material d.DS.buffered_driver_credentials) 1 LocalUnsupported;
         LocalUnsupported
       }
     }
   } else {
-    close_empty_draws #log 1 LocalNotReady;
+    close_empty_execution #log #'st0 #'credential_identity
+      #(O.private_material d.DS.buffered_driver_credentials) 1 LocalNotReady;
     LocalNotReady
   }
 }
@@ -758,7 +820,8 @@ fn rec drain_ready_empty_local_actions_traced
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_actions log (Ghost.reveal 'history) (SZ.v fuel) result.drain_last **
+      traced_execution log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) result.drain_last **
       DS.buffered_driver_exactly
         d
         st1
@@ -777,7 +840,8 @@ fn rec drain_ready_empty_local_actions_traced
   decreases (SZ.v fuel)
 {
   if (fuel = 0sz) {
-    close_empty_draws #log (SZ.v fuel) LocalNotReady;
+    close_empty_execution #log #'st0 #'credential_identity
+      #(O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) LocalNotReady;
     ({
       drain_last = LocalNotReady;
       drain_exhausted = true;
@@ -804,9 +868,9 @@ fn rec drain_ready_empty_local_actions_traced
             pts_to app_out app_out_bytes);
         let next_fuel = SZ.sub fuel 1sz;
         assert (pure (SZ.v next_fuel < SZ.v fuel));
-        unfold (traced_actions log (Ghost.reveal 'history) 1 LocalProcessed);
-        with first.
-          assert (GR.pts_to log (List.append (Ghost.reveal 'history) first));
+        unfold (traced_execution log 'history 'st0 st1 'credential_identity
+          (O.private_material d.DS.buffered_driver_credentials) 1 LocalProcessed);
+        with first. _;
         let result = drain_ready_empty_local_actions_traced #log
           d
           empty_payload
@@ -815,34 +879,39 @@ fn rec drain_ready_empty_local_actions_traced
           app_out
           app_out_len
           next_fuel;
-        unfold (traced_actions log (List.append (Ghost.reveal 'history) first)
+        with st2 network_out_bytes2 app_out_bytes2. _;
+        unfold (traced_execution log (List.append 'history (LT.draws first))
+          st1 st2 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
           (SZ.v next_fuel) result.drain_last);
-        with rest.
-          assert (GR.pts_to log
-            (List.append (List.append (Ghost.reveal 'history) first) rest));
-        append_finished first rest result.drain_last;
-        LP.append_length first rest;
-        LP.append_assoc (Ghost.reveal 'history) first rest;
-        close_draws #log #(Ghost.reveal 'history) #(List.append first rest)
+        with rest. _;
+        append_execution 'st0 st1 st2 'credential_identity
+          (O.private_material d.DS.buffered_driver_credentials)
+          1 (SZ.v next_fuel) result.drain_last first rest;
+        LP.append_assoc (Ghost.reveal 'history) (LT.draws first) (LT.draws rest);
+        rewrite (GR.pts_to log
+          (List.append (List.append 'history (LT.draws first)) (LT.draws rest)))
+          as (GR.pts_to log (List.append 'history (LT.draws (List.append first rest))));
+        close_execution #log #'history #'st0 #st2 #'credential_identity
+          #(O.private_material d.DS.buffered_driver_credentials) #(List.append first rest)
           (SZ.v fuel) result.drain_last;
         result
       }
       LocalStepFailed -> {
-        widen_draws #log 1 (SZ.v fuel) LocalStepFailed;
+        widen_execution #log 1 (SZ.v fuel) LocalStepFailed;
         ({
           drain_last = LocalStepFailed;
           drain_exhausted = false;
         })
       }
       LocalNotReady -> {
-        widen_draws #log 1 (SZ.v fuel) LocalNotReady;
+        widen_execution #log 1 (SZ.v fuel) LocalNotReady;
         ({
           drain_last = LocalNotReady;
           drain_exhausted = false;
         })
       }
       LocalUnsupported -> {
-        widen_draws #log 1 (SZ.v fuel) LocalUnsupported;
+        widen_execution #log 1 (SZ.v fuel) LocalUnsupported;
         ({
           drain_last = LocalUnsupported;
           drain_exhausted = false;
@@ -885,6 +954,7 @@ fn process_ready_empty_local_action_once
   let log = GR.alloc #RT.trace [];
   let status = process_ready_empty_local_action_once_traced #log
     d empty_payload network_out network_out_len app_out app_out_len;
+  forget_execution #log 1 status;
   with st1 network_out_bytes app_out_bytes.
     assert (
       DS.buffered_driver_exactly
@@ -932,6 +1002,7 @@ fn drain_ready_empty_local_actions
   let log = GR.alloc #RT.trace [];
   let result = drain_ready_empty_local_actions_traced #log
     d empty_payload network_out network_out_len app_out app_out_len fuel;
+  forget_execution #log (SZ.v fuel) result.drain_last;
   with st1 network_out_bytes app_out_bytes.
     assert (
       DS.buffered_driver_exactly

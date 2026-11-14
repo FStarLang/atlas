@@ -640,6 +640,7 @@ fn rec drive_handshake
               network_out_len
               app_out
               app_out_len;
+          BL.forget_execution #log 1 local;
           with st_local.
             assert (DS.buffered_driver_exactly d st_local
               'certificate_chain 'credential_identity 'buffered buffered_len);

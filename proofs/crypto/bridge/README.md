@@ -209,9 +209,7 @@ rejection, while non-signing actions record no draws. Its signing branch also
 preserves both output buffers exactly. Legacy authentication and dispatcher
 wrappers explicitly forget the stronger trace. The buffered network wrapper
 retains it through the actual channel write and canonical-progress update,
-including both unchanged output buffers for signing. Automatic local-action
-processing currently forgets its functional component; the full
-controller/observation correspondence is still unfinished.
+including both unchanged output buffers for signing.
 The same log now crosses `Server.process_local_event_with_credentials_traced`
 and `Server.Driver.BufferedNetwork.process_local_event_traced`, including the
 actual channel write and canonical-progress update. Their shared trace
@@ -222,6 +220,18 @@ processing and fuel-bounded draining now share that log too: each action draws
 at most once, every draw has width 32, and any failed RNG event is the final
 event and entails `LocalStepFailed`. Exhaustion is retained separately from
 success. These operations preserve the exact stored server selection.
+Automatic local-action processing and draining also retain an ordered
+`Server.LocalTrace` journal. Each entry relates its before/after states, response,
+actual dispatch output buffers, and entropy suffix through the existing legal
+local-step contract and the stronger signing relation. Concatenating the
+entries' entropy gives exactly the suffix of the shared RNG log. The entry
+count is fuel-bounded, and an unsuccessful dispatched step can only be the
+last entry; no-call exits preserve the state and contribute no entry or draw.
+This retains exact P-256 signing provenance across the real recursive drain,
+not just draw counts. It is an operational provenance result, not a total
+probabilistic controller interpretation. The outer handshake workflow
+currently forgets the journal while retaining its earlier entropy and
+selection-source guarantees.
 `Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual
 handshake loop, including its refreshed 128-byte material, signing, and network
 processing. Its draw count is bounded by outer fuel. Every failed draw is

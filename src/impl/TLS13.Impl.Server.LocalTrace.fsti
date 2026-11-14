@@ -1,0 +1,67 @@
+module TLS13.Impl.Server.LocalTrace
+
+module B = TLS13.Bytes
+module CS = TLS13.Spec.StateMachine
+module S = TLS13.Impl.Server
+module ST = TLS13.Impl.Server.Types
+module RT = TLS13.Crypto.RandomTrace
+module L = FStar.List.Tot
+
+noeq type step = {
+  before: CS.connection_state;
+  after: CS.connection_state;
+  kind: ST.local_event_kind;
+  response: ST.server_response;
+  entropy: RT.trace;
+  network: B.bytes;
+  application: B.bytes;
+}
+
+let valid (identity secret:B.bytes) (s:step) : prop =
+  S.local_transition_draws s.before s.after identity secret s.kind s.response s.entropy /\
+  ST.server_local_event_end_to_end_correct
+    s.before s.after s.response s.kind B.empty s.network s.application
+
+let rec follows (identity secret:B.bytes) (before after:CS.connection_state)
+  (steps:list step) : Tot prop (decreases steps) =
+  match steps with
+  | [] -> before == after
+  | s::rest ->
+    before == s.before /\ valid identity secret s /\
+    follows identity secret s.after after rest
+
+let rec draws (steps:list step) : RT.trace =
+  match steps with
+  | [] -> []
+  | s::rest -> L.append s.entropy (draws rest)
+
+let rec successful (steps:list step) : Tot prop =
+  match steps with
+  | [] -> True
+  | s::rest -> s.response.ST.status == ST.StepOk /\ successful rest
+
+let rec ordered (steps:list step) : Tot prop =
+  match steps with
+  | [] -> True
+  | s::rest ->
+    (s.response.ST.status == ST.StepOk \/ rest == []) /\ ordered rest
+
+val single (identity secret:B.bytes) (s:step)
+  : Lemma
+      (requires valid identity secret s)
+      (ensures follows identity secret s.before s.after [s] /\
+        draws [s] == s.entropy /\ ordered [s] /\
+        (s.response.ST.status == ST.StepOk ==> successful [s]))
+
+val append (identity secret:B.bytes) (before middle after:CS.connection_state)
+  (left right:list step)
+  : Lemma
+      (requires follows identity secret before middle left /\
+        follows identity secret middle after right /\
+        ordered left /\ ordered right /\ successful left)
+      (ensures follows identity secret before after (L.append left right) /\
+        ordered (L.append left right) /\
+        draws (L.append left right) == L.append (draws left) (draws right) /\
+        L.length (L.append left right) == L.length left + L.length right /\
+        (successful right ==> successful (L.append left right)))
+      (decreases left)
