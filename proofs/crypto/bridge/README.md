@@ -104,8 +104,12 @@ composition bound: at most four calls per unit of outer fuel, each of width
 32 or 96. Any failed RNG event entails `DriverWorkflowStepFailed`; unlike
 the server, a failed client draw need not be the last event because startup
 attempts all its draws. The legacy handshake wraps this same implementation
-with an erased log. Whole-run stored-start provenance and the outer TCP
-connection wrapper remain separate obligations.
+with an erased log. `Client.Driver.Connect.run_traced` retains this bound
+through the actual TCP connection entrypoint, buffer conversions, successful
+channel ownership, and failed-connect cleanup. TCP connection failure adds no
+RNG events; additional post-handshake checks may still reject a run whose
+entropy calls all succeeded. Its legacy API uses the same traced body.
+Whole-run stored-start provenance remains a separate obligation.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns
