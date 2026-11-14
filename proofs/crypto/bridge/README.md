@@ -99,6 +99,14 @@ through the actual transcript hashing, signature-input construction, signing,
 and state update. Its `StepOk` response is equivalent to the signer returning
 a signature. The failure helper now exposes its exact failed state and
 `IllegalTransition` status, rather than only a general legal-response property.
+The same log now crosses `Server.process_local_event_with_credentials_traced`
+and `Server.Driver.BufferedNetwork.process_local_event_traced`, including the
+actual channel write and canonical-progress update. Their shared trace
+predicate records no draws for non-signing actions and retains the signer's
+draw/result relationship for CertificateVerify. Legacy entry points allocate
+and release an erased log around these same bodies. Automatic local-action
+draining, handshake-loop refresh, and the outer client driver still need to
+carry the shared log; this is not yet whole-endpoint execution refinement.
 
 `RandomTrace.per_call` states the external conditional law for one RNG call
 given its complete prior entropy history. Successful bytes are uniform and

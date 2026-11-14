@@ -19,6 +19,10 @@ module DL = TLS13.Impl.Server.Driver.Local
 module DS = TLS13.Impl.Server.Driver.State
 module MR = Pulse.Lib.MonotonicGhostRef
 module O = TLS13.Impl.ServerCredentials
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module List = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
 module Seq = FStar.Seq
 module S = TLS13.Impl.Server
 module SP = TLS13.Impl.Server.CanonicalProtocol
@@ -1038,7 +1042,9 @@ fn read
           model'))
     }
 
+#push-options "--z3rlimit 10"
     fn process_local_event_preserving_success
+      (#log:GR.ref RT.trace)
       (s:S.server)
       (creds:O.server_credentials)
       (kind:ST.local_event_kind)
@@ -1050,6 +1056,7 @@ fn read
       (app_out_len:SZ.t)
       requires
         S.connection_exactly s 'st0 **
+        GR.pts_to log 'history **
         O.is_server_credentials
           creds
           'certificate_chain
@@ -1072,6 +1079,7 @@ fn read
       ensures
         exists* st1 network_out_bytes app_out_bytes.
           S.connection_exactly s st1 **
+          S.traced_local_event log (Ghost.reveal 'history) kind resp **
           O.is_server_credentials
             creds
             'certificate_chain
@@ -1138,11 +1146,17 @@ fn read
             resp
             kind
             (Ghost.reveal 'payload_bytes)));
+          LP.append_l_nil (Ghost.reveal 'history);
+          introduce exists* (draws:RT.trace).
+            GR.pts_to log (List.append (Ghost.reveal 'history) draws) **
+            pure (S.local_event_draws kind resp draws)
+            with [];
+          fold (S.traced_local_event log (Ghost.reveal 'history) kind resp);
           resp
         }
         else {
           let resp =
-            S.process_local_event_with_credentials
+            S.process_local_event_with_credentials_traced #log
               s
               creds
               kind
@@ -1175,7 +1189,8 @@ fn read
         }
     }
 
-    fn process_local_event
+    fn process_local_event_traced
+      (#log:GR.ref RT.trace)
       (d:DS.buffered_driver)
       (kind:ST.local_event_kind)
       (payload:array U8.t)
@@ -1185,6 +1200,7 @@ fn read
       (app_out:array U8.t)
       (app_out_len:SZ.t)
       requires
+        GR.pts_to log 'history **
         DS.buffered_driver_exactly
           d
           'st0
@@ -1208,6 +1224,7 @@ fn read
       returns result:local_write_result
       ensures
         exists* st1 network_out_bytes app_out_bytes.
+          S.traced_local_event log (Ghost.reveal 'history) kind result.local_write_resp **
           DS.buffered_driver_exactly
             d
             st1
@@ -1269,7 +1286,7 @@ fn read
         committed
         sent);
       let resp =
-        process_local_event_preserving_success
+        process_local_event_preserving_success #log
           d.buffered_driver_server
           d.buffered_driver_credentials
           kind
@@ -1480,6 +1497,7 @@ fn read
       })
     }
 
+#pop-options
     noextract
     unfold let server_endpoint
       : BS.buffered_stream_endpoint
@@ -1501,6 +1519,61 @@ fn read
       BS.bse_read = read;
 }
 #pop-options
+
+fn process_local_event
+  (d:DS.buffered_driver)
+  (kind:ST.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      local_event_ready 'st0 kind (Ghost.reveal 'payload_bytes)
+        (Ghost.reveal 'certificate_chain) (Ghost.reveal 'credential_identity))
+  returns result:local_write_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        ST.server_local_event_end_to_end_correct
+          'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes)
+          network_out_bytes app_out_bytes /\
+        local_event_success_correct
+          'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes) /\
+        result.local_write_written == result.local_write_resp.ST.network_out_len)
+{
+  let log = GR.alloc #RT.trace [];
+  let result = process_local_event_traced #log
+    d kind payload payload_len network_out network_out_len app_out app_out_len;
+  with st1 network_out_bytes app_out_bytes.
+    assert (
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      S.traced_local_event log [] kind result.local_write_resp **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes);
+  unfold (S.traced_local_event log [] kind result.local_write_resp);
+  with draws. assert (GR.pts_to log (List.append [] draws));
+  GR.free log;
+  result
+}
 
 let make_endpoint
   (d:DS.buffered_driver)

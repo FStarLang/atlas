@@ -17,6 +17,9 @@ module IM = TLS13.Impl.Messages
 module K = TLS13.Keys
 module M = TLS13.Messages
 module O = TLS13.Impl.ServerCredentials
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
+module List = FStar.List.Tot
 module R = TLS13.Record.Spec
 module SM = TLS13.Spec.StateMachine.ClientTrace
 module ST = TLS13.Impl.Server.Types
@@ -1978,6 +1981,100 @@ fn process_local_event
                  (Ghost.reveal 'payload_bytes)
                  network_out_bytes
                  app_out_bytes)
+
+let local_event_draws
+  (kind:ST.local_event_kind)
+  (resp:ST.server_response)
+  (draws:RT.trace)
+  : prop =
+  if kind = ST.LocalSignCertificateVerify then
+    exists (result:option SZ.t).
+      O.signing_draws result draws /\
+      Some? result == (resp.ST.status = ST.StepOk)
+  else draws == []
+
+let traced_local_event
+  (log:GR.ref RT.trace)
+  (history:RT.trace)
+  (kind:ST.local_event_kind)
+  (resp:ST.server_response)
+  : slprop =
+  exists* draws.
+    GR.pts_to log (List.append history draws) **
+    pure (local_event_draws kind resp draws)
+
+fn process_local_event_with_credentials_traced
+  (#log:GR.ref RT.trace)
+  (s:server)
+  (creds:O.server_credentials)
+  (kind:ST.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires connection_exactly s 'st0 **
+           GR.pts_to log 'history **
+           O.is_server_credentials creds 'certificate_chain 'credential_identity **
+           pts_to payload 'payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'payload_bytes == SZ.v payload_len /\
+                B.length 'old_network_out == SZ.v network_out_len /\
+                B.length 'old_app_out == SZ.v app_out_len /\
+                ST.server_end_to_end_invariant 'st0 /\
+                (kind == ST.LocalVerifyClientFinished /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished ==>
+                 B.length 'st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 36 <=
+                   Bounds.max_transcript_len /\
+                 CM.can_verify_client_finished 'st0
+                   (Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished)) /\
+                (kind == ST.LocalSendServerHello /\
+                  SZ.v network_out_len ==
+                    63 + CryptoSpec.kex_public_len (CM.stored_client_hello_kex_group 'st0) + Seq.length (CM.stored_client_hello_session_id 'st0) ==>
+                 (let server_random_bytes = CL.raw_slice (Ghost.reveal 'payload_bytes) 0 32 in
+                  let server_private_key_bytes = CL.raw_slice (Ghost.reveal 'payload_bytes) 32 64 in
+                  (Seq.length server_random_bytes == 32 ==>
+                   (server_random_bytes <: Seq.lseq U8.t 32) <> GSHbody.serverHello_body_cst) /\
+                  (let sh = SS.mk_server_hello_witness (CM.stored_client_hello_named_group 'st0) server_random_bytes
+                     (CryptoSpec.kex_public_from_private (CM.stored_client_hello_kex_group 'st0) server_private_key_bytes)
+                     (CM.stored_client_hello_session_id 'st0)
+                     (CM.server_selected_suite 'st0) in
+                   CM.can_send_server_hello 'st0 sh
+                     (CS.serialized_cleartext_tls_message
+                       (M.TlsHandshake (M.ServerHello sh)))))) /\
+                (kind == ST.LocalSendCertificateVerify /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify ==>
+                 (let cv = Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify in
+                  B.length (W.serialize_handshake (M.CertificateVerify cv)) ==
+                    8 + B.length (Sem.certificateVerify_signature_bytes cv) /\
+                  B.length 'st0.CS.cs_model.CS.model_handshake.CS.hs_transcript +
+                    B.length (W.serialize_handshake (M.CertificateVerify cv)) <=
+                    Bounds.max_transcript_len)) /\
+                (kind == ST.LocalSendCertificate ==>
+                 1 <= B.length (Ghost.reveal 'certificate_chain) /\
+                 B.length (Ghost.reveal 'certificate_chain) <= 32768 /\
+                 B.length (W.serialize_handshake
+                   (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
+                   13 + B.length (Ghost.reveal 'certificate_chain)) /\
+                server_local_event_input_ready_with_credentials
+                  'st0 kind (Ghost.reveal 'payload_bytes)
+                  (Ghost.reveal 'certificate_chain)
+                  (Ghost.reveal 'credential_identity))
+  returns resp:ST.server_response
+  ensures exists* st1 network_out_bytes app_out_bytes.
+          connection_exactly s st1 **
+          traced_local_event log (Ghost.reveal 'history) kind resp **
+          O.is_server_credentials creds 'certificate_chain 'credential_identity **
+          pts_to payload 'payload_bytes **
+          pts_to network_out network_out_bytes **
+          pts_to app_out app_out_bytes **
+          pure (B.length network_out_bytes == SZ.v network_out_len /\
+                B.length app_out_bytes == SZ.v app_out_len /\
+                ST.server_local_event_end_to_end_correct
+                  'st0 st1 resp kind (Ghost.reveal 'payload_bytes)
+                  network_out_bytes app_out_bytes)
 
 fn process_local_event_with_credentials
   (s:server)

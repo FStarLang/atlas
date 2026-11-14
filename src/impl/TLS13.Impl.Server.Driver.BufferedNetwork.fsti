@@ -12,6 +12,9 @@ module CM = TLS13.Impl.ConnectionState.Model
 module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module DS = TLS13.Impl.Server.Driver.State
+module S = TLS13.Impl.Server
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
 module M = TLS13.Messages
 module Seq = FStar.Seq
 module Sem = TLS13.Wire.Semantics
@@ -101,6 +104,48 @@ let local_event_success_correct
          CryptoSpec.kex_shared g payload client_public == Some shared
        | None -> False)
     | None -> False)
+
+fn process_local_event_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (kind:ST.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      local_event_ready 'st0 kind (Ghost.reveal 'payload_bytes)
+        (Ghost.reveal 'certificate_chain) (Ghost.reveal 'credential_identity))
+  returns result:local_write_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      S.traced_local_event log (Ghost.reveal 'history) kind result.local_write_resp **
+      DS.buffered_driver_exactly
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        ST.server_local_event_end_to_end_correct
+          'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes)
+          network_out_bytes app_out_bytes /\
+        local_event_success_correct
+          'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes) /\
+        result.local_write_written == result.local_write_resp.ST.network_out_len)
 
 fn process_local_event
   (d:DS.buffered_driver)

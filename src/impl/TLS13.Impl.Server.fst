@@ -28,8 +28,11 @@ module IM = TLS13.Impl.Messages
 module K = TLS13.Keys
 module KS = TLS13.KeySchedule
 module List = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
 module M = TLS13.Messages
 module O = TLS13.Impl.ServerCredentials
+module RT = TLS13.Crypto.RandomTrace
+module GR = Pulse.Lib.GhostReference
 module P = TLS13.Impl.Parser
 module R = TLS13.Record.Spec
 module Ser = TLS13.Impl.Serializer
@@ -3235,8 +3238,25 @@ fn process_local_event
 }
 #pop-options
 
+ghost fn trace_no_local_draws
+  (#log:GR.ref RT.trace)
+  (kind:ST.local_event_kind)
+  (resp:ST.server_response)
+  requires GR.pts_to log 'history **
+           pure (kind <> ST.LocalSignCertificateVerify)
+  ensures traced_local_event log (Ghost.reveal 'history) kind resp
+{
+  LP.append_l_nil (Ghost.reveal 'history);
+  introduce exists* (suffix:RT.trace).
+    GR.pts_to log (List.append (Ghost.reveal 'history) suffix) **
+    pure (local_event_draws kind resp suffix)
+    with [];
+  fold (traced_local_event log (Ghost.reveal 'history) kind resp);
+}
+
 #push-options "--z3seed 7"
-fn process_local_event_with_credentials
+fn process_local_event_with_credentials_traced
+  (#log:GR.ref RT.trace)
   (s:server)
   (creds:O.server_credentials)
   (kind:ST.local_event_kind)
@@ -3247,6 +3267,7 @@ fn process_local_event_with_credentials
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires connection_exactly s 'st0 **
+         GR.pts_to log 'history **
          O.is_server_credentials creds 'certificate_chain 'credential_identity **
          pts_to payload 'payload_bytes **
          pts_to network_out 'old_network_out **
@@ -3316,6 +3337,7 @@ fn process_local_event_with_credentials
   returns resp:ST.server_response
   ensures exists* st1 network_out_bytes app_out_bytes.
         connection_exactly s st1 **
+        traced_local_event log (Ghost.reveal 'history) kind resp **
         O.is_server_credentials creds 'certificate_chain 'credential_identity **
         pts_to payload 'payload_bytes **
         pts_to network_out network_out_bytes **
@@ -3346,11 +3368,13 @@ fn process_local_event_with_credentials
           assert (pure (
             13 + B.length (Ghost.reveal 'certificate_chain) + 17 <= 16640));
           assert (pure False);
-          ({
+          let resp = ({
             ST.network_out_len = 0sz;
             ST.app_out_len = 0sz;
             ST.status = ST.IllegalTransition;
-          })
+          });
+          trace_no_local_draws #log kind resp;
+          resp
         }
         Some lcert -> {
           assert (pure (SZ.v lcert.IM.certificate_msg_chain_bytes_len ==
@@ -3391,6 +3415,7 @@ fn process_local_event_with_credentials
                 app_out
                 app_out_len;
             trace_server_local_event_end resp;
+            trace_no_local_draws #log kind resp;
             resp
           } else {
             IM.free_certificate_msg lcert;
@@ -3405,6 +3430,7 @@ fn process_local_event_with_credentials
                 app_out
                 app_out_len;
             trace_server_local_event_end resp;
+            trace_no_local_draws #log kind resp;
             resp
           }
         }
@@ -3414,14 +3440,24 @@ fn process_local_event_with_credentials
       Trace.emit Trace.server_local_event_begin 7UL
         (SZ.sizet_to_uint64 payload_len) 0UL;
       assert (pure (Seq.equal (Ghost.reveal 'payload_bytes) B.empty));
-      let resp =
-        process_sign_certificate_verify
-          s
-          creds
-          network_out
-          network_out_len
-          app_out
-          app_out_len;
+      rewrite (connection_exactly s 'st0) as (SA.connection_exactly s 'st0);
+      let resp = SA.process_sign_certificate_verify_traced #log
+        s creds network_out network_out_len app_out app_out_len;
+      with sign_result st1 network_out_bytes app_out_bytes.
+        assert (SA.connection_exactly s st1 **
+                O.traced_signing log (Ghost.reveal 'history) sign_result **
+                pts_to network_out network_out_bytes **
+                pts_to app_out app_out_bytes);
+      rewrite (SA.connection_exactly s st1) as (connection_exactly s st1);
+      unfold (O.traced_signing log (Ghost.reveal 'history) sign_result);
+      with draws.
+        assert (GR.pts_to log (List.append (Ghost.reveal 'history) draws));
+      assert (pure (local_event_draws kind resp draws));
+      introduce exists* (suffix:RT.trace).
+        GR.pts_to log (List.append (Ghost.reveal 'history) suffix) **
+        pure (local_event_draws kind resp suffix)
+        with draws;
+      fold (traced_local_event log (Ghost.reveal 'history) kind resp);
       trace_server_local_event_end resp;
       resp
     }
@@ -3430,148 +3466,269 @@ fn process_local_event_with_credentials
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSelectServerParameters -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalDeriveSharedSecret -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalInstallClientHandshakeTrafficKeys -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalInstallServerHandshakeTrafficKeys -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalInstallClientApplicationTrafficKeys -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalInstallServerApplicationTrafficKeys -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalVerifyClientFinished -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalDeliverApplicationData -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendServerHello -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendEncryptedExtensions -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendCertificateVerify -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendServerFinished -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendApplicationData -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendCloseNotify -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendKeyUpdate -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalSendKeyUpdateRequested -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
     ST.LocalFail -> {
       assert (pure (server_local_event_input_ready
         'st0
         kind
         (Ghost.reveal 'payload_bytes)));
-      process_local_event
-        s kind payload payload_len network_out network_out_len app_out app_out_len
+      let resp = process_local_event
+        s kind payload payload_len network_out network_out_len app_out app_out_len;
+      trace_no_local_draws #log kind resp;
+      resp
     }
   }
 }
 #pop-options
+
+fn process_local_event_with_credentials
+  (s:server)
+  (creds:O.server_credentials)
+  (kind:ST.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires connection_exactly s 'st0 **
+           O.is_server_credentials creds 'certificate_chain 'credential_identity **
+           pts_to payload 'payload_bytes **
+           pts_to network_out 'old_network_out **
+           pts_to app_out 'old_app_out **
+           pure (B.length 'payload_bytes == SZ.v payload_len /\
+                B.length 'old_network_out == SZ.v network_out_len /\
+                B.length 'old_app_out == SZ.v app_out_len /\
+                ST.server_end_to_end_invariant 'st0 /\
+                (kind == ST.LocalVerifyClientFinished /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished ==>
+                 B.length 'st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 36 <=
+                   Bounds.max_transcript_len /\
+                 CM.can_verify_client_finished 'st0
+                   (Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished)) /\
+                (kind == ST.LocalSendServerHello /\
+                  SZ.v network_out_len ==
+                    63 + CryptoSpec.kex_public_len (CM.stored_client_hello_kex_group 'st0) + Seq.length (CM.stored_client_hello_session_id 'st0) ==>
+                 (let server_random_bytes = CL.raw_slice (Ghost.reveal 'payload_bytes) 0 32 in
+                  let server_private_key_bytes = CL.raw_slice (Ghost.reveal 'payload_bytes) 32 64 in
+                  (Seq.length server_random_bytes == 32 ==>
+                   (server_random_bytes <: Seq.lseq U8.t 32) <> GSHbody.serverHello_body_cst) /\
+                  (let sh = SS.mk_server_hello_witness (CM.stored_client_hello_named_group 'st0) server_random_bytes
+                     (CryptoSpec.kex_public_from_private (CM.stored_client_hello_kex_group 'st0) server_private_key_bytes)
+                     (CM.stored_client_hello_session_id 'st0)
+                     (CM.server_selected_suite 'st0) in
+                   CM.can_send_server_hello 'st0 sh
+                     (CS.serialized_cleartext_tls_message
+                       (M.TlsHandshake (M.ServerHello sh)))))) /\
+                (kind == ST.LocalSendCertificateVerify /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify ==>
+                 (let cv = Some?.v 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify in
+                  B.length (W.serialize_handshake (M.CertificateVerify cv)) ==
+                    8 + B.length (Sem.certificateVerify_signature_bytes cv) /\
+                  B.length 'st0.CS.cs_model.CS.model_handshake.CS.hs_transcript +
+                    B.length (W.serialize_handshake (M.CertificateVerify cv)) <=
+                    Bounds.max_transcript_len)) /\
+                (kind == ST.LocalSendCertificate ==>
+                 1 <= B.length (Ghost.reveal 'certificate_chain) /\
+                 B.length (Ghost.reveal 'certificate_chain) <= 32768 /\
+                 B.length (W.serialize_handshake
+                   (M.Certificate (SS.mk_cert_witness (Ghost.reveal 'certificate_chain)))) ==
+                   13 + B.length (Ghost.reveal 'certificate_chain)) /\
+                server_local_event_input_ready_with_credentials
+                  'st0 kind (Ghost.reveal 'payload_bytes)
+                  (Ghost.reveal 'certificate_chain)
+                  (Ghost.reveal 'credential_identity))
+  returns resp:ST.server_response
+  ensures exists* st1 network_out_bytes app_out_bytes.
+          connection_exactly s st1 **
+          O.is_server_credentials creds 'certificate_chain 'credential_identity **
+          pts_to payload 'payload_bytes **
+          pts_to network_out network_out_bytes **
+          pts_to app_out app_out_bytes **
+          pure (B.length network_out_bytes == SZ.v network_out_len /\
+                B.length app_out_bytes == SZ.v app_out_len /\
+                ST.server_local_event_end_to_end_correct
+                  'st0 st1 resp kind (Ghost.reveal 'payload_bytes)
+                  network_out_bytes app_out_bytes)
+{
+  let log = GR.alloc #RT.trace [];
+  let resp = process_local_event_with_credentials_traced #log
+    s creds kind payload payload_len
+    network_out network_out_len app_out app_out_len;
+  with st1 network_out_bytes app_out_bytes.
+    assert (connection_exactly s st1 **
+            traced_local_event log [] kind resp **
+            pts_to network_out network_out_bytes **
+            pts_to app_out app_out_bytes);
+  unfold (traced_local_event log [] kind resp);
+  with draws. assert (GR.pts_to log (List.append [] draws));
+  GR.free log;
+  resp
+}
 
 fn process_client_hello
   (s:server)
