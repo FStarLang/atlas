@@ -1024,7 +1024,9 @@ fn derive_shared_secret_from_payload_once
           'st0
           st1
           resp
-          (Ghost.reveal 'payload_bytes))
+          (Ghost.reveal 'payload_bytes) /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
   let mut server_random = [| 0uy; 32sz |];
   let mut server_private_key = [| 0uy; 32sz |];
@@ -1432,7 +1434,8 @@ fn select_derive_send_server_hello_from_payload_once
         B.length app_out_bytes == SZ.v app_out_len /\
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
-           CS.ControlHandshaking CS.HsServerHelloSent))
+           CS.ControlHandshaking CS.HsServerHelloSent) /\
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
 {
   let _ =
     select_default_server_parameters_from_payload_once
@@ -1455,6 +1458,8 @@ fn select_derive_send_server_hello_from_payload_once
       pts_to payload 'payload_bytes **
       pts_to network_out network_after_select **
       pts_to app_out app_after_select);
+  assert (pure (selected_material_from_payload
+    st_selected (Ghost.reveal 'payload_bytes)));
   lemma_derive_ready_after_selection
     'st0
     st_selected
@@ -1480,6 +1485,8 @@ fn select_derive_send_server_hello_from_payload_once
       pts_to payload 'payload_bytes **
       pts_to network_out network_after_derive **
       pts_to app_out app_after_derive);
+  assert (pure (selected_material_from_payload
+    st_derived (Ghost.reveal 'payload_bytes)));
   if (derive_resp.ST.status = ST.StepOk) {
     assert (pure (select_derive_from_payload_success_correct
       'st0
@@ -2113,7 +2120,9 @@ fn hybrid_send_server_hello_once
     pure (
       B.length app_out_bytes == SZ.v app_out_len /\
       st1.CS.cs_model.CS.model_control ==
-        CS.ControlHandshaking CS.HsServerHelloSent)
+        CS.ControlHandshaking CS.HsServerHelloSent /\
+      st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+        'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
   unfold (DS.buffered_driver_exactly
     d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
@@ -2368,7 +2377,8 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         B.length app_out_bytes == SZ.v app_out_len /\
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
-           CS.ControlHandshaking CS.HsServerHelloSent))
+           CS.ControlHandshaking CS.HsServerHelloSent) /\
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
 {
   let mut server_random = [| 0uy; 32sz |];
   let mut hybrid_private = [| 0uy; 64sz |];
@@ -2407,6 +2417,8 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
       app_out_len;
     with st_selected. assert (DS.buffered_driver_exactly
       d st_selected 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    assert (pure (selected_material_from_payload
+      st_selected (Ghost.reveal 'payload_bytes)));
     rewrite (pts_to shared ss_b) as (pts_to shared (Ghost.reveal ss));
     hybrid_derive_once
       d
@@ -2418,6 +2430,8 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
       app_out_len;
     with st_derived. assert (DS.buffered_driver_exactly
       d st_derived 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    assert (pure (selected_material_from_payload
+      st_derived (Ghost.reveal 'payload_bytes)));
     let ready = hybrid_server_hello_ready d;
     if ready {
       lemma_hybrid_can_send st_derived sel rnd share;

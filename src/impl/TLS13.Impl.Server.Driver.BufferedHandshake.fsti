@@ -29,6 +29,27 @@ type server_flight_result =
   | ServerFlightDeriveFailed
   | ServerFlightSendNotReady
 
+noextract
+let selected_material_from_payload (st:CS.connection_state) (payload:B.bytes) : prop =
+  B.length payload == 128 /\
+  (match st.CS.cs_model.CS.model_handshake.CS.hs_server_selection with
+  | None -> False
+  | Some selection ->
+    selection.CS.server_random == CL.raw_slice payload 0 32 /\
+    ((selection.CS.server_key_share_private == Some (CL.raw_slice payload 32 64) /\
+      selection.CS.server_p256_private == Some (CL.raw_slice payload 32 64) /\
+      selection.CS.server_hybrid_private == None) \/
+     (selection.CS.server_key_share_private == None /\
+      selection.CS.server_p256_private == None /\
+      selection.CS.server_hybrid_private == Some (CL.raw_slice payload 64 128))))
+
+noextract
+let selection_payload_transition
+  (st0 st1:CS.connection_state) (payload:B.bytes) : prop =
+  st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+    st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection \/
+  selected_material_from_payload st1 payload
+
 val lemma_select_server_parameters_input_ready_intro
   (st:CS.connection_state)
   (payload:B.bytes)
@@ -381,7 +402,9 @@ fn derive_shared_secret_from_payload_once
           'st0
           st1
           resp
-          (Ghost.reveal 'payload_bytes))
+          (Ghost.reveal 'payload_bytes) /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
 fn select_derive_send_server_hello_from_payload_once
   (d:DS.buffered_driver)
@@ -447,7 +470,8 @@ fn select_derive_send_server_hello_from_payload_once
         B.length app_out_bytes == SZ.v app_out_len /\
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
-           CS.ControlHandshaking CS.HsServerHelloSent))
+           CS.ControlHandshaking CS.HsServerHelloSent) /\
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))
 
 (** Whether the stored ClientHello may be answered with X25519MLKEM768
     (RFC 10024): it made a well-formed hybrid offer and the server's (EC)DH
@@ -540,4 +564,5 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         B.length app_out_bytes == SZ.v app_out_len /\
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
-           CS.ControlHandshaking CS.HsServerHelloSent))
+           CS.ControlHandshaking CS.HsServerHelloSent) /\
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes))

@@ -117,8 +117,12 @@ terminal: a failed 128-byte refresh corresponds exactly to
 `HandshakeStepFailed`. Exhaustion, selection rejection, and HRR-sentinel
 collision retain their distinct outcomes and successful entropy events.
 The initializer and loop accept the same log, but the outer client driver,
-selected-seed provenance across server-flight/network transitions, and
+whole-run selected-seed provenance, and
 probabilistic observation refinement remain unfinished.
+Both server-flight implementations now prove that the stored selection is
+unchanged or contains material sliced from the supplied 128-byte payload:
+random `[0,32)`, classical private seeds `[32,64)`, or hybrid private material
+`[64,128)`. The statement includes derivation and send-readiness failures.
 Buffered local-event processing also preserves the exact stored server
 selection, including its random and private-share material, not only the
 supported-profile predicate. This exposes the existing preservation argument
