@@ -110,6 +110,13 @@ channel ownership, and failed-connect cleanup. TCP connection failure adds no
 RNG events; additional post-handshake checks may still reject a run whose
 entropy calls all succeeded. Its legacy API uses the same traced body.
 Whole-run stored-start provenance remains a separate obligation.
+`Client.StartPreservation` proves that non-start local actions, received
+records, coalesced handshake steps, and internal draining preserve the exact
+stored start record, including failure responses. `Client.StartTrace` proves
+the accompanying source algebra: a start is unchanged or comes from a
+complete, ordered, successful startup draw group in the execution suffix.
+The relation composes under later state-preserving steps and trace append.
+These lemmas still need to be carried through the complete client loop.
 
 `BufferedLifecycle.new_server_with_credentials_traced` similarly reuses the
 actual server initializer. It records exactly one 128-byte call and returns
