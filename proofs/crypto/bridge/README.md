@@ -33,6 +33,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
 | `Atlas.KeySchedule.DH` | Instantiates the structured Core's total DH interface with encoded X25519 seeds and shares. The completion agrees exactly on honest generated peers; equal public shares preserve the shared secret even when raw private seeds differ. |
 | `Atlas.KeySchedule.DHExecution` | The actual two-`Generate`/`Combine` Core program has exactly the independent raw-seed distribution, including its final state. It installs the honest shared key and its direct log row, even if the second public share overwrites the first exponent. |
+| `Atlas.KeySchedule.DerivationExecution` | Actual real-Core extract/expand operations install computed keys and direct log rows when their inputs are present and their handles are fresh. Includes exact returned-state equations and framing of the other stores. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 
@@ -67,6 +68,10 @@ not a probabilistic interpretation of the Pulse client or server.
 `combine_initialized` constructs the DH store entry and log row from the
 initialized Core state rather than assuming either is present;
 `exchange_realized` composes generation and combination without lost mass.
+`DerivationExecution` supplies the corresponding deterministic execution rules
+for subsequent schedule operations, reusing the existing Core evaluator.
+Its `expected` and freshness premises still have to be established in the
+complete schedule compiler; these rules do not assume completed rows.
 
 `CoreLink.concrete_completed` has explicit premises: the completed rows are
 present, direct, SHA-256-tagged, and have the specified parent/transcript
@@ -140,6 +145,15 @@ replacement of keys **and their uses**, and composition with the idealization
 theorem. The total DH completion is exact for honestly generated X25519 peers;
 arbitrary-peer rejection and actual RNG failure paths still require an
 execution-level model rather than this total interface.
+
+In particular, `TLS13.Crypto.Random.random_bytes` and its `TLS13.Crypto`
+wrapper currently promise only buffer length, even when returning success.
+A deterministic all-zero source satisfies that contract. The client startup
+also draws a public random, an X25519 seed, a separate P256 seed, and optionally
+a hybrid seed before combining their success flags. The two-seed Core theorem
+is therefore not a model of that entire Pulse call. An explicit probabilistic
+entropy/driver interpretation must account for these calls and their failure
+paths; ordinary state reachability cannot supply this missing probability law.
 
 PSK/0-RTT/resumption implementation correspondence, hybrid 64-byte shared
 secrets, active authentication, record/channel security, and traffic-key/IV
