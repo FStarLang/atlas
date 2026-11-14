@@ -13,6 +13,7 @@ module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module DS = TLS13.Impl.Server.Driver.State
 module S = TLS13.Impl.Server
+module O = TLS13.Impl.ServerCredentials
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module M = TLS13.Messages
@@ -131,7 +132,8 @@ fn process_local_event_traced
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      S.traced_local_event log (Ghost.reveal 'history) kind result.local_write_resp **
+      S.traced_local_transition log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
       DS.buffered_driver_exactly
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to payload 'payload_bytes **
@@ -140,6 +142,9 @@ fn process_local_event_traced
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        (kind == ST.LocalSignCertificateVerify ==>
+          network_out_bytes == Ghost.reveal 'old_network_out /\
+          app_out_bytes == Ghost.reveal 'old_app_out) /\
         ST.server_local_event_end_to_end_correct
           'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes)
           network_out_bytes app_out_bytes /\

@@ -208,8 +208,10 @@ entropy suffix determines the signature and exact signing-state transition, incl
 rejection, while non-signing actions record no draws. Its signing branch also
 preserves both output buffers exactly. Legacy authentication and dispatcher
 wrappers explicitly forget the stronger trace. The buffered network wrapper
-currently forgets its functional component; the full controller/observation
-correspondence is still unfinished.
+retains it through the actual channel write and canonical-progress update,
+including both unchanged output buffers for signing. Automatic local-action
+processing currently forgets its functional component; the full
+controller/observation correspondence is still unfinished.
 The same log now crosses `Server.process_local_event_with_credentials_traced`
 and `Server.Driver.BufferedNetwork.process_local_event_traced`, including the
 actual channel write and canonical-progress update. Their shared trace

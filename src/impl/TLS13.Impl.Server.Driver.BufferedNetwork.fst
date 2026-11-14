@@ -1083,7 +1083,8 @@ fn read
       ensures
         exists* st1 network_out_bytes app_out_bytes.
           S.connection_exactly s st1 **
-          S.traced_local_event log (Ghost.reveal 'history) kind resp **
+          S.traced_local_transition log 'history 'st0 st1 'credential_identity
+            (O.private_material creds) kind resp **
           O.is_server_credentials
             creds
             'certificate_chain
@@ -1094,6 +1095,9 @@ fn read
           pure (
             B.length network_out_bytes == SZ.v network_out_len /\
             B.length app_out_bytes == SZ.v app_out_len /\
+            (kind == ST.LocalSignCertificateVerify ==>
+              network_out_bytes == Ghost.reveal 'old_network_out /\
+              app_out_bytes == Ghost.reveal 'old_app_out) /\
             ST.server_local_event_end_to_end_correct
               'st0
               st1
@@ -1153,9 +1157,11 @@ fn read
           LP.append_l_nil (Ghost.reveal 'history);
           introduce exists* (draws:RT.trace).
             GR.pts_to log (List.append (Ghost.reveal 'history) draws) **
-            pure (S.local_event_draws kind resp draws)
+            pure (S.local_transition_draws 'st0 st1 'credential_identity
+              (O.private_material creds) kind resp draws)
             with [];
-          fold (S.traced_local_event log (Ghost.reveal 'history) kind resp);
+          fold (S.traced_local_transition log 'history 'st0 st1 'credential_identity
+            (O.private_material creds) kind resp);
           resp
         }
         else {
@@ -1170,7 +1176,6 @@ fn read
               network_out_len
               app_out
               app_out_len;
-          S.forget_local_transition #log kind resp;
           with st1 network_out_bytes app_out_bytes.
             assert (
               S.connection_exactly s st1 **
@@ -1229,7 +1234,8 @@ fn read
       returns result:local_write_result
       ensures
         exists* st1 network_out_bytes app_out_bytes.
-          S.traced_local_event log (Ghost.reveal 'history) kind result.local_write_resp **
+          S.traced_local_transition log 'history 'st0 st1 'credential_identity
+            (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
           DS.buffered_driver_exactly
             d
             st1
@@ -1243,6 +1249,9 @@ fn read
           pure (
             B.length network_out_bytes == SZ.v network_out_len /\
             B.length app_out_bytes == SZ.v app_out_len /\
+            (kind == ST.LocalSignCertificateVerify ==>
+              network_out_bytes == Ghost.reveal 'old_network_out /\
+              app_out_bytes == Ghost.reveal 'old_app_out) /\
             ST.server_local_event_end_to_end_correct
               'st0
               st1
@@ -1571,6 +1580,7 @@ fn process_local_event
   let log = GR.alloc #RT.trace [];
   let result = process_local_event_traced #log
     d kind payload payload_len network_out network_out_len app_out app_out_len;
+  S.forget_local_transition #log kind result.local_write_resp;
   with st1 network_out_bytes app_out_bytes.
     assert (
       DS.buffered_driver_exactly

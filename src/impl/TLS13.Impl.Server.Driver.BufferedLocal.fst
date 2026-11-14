@@ -243,6 +243,7 @@ fn process_empty_local_event_exact_once
       exact_network_out_len
       app_out
       app_out_len;
+  S.forget_local_transition #log kind result.BN.local_write_resp;
   with st1 exact_network_out_bytes app_out_bytes.
     assert (
       DS.buffered_driver_exactly
@@ -372,6 +373,7 @@ fn process_empty_local_event_once
       network_out_len
       app_out
       app_out_len;
+  S.forget_local_transition #log kind result.BN.local_write_resp;
   unfold (S.traced_local_event log (Ghost.reveal 'history) kind result.BN.local_write_resp);
   with draws.
     assert (GR.pts_to log (List.append (Ghost.reveal 'history) draws));
