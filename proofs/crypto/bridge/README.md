@@ -31,6 +31,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
 | `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
+| `Atlas.KeySchedule.DH` | Instantiates the structured Core's total DH interface with encoded X25519 seeds and shares. The completion agrees exactly on honest generated peers; equal public shares preserve the shared secret even when raw private seeds differ. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 
@@ -49,6 +50,14 @@ order; `TLS13.Crypto.X25519.Nonzero` proves that clamped scalars are nonzero
 modulo that order and their product cannot produce a zero Montgomery
 coordinate. It uses the existing Edwards group/order and ladder
 correspondence proofs, rather than assuming non-rejection.
+
+`DH.completion` samples raw 32-byte seeds, not uniform field elements.
+The Core DH interface is total, so its shared-secret function needs a
+zero fallback for rejected inputs. `DH.honest_shared` proves this branch
+unreachable for honest generated peers; this is **not** an arbitrary-peer,
+rejection-preserving implementation. Clamping is not injective:
+`public_collision_consistent` handles equal public shares without assuming
+equal raw seeds, which matters when Core overwrites its exponent store.
 
 `CoreLink.concrete_completed` has explicit premises: the completed rows are
 present, direct, SHA-256-tagged, and have the specified parent/transcript
@@ -119,9 +128,9 @@ through raw execution, raw-execution/checkpoint correspondence,
 refinement of the actual RNG to the ideal entropy model, a probabilistic
 execution/observation model, consistent
 replacement of keys **and their uses**, and composition with the idealization
-theorem. The accepted-X25519 branch is connected at its shared-secret boundary;
-the model's total DH interface has not been instantiated with an
-abort-preserving probabilistic X25519 implementation.
+theorem. The total DH completion is exact for honestly generated X25519 peers;
+arbitrary-peer rejection and actual RNG failure paths still require an
+execution-level model rather than this total interface.
 
 PSK/0-RTT/resumption implementation correspondence, hybrid 64-byte shared
 secrets, active authentication, record/channel security, and traffic-key/IV
