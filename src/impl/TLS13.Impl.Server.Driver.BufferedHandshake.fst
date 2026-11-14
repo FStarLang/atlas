@@ -19,6 +19,9 @@ module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
+module LocalOutput = TLS13.Impl.Server.Driver.LocalOutput
+module CPI = Common.ProtocolImplementation
 module Mat = TLS13.Impl.Server.Material
 module M = TLS13.Messages
 module MR = Pulse.Lib.MonotonicGhostRef
@@ -652,10 +655,11 @@ fn send_server_hello_from_payload_once
          sh
          (CS.serialized_cleartext_tls_message
            (M.TlsHandshake (M.ServerHello sh)))))
-  returns resp:ST.server_response
+  returns result:BN.local_write_result
   ensures
     exists* st1 app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d
         st1
         'certificate_chain
@@ -666,6 +670,7 @@ fn send_server_hello_from_payload_once
       pts_to app_out app_out_bytes **
       pure (
         B.length app_out_bytes == SZ.v app_out_len /\
+        SZ.v result.BN.local_write_written <= SZ.v result.BN.local_write_resp.ST.network_out_len /\
         server_hello_from_payload_correct
           'st0
           st1
@@ -673,7 +678,7 @@ fn send_server_hello_from_payload_once
         ST.server_local_event_end_to_end_correct
           'st0
           st1
-          resp
+          result.BN.local_write_resp
           ST.LocalSendServerHello
           (Ghost.reveal 'payload_bytes)
           (CS.serialized_cleartext_tls_message
@@ -799,9 +804,9 @@ fn send_server_hello_from_payload_once
       d.buffered_driver_channel
       (V.vec_to_array server_hello_vec)
       resp.ST.network_out_len;
-  assert (pure (written == resp.ST.network_out_len));
+  assert (pure (SZ.v written <= B.length network_out_bytes));
   let sent_delta =
-    Ghost.hide (ST.response_network_out resp network_out_bytes);
+    Ghost.hide (CPI.output_prefix network_out_bytes written);
   assert (pure (Seq.equal
     (if SZ.v written <= B.length network_out_bytes
      then Seq.slice network_out_bytes 0 (SZ.v written)
@@ -866,7 +871,7 @@ fn send_server_hello_from_payload_once
   assert (pure (Seq.equal
     st1.CS.cs_wire_log.CL.raw_sent
     (B.append 'st0.CS.cs_wire_log.CL.raw_sent
-      (Ghost.reveal sent_delta))));
+      (ST.response_network_out resp network_out_bytes))));
   assert (pure (Seq.equal
     st1.CS.cs_wire_log.CL.raw_received
     'st0.CS.cs_wire_log.CL.raw_received));
@@ -887,7 +892,7 @@ fn send_server_hello_from_payload_once
     (BT.pending model)
     'buffered_len;
   assert (pure (DS.server_driver_wire_logs_match_witness
-    st1 received (Ghost.reveal sent') committed
+    st1 received st1.CS.cs_wire_log.CL.raw_sent committed
     (BT.pending model) 'buffered_len));
   unfold (DS.buffered_driver_canonical_progress d 'st0);
   SP.lemma_server_local_event_progress
@@ -912,41 +917,20 @@ fn send_server_hello_from_payload_once
   assert (pure (DS.server_driver_supported_profile_selection
     st1
     (Ghost.reveal 'credential_identity)));
-  fold (DS.buffered_driver_indexed
-    d st1
-    (Ghost.reveal 'certificate_chain)
-    (Ghost.reveal 'credential_identity)
-    (BT.pending model)
-    'buffered_len
-    model
-    received
-    committed
-    (Ghost.reveal sent'));
-  rewrite
-    (DS.buffered_driver_indexed
-      d st1
-      (Ghost.reveal 'certificate_chain)
-      (Ghost.reveal 'credential_identity)
-      (BT.pending model)
-      'buffered_len
-      model received committed (Ghost.reveal sent'))
-    as
-    (DS.buffered_driver_indexed
-      d st1
-      (Ghost.reveal 'certificate_chain)
-      (Ghost.reveal 'credential_identity)
-      (Ghost.reveal 'buffered)
-      'buffered_len
-      model received committed (Ghost.reveal sent'));
-  fold (DS.buffered_driver_exactly
-    d st1
-    (Ghost.reveal 'certificate_chain)
-    (Ghost.reveal 'credential_identity)
-    (Ghost.reveal 'buffered)
-    'buffered_len);
+  rewrite (BT.is_buffered d.buffered_driver_channel
+    model received committed (Ghost.reveal sent'))
+    as (BT.is_buffered d.buffered_driver_channel model received committed
+      (Seq.append sent (CPI.output_prefix network_out_bytes written)));
+  rewrite (MR.pts_to d.buffered_driver_tcp_history #1.0R
+    (DS.server_driver_history received (Ghost.reveal sent')))
+    as (MR.pts_to d.buffered_driver_tcp_history #1.0R
+      (DS.server_driver_history received
+        (Seq.append sent (CPI.output_prefix network_out_bytes written))));
+  Interrupted.finish_write d written resp.ST.network_out_len 'buffered 'buffered_len;
+  Interrupted.package_write d (SZ.eq written resp.ST.network_out_len);
   V.to_vec_pts_to server_hello_vec;
   V.free server_hello_vec;
-  resp
+  ({ BN.local_write_resp = resp; BN.local_write_written = written })
 }
 
 let lemma_derive_shared_secret_ready_with_credentials
@@ -1066,11 +1050,19 @@ fn derive_shared_secret_from_payload_once
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
     assert (
-      DS.buffered_driver_exactly
+        Interrupted.after_write
+          (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
       pts_to server_private_key server_private_key_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes);
+  LocalOutput.lemma_empty 'st0 st1 result.BN.local_write_resp
+    ST.LocalDeriveSharedSecret server_private_key_bytes network_out_bytes app_out_bytes;
+  LocalOutput.lemma_zero_write_complete result.BN.local_write_resp result.BN.local_write_written;
+  Interrupted.reindex d
+    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len) true;
+  unfold (Interrupted.after_write true
+    d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len);
   assert (pure (ST.server_local_event_end_to_end_correct
     'st0
     st1
@@ -1420,7 +1412,7 @@ fn select_derive_send_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result <> ServerFlightTransportFailed)
         d
         st1
         'certificate_chain
@@ -1564,18 +1556,30 @@ fn select_derive_send_server_hello_from_payload_once
       lemma_assemble_can_send_server_hello
         st_derived
         (Ghost.reveal 'payload_bytes);
-      let _ =
+      let write_result =
         send_server_hello_from_payload_once
           d
           payload
           payload_len
           app_out
           app_out_len;
-      ServerFlightOk
+      let complete =
+        SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len;
+      if complete {
+        Interrupted.reindex d
+          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) true;
+        ServerFlightOk
+      } else {
+        Interrupted.reindex d
+          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) false;
+        ServerFlightTransportFailed
+      }
     } else {
+      Interrupted.keep_live d true;
       ServerFlightSendNotReady
     }
   } else {
+    Interrupted.keep_live d true;
     ServerFlightDeriveFailed
   }
 }
@@ -2115,8 +2119,10 @@ fn hybrid_send_server_hello_once
          sh
          (CS.serialized_cleartext_tls_message
            (M.TlsHandshake (M.ServerHello sh)))))
+  returns result:BN.local_write_result
   ensures exists* st1 app_out_bytes.
-    DS.buffered_driver_exactly
+    Interrupted.after_write
+      (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
       d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
     pts_to server_random 'rnd **
     pts_to hybrid_share 'share **
@@ -2181,9 +2187,9 @@ fn hybrid_send_server_hello_once
       d.DS.buffered_driver_channel
       (V.vec_to_array server_hello_vec)
       resp.ST.network_out_len;
-  assert (pure (written == resp.ST.network_out_len));
+  assert (pure (SZ.v written <= B.length network_out_bytes));
   let sent_delta =
-    Ghost.hide (ST.response_network_out resp network_out_bytes);
+    Ghost.hide (CPI.output_prefix network_out_bytes written);
   assert (pure (Seq.equal
     (if SZ.v written <= B.length network_out_bytes
      then Seq.slice network_out_bytes 0 (SZ.v written)
@@ -2248,7 +2254,7 @@ fn hybrid_send_server_hello_once
   assert (pure (Seq.equal
     st1.CS.cs_wire_log.CL.raw_sent
     (B.append 'st0.CS.cs_wire_log.CL.raw_sent
-      (Ghost.reveal sent_delta))));
+      (ST.response_network_out resp network_out_bytes))));
   assert (pure (Seq.equal
     st1.CS.cs_wire_log.CL.raw_received
     'st0.CS.cs_wire_log.CL.raw_received));
@@ -2269,7 +2275,7 @@ fn hybrid_send_server_hello_once
     (BT.pending model)
     'buffered_len;
   assert (pure (DS.server_driver_wire_logs_match_witness
-    st1 received (Ghost.reveal sent') committed
+    st1 received st1.CS.cs_wire_log.CL.raw_sent committed
     (BT.pending model) 'buffered_len));
   unfold (DS.buffered_driver_canonical_progress d 'st0);
   SP.lemma_server_local_event_progress
@@ -2294,40 +2300,20 @@ fn hybrid_send_server_hello_once
   assert (pure (DS.server_driver_supported_profile_selection
     st1
     (Ghost.reveal 'credential_identity)));
-  fold (DS.buffered_driver_indexed
-    d st1
-    (Ghost.reveal 'certificate_chain)
-    (Ghost.reveal 'credential_identity)
-    (BT.pending model)
-    'buffered_len
-    model
-    received
-    committed
-    (Ghost.reveal sent'));
-  rewrite
-    (DS.buffered_driver_indexed
-      d st1
-      (Ghost.reveal 'certificate_chain)
-      (Ghost.reveal 'credential_identity)
-      (BT.pending model)
-      'buffered_len
-      model received committed (Ghost.reveal sent'))
-    as
-    (DS.buffered_driver_indexed
-      d st1
-      (Ghost.reveal 'certificate_chain)
-      (Ghost.reveal 'credential_identity)
-      (Ghost.reveal 'buffered)
-      'buffered_len
-      model received committed (Ghost.reveal sent'));
-  fold (DS.buffered_driver_exactly
-    d st1
-    (Ghost.reveal 'certificate_chain)
-    (Ghost.reveal 'credential_identity)
-    (Ghost.reveal 'buffered)
-    'buffered_len);
+  rewrite (BT.is_buffered d.buffered_driver_channel
+    model received committed (Ghost.reveal sent'))
+    as (BT.is_buffered d.buffered_driver_channel model received committed
+      (Seq.append sent (CPI.output_prefix network_out_bytes written)));
+  rewrite (MR.pts_to d.buffered_driver_tcp_history #1.0R
+    (DS.server_driver_history received (Ghost.reveal sent')))
+    as (MR.pts_to d.buffered_driver_tcp_history #1.0R
+      (DS.server_driver_history received
+        (Seq.append sent (CPI.output_prefix network_out_bytes written))));
+  Interrupted.finish_write d written resp.ST.network_out_len 'buffered 'buffered_len;
+  Interrupted.package_write d (SZ.eq written resp.ST.network_out_len);
   V.to_vec_pts_to server_hello_vec;
   V.free server_hello_vec;
+  ({ BN.local_write_resp = resp; BN.local_write_written = written })
 }
 
 fn select_derive_send_hybrid_server_hello_from_payload_once
@@ -2368,7 +2354,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result <> ServerFlightTransportFailed)
         d
         st1
         'certificate_chain
@@ -2442,13 +2428,25 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
     let ready = hybrid_server_hello_ready d;
     if ready {
       lemma_hybrid_can_send st_derived sel rnd share;
-      hybrid_send_server_hello_once
+      let write_result = hybrid_send_server_hello_once
         d server_random hybrid_share app_out app_out_len;
-      ServerFlightOk
+      let complete =
+        SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len;
+      if complete {
+        Interrupted.reindex d
+          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) true;
+        ServerFlightOk
+      } else {
+        Interrupted.reindex d
+          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) false;
+        ServerFlightTransportFailed
+      }
     } else {
+      Interrupted.keep_live d true;
       ServerFlightSendNotReady
     }
   } else {
+    Interrupted.keep_live d true;
     ServerFlightDeriveFailed
   }
 }

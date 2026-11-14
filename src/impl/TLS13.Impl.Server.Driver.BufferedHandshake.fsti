@@ -14,6 +14,7 @@ module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
 module DS = TLS13.Impl.Server.Driver.State
+module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module M = TLS13.Messages
 module Seq = FStar.Seq
 module SS = TLS13.Impl.Server.Send
@@ -29,6 +30,7 @@ type server_flight_result =
   | ServerFlightOk
   | ServerFlightDeriveFailed
   | ServerFlightSendNotReady
+  | ServerFlightTransportFailed
 
 noextract
 let selected_material_from_payload (st:CS.connection_state) (payload:B.bytes) : prop =
@@ -312,10 +314,11 @@ fn send_server_hello_from_payload_once
          sh
          (CS.serialized_cleartext_tls_message
            (M.TlsHandshake (M.ServerHello sh)))))
-  returns resp:ST.server_response
+  returns result:BN.local_write_result
   ensures
     exists* st1 app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write
+        (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d
         st1
         'certificate_chain
@@ -326,6 +329,7 @@ fn send_server_hello_from_payload_once
       pts_to app_out app_out_bytes **
       pure (
         B.length app_out_bytes == SZ.v app_out_len /\
+        SZ.v result.BN.local_write_written <= SZ.v result.BN.local_write_resp.ST.network_out_len /\
         server_hello_from_payload_correct
           'st0
           st1
@@ -333,7 +337,7 @@ fn send_server_hello_from_payload_once
         ST.server_local_event_end_to_end_correct
           'st0
           st1
-          resp
+          result.BN.local_write_resp
           ST.LocalSendServerHello
           (Ghost.reveal 'payload_bytes)
           (CS.serialized_cleartext_tls_message
@@ -456,7 +460,7 @@ fn select_derive_send_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result <> ServerFlightTransportFailed)
         d
         st1
         'certificate_chain
@@ -551,7 +555,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      Interrupted.after_write (result <> ServerFlightTransportFailed)
         d
         st1
         'certificate_chain

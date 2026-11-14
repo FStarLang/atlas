@@ -22,6 +22,27 @@ module SZ = FStar.SizeT
 #set-options "--z3rlimit 10"
 
 ghost
+fn keep_live (d:DS.buffered_driver) (complete:bool)
+requires DS.buffered_driver_exactly d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len ** pure complete
+ensures after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len
+{
+  fold (after_write true d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+  rewrite (after_write true d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len)
+    as (after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+}
+
+ghost
+fn reindex (d:DS.buffered_driver) (before after:bool)
+requires after_write before d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len ** pure (before == after)
+ensures after_write after d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len
+{
+  rewrite (after_write before d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len)
+    as (after_write after d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+}
+
+ghost
 fn package_write (d:DS.buffered_driver) (complete:bool)
 requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
   'buffered 'buffered_len 'model 'received 'committed 'sent

@@ -17,8 +17,8 @@ retain the actual physical receive history, and return `ConnectionFailed`.
 `make test-tcp-io` exercises the real C boundary, including EOF after every
 prefix of a four-byte input and failed writes. The full bridge currently
 has not yet passed verification in all higher-level TLS callers that still
-assume complete writes, including `Server.Driver.BufferedHandshake` and the
-client application-data/close paths. Their ownership and failure propagation
+assume complete writes, including the server's higher-level workflows/raw
+local writers and the client application-data/close paths. Their ownership and failure propagation
 must be updated before transferring
 security to complete endpoint executions including failure.
 
@@ -47,7 +47,7 @@ modules now use this ownership for local writes and retain their existing
 entropy/protocol-response correspondence. Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The remaining server handshake/raw-write sites, application workflows, and
+The remaining raw-write sites, higher-level server/application workflows, and
 final endpoint security transfer are not yet adapted.
 
 The client `Driver.Core` local-action drain and handshake workflows now retain
@@ -59,6 +59,16 @@ recover normal ownership using `Driver.LocalOutput`. `Driver.Connect` closes
 interrupted transports and returns failure rather than attempting further
 handshake I/O. Both complete modules verify against the bounded contract.
 This does not yet cover client application sends, receives, or close-notify.
+
+The server `Driver.BufferedHandshake` now handles bounded classical and hybrid
+ServerHello writes, returning the actual response/count and retaining
+live/interrupted ownership. Its combined selection/derivation/send operations
+return `ServerFlightTransportFailed` on an incomplete write, without changing
+the protocol-produced state or credential provenance. `Driver.LocalOutput`
+proves that non-sending local operations, including shared-secret derivation,
+have zero-length writes. The complete buffered-handshake module verifies;
+propagation through `BufferedLocal`, `BufferedWorkflow`, and top-level cleanup
+is still pending.
 
 From the Atlas root, after `./setup.sh`:
 
