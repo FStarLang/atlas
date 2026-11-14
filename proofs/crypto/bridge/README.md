@@ -30,15 +30,25 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Buffers` | A non-extracted Pulse harness calls the actual `TLS13.KeySchedule` operations and establishes that all seven output buffers contain the decoded model values. |
 | `Atlas.KeySchedule.Reachable` | Reachability implies exact stored base-secret and present traffic-material correspondence at the actual `TH_SH`/`TH_SF` checkpoints, without key updates. Traffic material includes the secret, algorithm, key and IV. |
 | `Atlas.KeySchedule.Entropy` | Ideal uniform byte sampling, normalization, exact point probabilities, and factorization of independent-call expectations. These laws do not follow from the OS RNG's length-only contract. |
-| `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling of two independent 32-byte seeds and agreement of both option-valued results. |
+| `Atlas.KeySchedule.X25519` | A total mathematical realization of Atlas's actual X25519 public/shared-secret specifications, including clamping and `None` rejection; normalized sampling, agreement, and zero rejection probability for two honestly generated shares. |
 | `Atlas.KeySchedule.SelectedX25519` | Reachability ties the selected X25519 wire shares and recorded private seeds to the accepted shared secret. Matched endpoints with the same ClientHello/ServerHello give exactly the internal exchange evaluator's public shares and shared secrets. |
 | `Atlas.KeySchedule.Transcript` | Bounded total realization of Atlas's actual handshake parser for the hello prefix, selected mode and X25519 handles; Atlas's canonical ServerHello constructor selects no PSK. Explicit PSK-selection extensions, HRR and unsupported suites are not treated as this no-PSK profile. |
 
 `X25519.run` models an internal exchange, not its public observation: its
 results include shared secrets. It neither conditions on success nor replaces
-rejection with a zero key. Normalization counts rejected outcomes as well as
-accepted ones; it does not prove that honest exchanges always succeed.
-The finite realization is proof-only, like the primitive realization.
+rejection with a zero key. Its separate `run_succeeds` and
+`zero_rejection_probability` proofs establish that honest exchanges always
+succeed, without conditioning the seed distribution. Arbitrary peer inputs
+can still reject. The finite realization is proof-only, like the primitive
+realization.
+
+The acceptance proof is exposed by
+`TLS13.Crypto.Spec.lemma_x25519_shared_accepts`. The underlying
+`TLS13.Crypto.X25519.Order` checks a Pocklington certificate for the subgroup
+order; `TLS13.Crypto.X25519.Nonzero` proves that clamped scalars are nonzero
+modulo that order and their product cannot produce a zero Montgomery
+coordinate. It uses the existing Edwards group/order and ladder
+correspondence proofs, rather than assuming non-rejection.
 
 `CoreLink.concrete_completed` has explicit premises: the completed rows are
 present, direct, SHA-256-tagged, and have the specified parent/transcript
@@ -92,9 +102,12 @@ or security claim is made for those cases.
 The bridge modules are checked without admissions at rlimit 10. The existing
 Atlas dependency setup scripts use `ADMIT=1` when generating EverParse and
 hacl-pulse caches; restoring those dependencies is not a fresh verification
-of their bodies. Local Atlas crypto specifications, key-schedule implementation,
-and bridge proofs are checked against the pinned upstream contracts. A
-from-scratch, admission-free audit must separately verify those dependencies.
+of their bodies. The [isolated crypto dependency audit](../dependencies/README.md)
+now verifies the relevant hacl-pulse implementation/proof closure without
+admitted SMT queries. Its explicit hardware/memory contracts remain trusted;
+EverParse/ASN.1 are not included in that audit. Local Atlas crypto specifications,
+key-schedule implementation, and bridge proofs are checked against the pinned
+upstream contracts.
 
 ## Not yet an Atlas cryptographic security theorem
 

@@ -45,3 +45,25 @@ let run_normalized f =
   Entropy.normalized 32;
   Entropy.independent_expectation 32 32 (fun _ -> 1.0R) (fun _ -> 1.0R);
   D.expect_map (Entropy.independent 32 32) (evaluate f) (fun _ -> 1.0R)
+
+let accepts f client server =
+  C.lemma_x25519_shared_accepts client server
+
+let run_succeeds f =
+  let post = fun result -> Some? result.client_shared /\ Some? result.server_shared in
+  let law (seeds:C.x25519_private & C.x25519_private) : Lemma (post (evaluate f seeds)) =
+    accepts f (fst seeds) (snd seeds);
+    accepts f (snd seeds) (fst seeds) in
+  FStar.Classical.forall_intro law;
+  D.supported_all (Entropy.independent 32 32) (fun seeds -> post (evaluate f seeds));
+  D.supported_map (Entropy.independent 32 32) (evaluate f) post
+
+let zero_rejection_probability f =
+  let failure = D.indicator (fun result ->
+    None? result.client_shared || None? result.server_shared) in
+  run_succeeds f;
+  D.supported_mono (run f)
+    (fun result -> Some? result.client_shared /\ Some? result.server_shared)
+    (fun result -> failure result == 0.0R);
+  D.expect_supported_ext (run f) failure (fun _ -> 0.0R);
+  D.expect_scale (run f) 0.0R (fun _ -> 1.0R)

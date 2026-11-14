@@ -38,6 +38,7 @@ module SC = Spec.SHA2.Constants
 module HM = Spec.HMAC
 module HK = Spec.HKDF
 module X = Spec.Curve25519
+module XNonzero = TLS13.Crypto.X25519.Nonzero
 module HP = Spec.HPKE
 module HPX = Spec.HPKE.Correctness
 module P = Spec.P256
@@ -150,6 +151,10 @@ let x25519_shared_eq (sk pk: B.bytes)
 
 let lemma_x25519_shared_agreement client_sk server_sk client_pub server_pub =
   HPX.dh_agree HP.DH_X25519 (c client_sk) (c server_sk)
+
+let lemma_x25519_shared_accepts client_sk server_sk =
+  XNonzero.honest_exchange (c client_sk) (c server_sk);
+  CS.classify_declassify (X.secret_to_public (c server_sk))
 
 noextract
 let p256_public_from_private_g (sk: B.bytes) : GTot p256_public =

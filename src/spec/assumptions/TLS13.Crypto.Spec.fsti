@@ -130,6 +130,11 @@ val lemma_x25519_shared_agreement:
       x25519_shared client_sk server_pub ==
       x25519_shared server_sk client_pub)
 
+val lemma_x25519_shared_accepts:
+  client_sk:x25519_private ->
+  server_sk:x25519_private ->
+  Lemma (Some? (x25519_shared client_sk (x25519_public_from_private server_sk)))
+
 (**
   secp256r1 (NIST P-256).  The private key is 32 bytes as for X25519, but the
   public value is the 65-byte uncompressed SEC1 point `0x04 || X || Y` that TLS
@@ -137,9 +142,9 @@ val lemma_x25519_shared_agreement:
   the shared point (RFC 8446 section 7.4.2), so it has the same type as the
   X25519 one and the key schedule above it is unchanged.
 
-  `p256_shared` is partial: unlike X25519 it can fail, because a peer's point
-  must lie on the curve and P-256 has no all-zero-output convention to fall
-  back on.
+  `p256_shared` validates the peer's point and rejects invalid private
+  scalars. X25519 instead clamps every 32-byte seed and rejects an all-zero
+  shared result; two honestly generated X25519 shares never reject.
 **)
 type p256_private = bytes_of_len 32
 type p256_public = bytes_of_len 65

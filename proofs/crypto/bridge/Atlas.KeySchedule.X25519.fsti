@@ -45,3 +45,14 @@ val run_agrees (f:functions{realizes f})
 
 val run_normalized (f:functions)
   : Lemma (D.mass (run f) == 1.0R)
+
+val accepts (f:functions{realizes f}) (client server:C.x25519_private)
+  : Lemma (Some? (f.shared client (f.public server)))
+
+val run_succeeds (f:functions{realizes f})
+  : Lemma (D.supported (run f) (fun result ->
+      Some? result.client_shared /\ Some? result.server_shared))
+
+val zero_rejection_probability (f:functions{realizes f})
+  : Lemma (D.probability (run f) (fun result ->
+      None? result.client_shared || None? result.server_shared) == 0.0R)
