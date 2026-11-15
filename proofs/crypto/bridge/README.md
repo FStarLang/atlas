@@ -609,6 +609,15 @@ API likewise delegates and forgets only the added input indices. This is an
 I/O-preservation result for the hybrid runtime branch, not an extension of the
 X25519-only cryptographic bound. The enclosing mixed handshake still needs
 this strengthening.
+`Server.HandshakeTrace` now defines receive-history projection and receipt-start
+continuity, with singleton and concatenation proofs. Its `Current.io_outputs`
+predicate uses one journal witness for execution, chained read receipts, and
+joint current receive/send ownership, including interrupted writes.
+`io_resume` returns that exact prefix witness erased alongside its live receive
+endpoint; `io_join` requires the suffix to start at that prefix's receive
+projection, rather than choosing an unrelated existential prefix. These
+composition helpers verify, but the actual mixed scheduler does not yet use
+them. Its existing sent-only APIs remain available through explicit forgetting.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

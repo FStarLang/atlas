@@ -73,3 +73,10 @@ let rec partial_is_last prefix s suffix =
   match prefix with
   | [] -> ()
   | _::rest -> partial_is_last rest s suffix
+
+let reads_single initial s = ()
+
+let rec reads_append initial left right =
+  match left with
+  | [] -> ()
+  | s::rest -> reads_append (step_received initial s.action) rest right
