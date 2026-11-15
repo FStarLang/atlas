@@ -564,9 +564,14 @@ their actual `completed_drive` result and `received_indexed` ownership, includin
 rejection and exhaustion. Their compatibility wrappers share the actual
 implementation and explicitly discard only the extra ghost indices and logs.
 The client also reuses the scheduler's public `forget_read_journal` adapter for
-its older opaque intermediate result. Higher-level handshake calls still use
-the compatibility APIs; composing the exact read journals through those
-handshakes remains to be done.
+its older opaque intermediate result. Both completed-drive records carry erased
+actual starting receive histories and chunk lists. The traced contracts tie
+these fields to the same journal and current receive owner; compatibility calls
+retain the receipts and their exact read-fuel accounting. Existing mixed
+handshake journals store these completed-drive records unchanged. This retains
+the actual receipts, but does not yet prove that successive starting histories
+chain through the whole handshake or equal its final current receive history.
+Higher-level handshake calls still forget that ownership index.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

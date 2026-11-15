@@ -1943,6 +1943,8 @@ fn drive_traced
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
       pure (
+        Ghost.reveal result.completed_drive_read_start == 'received /\
+        Ghost.reveal result.completed_drive_read_chunks == chunks /\
         List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\
         B.length network_out_bytes == SZ.v network_out_capacity /\
@@ -2029,6 +2031,8 @@ fn drive_traced
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
+        completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
+        completed_drive_read_chunks = Ghost.hide chunks;
       })
     }
     BS.DriveProgress network consumed fuel_left -> {
@@ -2068,6 +2072,8 @@ fn drive_traced
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
+        completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
+        completed_drive_read_chunks = Ghost.hide chunks;
       })
     }
     BS.DriveYield network consumed output fuel_left -> {
@@ -2107,6 +2113,8 @@ fn drive_traced
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
+        completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
+        completed_drive_read_chunks = Ghost.hide chunks;
       })
     }
     BS.DriveReject network error fuel_left -> {
@@ -2155,6 +2163,8 @@ fn drive_traced
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
+        completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
+        completed_drive_read_chunks = Ghost.hide chunks;
       })
     }
     BS.DriveBufferFull network fuel_left -> {
@@ -2207,6 +2217,8 @@ fn drive_traced
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
+        completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
+        completed_drive_read_chunks = Ghost.hide chunks;
       })
     }
   }
@@ -2228,6 +2240,8 @@ fn drive
     top_buffered_driver_exactly d st1 buffered_after result.completed_drive_pending_len **
     pts_to network_out network_out_bytes ** pts_to app_out app_out_bytes **
     pure (
+      List.length (Ghost.reveal result.completed_drive_read_chunks) +
+        SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
       B.length buffered_after == SZ.v result.completed_drive_pending_len /\
       B.length network_out_bytes == SZ.v network_out_capacity /\
       B.length app_out_bytes == SZ.v app_out_capacity /\
