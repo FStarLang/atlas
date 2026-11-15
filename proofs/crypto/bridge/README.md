@@ -976,6 +976,20 @@ derives send success from an actual valid journal entry, and the packet and
 prefix proofs no longer assume successful send responses. This says nothing
 about transport success: a short write still terminates the journal with its
 actual physical prefix. Signing RNG and signer failure remain separate.
+The five runtime readiness queries now expose exact gates for both returned
+booleans, using complete server-role and record-sequence queries. Certificate
+readiness retains its conservative maximum-chain transcript reservation;
+CertificateVerify retains the actual sequence-number-equals-two check.
+`Server.Schedule.flight_decision` preserves those gates through the actual
+scheduler and the public Server wrapper. `ServerFlightReplay.scheduled`
+identifies the selected phase action and proves readiness equivalent to that
+phase's exact gate. `public_gate` reduces it to `public_ready`, a total function
+of the phase, record sequence, transcript length, and signature length.
+The phase invariant retains leaf-DER absence before Certificate and signing-input
+absence before signing. No private seed or hidden key-schedule parent appears
+in the public readiness function. This does not yet retain the scheduler's
+negative decision through a whole local drain or connect it to the bounded
+replay's stopping condition.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

@@ -18,6 +18,9 @@ module Record = TLS13.Record.Spec
 module Records = Atlas.KeySchedule.Records
 module CS = TLS13.Spec.StateMachine
 module W = TLS13.Wire.Spec
+module Q = TLS13.Impl.ConnectionState.Queries
+module Schedule = TLS13.Impl.Server.Schedule
+module Bounds = TLS13.Impl.ConnectionState.Bounds
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -90,7 +93,45 @@ let at_phase (position:phase) (state:CS.connection_state) : prop =
   hs.hs_encrypted_extensions == (if position = 0 then None else Some []) /\
   (if position <= 1 then hs.hs_certificate == None else Some? hs.hs_certificate) /\
   (if position <= 2 then hs.hs_certificate_verify == None else Some? hs.hs_certificate_verify) /\
-  hs.hs_certificate_verify_verified == (position = 4)
+  hs.hs_certificate_verify_verified == (position = 4) /\
+  (position <= 1 ==> hs.hs_buffers.hb_certificate_leaf_der == None) /\
+  (position <= 2 ==> hs.hs_buffers.hb_certificate_verify_input == None)
+
+let phase_gate (position:phase) (state:CS.connection_state) : prop =
+  match position with
+  | 0 -> Q.server_extensions_gate state
+  | 1 -> Q.server_certificate_gate state
+  | 2 -> Q.server_signing_gate state
+  | 3 -> Q.server_verify_gate state
+  | _ -> Q.server_finished_gate state
+
+let public_ready (position:phase) (sequence transcript_length signature_length:nat) : bool =
+  match position with
+  | 0 -> sequence < 18446744073709551615 && transcript_length + 6 <= Bounds.max_transcript_len
+  | 1 -> sequence < 18446744073709551615 &&
+    transcript_length + 13 + Bounds.max_server_certificate_chain_len <= Bounds.max_transcript_len
+  | 2 -> true
+  | 3 -> sequence = 2 && transcript_length + 8 + signature_length <= Bounds.max_transcript_len
+  | _ -> sequence < 18446744073709551615 && transcript_length + 36 <= Bounds.max_transcript_len
+
+val public_gate (position:phase) (state:CS.connection_state) (signature_length:nat)
+  : Lemma
+      (requires at_phase position state /\
+        (position == 3 ==>
+          (match state.cs_model.model_handshake.hs_certificate_verify with
+           | None -> False
+           | Some cv -> signature_length == B.length (TLS13.Wire.Semantics.certificateVerify_signature_bytes cv))))
+      (ensures phase_gate position state <==>
+        public_ready position state.cs_model.model_record.record_write.Record.seq
+          (B.length state.cs_model.model_handshake.hs_transcript) signature_length)
+
+val scheduled (position:phase) (state:CS.connection_state) (action:ST.next_local_action)
+  : Lemma
+      (requires at_phase position state /\ ST.next_local_action_sound state action /\
+        Schedule.flight_decision state action)
+      (ensures
+        (action.next_local_ready <==> phase_gate position state) /\
+        (action.next_local_ready ==> action.next_local_kind == phase_kind position))
 
 val next_kind (position:phase) (identity:B.bytes) (step:LT.step)
   : Lemma

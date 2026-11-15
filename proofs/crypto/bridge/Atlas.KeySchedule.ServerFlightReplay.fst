@@ -62,6 +62,22 @@ let concrete chain signer capacity sample alg sequence =
 let bounded f write index initial hello traffic =
   Write.bounded write index initial (f hello traffic)
 
+let public_gate position state signature_length =
+  match position with
+  | 0 -> ()
+  | 1 -> ()
+  | 2 -> ()
+  | 3 -> ()
+  | _ -> ()
+
+let scheduled position state action =
+  match position with
+  | 0 -> ()
+  | 1 -> ()
+  | 2 -> ()
+  | 3 -> ()
+  | _ -> ()
+
 let next_kind position identity step =
   let chain = ID.indefinite_description_ghost B.bytes
     (fun chain -> ST.server_local_event_input_ready_with_credentials

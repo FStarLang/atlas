@@ -87,7 +87,7 @@ fn config_role_is_server
   requires connection_config_exactly cfg spec
   returns ok: bool
   ensures connection_config_exactly cfg spec **
-          pure (ok ==> spec.CS.config_role == CS.ServerEndpoint)
+          pure (ok <==> spec.CS.config_role == CS.ServerEndpoint)
 {
   unfold (connection_config_exactly cfg spec);
   with role validation_time.
@@ -3951,6 +3951,7 @@ fn can_send_encrypted_extensions_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_extensions_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerHelloSent /\
@@ -4081,6 +4082,7 @@ fn can_send_certificate_runtime
                  | None -> False)
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_certificate_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
@@ -4281,6 +4283,7 @@ fn can_sign_certificate_verify_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_signing_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
@@ -4396,6 +4399,7 @@ fn can_send_certificate_verify_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_verify_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
@@ -4660,6 +4664,7 @@ fn can_send_server_finished_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_finished_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\

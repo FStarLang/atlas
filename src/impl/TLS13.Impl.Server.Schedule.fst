@@ -112,6 +112,7 @@ fn next_local_action
   returns action:ST.next_local_action
   ensures connection_exactly s 'st0 **
           pure (ST.server_state_correct 'st0 /\
+                flight_decision 'st0 action /\
                 ST.next_local_action_sound 'st0 action)
 {
   unfold (connection_exactly s 'st0);

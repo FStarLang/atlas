@@ -30,13 +30,13 @@ fn can_advance_seq (st: record_state)
   requires is_record_state st 's
   returns ok: bool
   ensures is_record_state st 's **
-          pure (ok ==> U64.fits ('s.R.seq + 1))
+          pure (ok <==> U64.fits ('s.R.seq + 1))
 
 fn seq_eq (st: record_state) (expected: U64.t)
   requires is_record_state st 's
   returns ok: bool
   ensures is_record_state st 's **
-          pure (ok ==> 's.R.seq == U64.v expected)
+          pure (ok <==> 's.R.seq == U64.v expected)
 
 fn application_keys_match (st: record_state) (key: array U8.t) (alg: C.aead_alg)
   (iv: array U8.t)

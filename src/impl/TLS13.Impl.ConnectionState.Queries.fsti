@@ -70,7 +70,7 @@ fn config_role_is_server
   requires connection_config_exactly cfg spec
   returns ok: bool
   ensures connection_config_exactly cfg spec **
-          pure (ok ==> spec.CS.config_role == CS.ServerEndpoint)
+          pure (ok <==> spec.CS.config_role == CS.ServerEndpoint)
 
 fn get_control_snapshot
   (c:connection_state)
@@ -782,12 +782,20 @@ fn can_buffer_protected_handshake
                CS.protected_handshake_buffering_stage stage
              | _ -> False))
 
+let server_extensions_gate (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerHelloSent /\
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+  U64.fits (st.cs_model.model_record.record_write.R.seq + 1) /\
+  B.length st.cs_model.model_handshake.hs_transcript + 6 <= Bounds.max_transcript_len
+
 fn can_send_encrypted_extensions_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_extensions_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerHelloSent /\
@@ -805,6 +813,17 @@ fn can_send_encrypted_extensions_runtime
                   M.TlsHandshake (M.EncryptedExtensions ([] <: GEE.encryptedExtensions));
               }))
 
+let server_certificate_gate (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  Some? st.cs_model.model_handshake.hs_encrypted_extensions /\
+  st.cs_model.model_handshake.hs_certificate == None /\
+  st.cs_model.model_handshake.hs_buffers.hb_certificate_leaf_der == None /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+  U64.fits (st.cs_model.model_record.record_write.R.seq + 1) /\
+  B.length st.cs_model.model_handshake.hs_transcript + 13 +
+    Bounds.max_server_certificate_chain_len <= Bounds.max_transcript_len
+
 fn can_send_certificate_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
@@ -816,6 +835,7 @@ fn can_send_certificate_runtime
                 | None -> False)
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_certificate_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
@@ -838,12 +858,20 @@ fn can_send_certificate_runtime
                  B.length cfg.CS.server_certificate_chain <= max_transcript_len
              | None -> False))
 
+let server_signing_gate (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  Some? st.cs_model.model_handshake.hs_certificate /\
+  st.cs_model.model_handshake.hs_certificate_verify == None /\
+  st.cs_model.model_handshake.hs_buffers.hb_certificate_verify_input == None
+
 fn can_sign_certificate_verify_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_signing_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
@@ -852,12 +880,26 @@ fn can_sign_certificate_verify_runtime
             st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == None /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input == None)
 
+let server_verify_gate (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  Some? st.cs_model.model_handshake.hs_certificate /\
+  not st.cs_model.model_handshake.hs_certificate_verify_verified /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+  st.cs_model.model_record.record_write.R.seq == 2 /\
+  (match st.cs_model.model_handshake.hs_certificate_verify with
+   | None -> False
+   | Some cv ->
+     B.length st.cs_model.model_handshake.hs_transcript + 8 +
+       B.length (Sem.certificateVerify_signature_bytes cv) <= Bounds.max_transcript_len)
+
 fn can_send_certificate_verify_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_verify_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
@@ -884,12 +926,21 @@ fn can_send_certificate_verify_runtime
                  CL.message_value = M.TlsHandshake (M.CertificateVerify cv);
                })))
 
+let server_finished_gate (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  st.cs_model.model_handshake.hs_certificate_verify_verified /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+  U64.fits (st.cs_model.model_record.record_write.R.seq + 1) /\
+  B.length st.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len
+
 fn can_send_server_finished_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_finished_gate st0) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\

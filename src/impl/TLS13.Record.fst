@@ -101,12 +101,9 @@ let seq_can_advance (seq:U64.t) : bool = U64.lt seq u64_max
 
 let lemma_seq_can_advance_fits (seq:U64.t)
   : Lemma
-      (requires seq_can_advance seq)
-      (ensures U64.fits (U64.v seq + 1))
+      (seq_can_advance seq <==> U64.fits (U64.v seq + 1))
 =
-  assert (U64.v u64_max == 18446744073709551615);
-  assert (U64.v seq < U64.v u64_max);
-  assert (U64.v seq + 1 < 18446744073709551616)
+  assert (U64.v u64_max == 18446744073709551615)
 
 let lemma_record_nonce_byte
   (sequence_number:U64.t)
@@ -241,13 +238,13 @@ fn can_advance_seq (st: record_state)
   requires is_record_state st 's
   returns ok: bool
   ensures is_record_state st 's **
-          pure (ok ==> U64.fits ('s.R.seq + 1))
+          pure (ok <==> U64.fits ('s.R.seq + 1))
 {
   unfold (is_record_state st 's);
   let seq = !st.seq;
   let ok = seq_can_advance seq;
+  lemma_seq_can_advance_fits seq;
   if ok {
-    lemma_seq_can_advance_fits seq;
     with key_s. assert (V.pts_to st.key key_s);
     with alg_s. assert (Box.pts_to st.alg alg_s);
     with iv_s. assert (V.pts_to st.iv iv_s);
@@ -271,7 +268,7 @@ fn seq_eq (st: record_state) (expected: U64.t)
   requires is_record_state st 's
   returns ok: bool
   ensures is_record_state st 's **
-          pure (ok ==> 's.R.seq == U64.v expected)
+          pure (ok <==> 's.R.seq == U64.v expected)
 {
   unfold (is_record_state st 's);
   with key_b alg_b iv_b seq_b installed_b. _;
