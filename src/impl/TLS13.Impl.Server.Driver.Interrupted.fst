@@ -88,6 +88,56 @@ ensures after_write complete d 'st 'certificate_chain 'credential_identity 'buff
 }
 
 ghost
+fn package_write_sent (d:DS.buffered_driver) (complete:bool)
+requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write_sent complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'sent
+{
+  fold (after_write_sent complete d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len 'sent);
+}
+
+ghost
+fn from_live (d:DS.buffered_driver)
+requires DS.buffered_driver_exactly d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len
+ensures after_write_sent true d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'st.CS.cs_wire_log.CL.raw_sent
+{
+  unfold (DS.buffered_driver_exactly d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len);
+  with model received committed sent.
+    unfold (DS.buffered_driver_indexed d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed sent);
+  Seq.lemma_eq_elim sent 'st.CS.cs_wire_log.CL.raw_sent;
+  fold (DS.buffered_driver_indexed d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len model received committed sent);
+  fold (settled_indexed true d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len model received committed sent);
+  package_write_sent d true;
+  rewrite (after_write_sent true d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len sent)
+    as (after_write_sent true d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len 'st.CS.cs_wire_log.CL.raw_sent);
+}
+
+ghost
+fn forget_sent (d:DS.buffered_driver) (complete:bool)
+requires after_write_sent complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'sent
+ensures after_write complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len
+{
+  unfold (after_write_sent complete d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len 'sent);
+  with model received committed.
+    assert (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+  package_write d complete;
+}
+
+ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
   (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires

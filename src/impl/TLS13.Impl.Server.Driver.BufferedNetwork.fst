@@ -1247,14 +1247,16 @@ fn read
         exists* st1 network_out_bytes app_out_bytes received.
           S.traced_local_transition log 'history 'st0 st1 'credential_identity
             (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
-          Interrupted.after_write
+          Interrupted.after_write_sent
             (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
             d
             st1
             'certificate_chain
             'credential_identity
             'buffered
-            'buffered_len **
+            'buffered_len
+            (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+              (CPI.output_prefix network_out_bytes result.local_write_written)) **
           pts_to payload 'payload_bytes **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **
@@ -1524,7 +1526,14 @@ fn read
             (B.append 'st0.CS.cs_wire_log.CL.raw_sent
               (CPI.output_prefix network_out_bytes written))));
       Interrupted.finish_write d written resp.ST.network_out_len 'buffered 'buffered_len;
-      Interrupted.package_write d (SZ.eq written resp.ST.network_out_len);
+      Interrupted.package_write_sent d (SZ.eq written resp.ST.network_out_len);
+      rewrite (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+        (Seq.append sent (CPI.output_prefix network_out_bytes written)))
+        as (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+          d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes written)));
       ({
         local_write_resp = resp;
         local_write_written = written;
@@ -1603,6 +1612,8 @@ fn process_local_event
   let log = GR.alloc #RT.trace [];
   let result = process_local_event_traced #log
     d kind payload payload_len network_out network_out_len app_out app_out_len;
+  Interrupted.forget_sent d
+    (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len);
   S.forget_local_transition #log kind result.local_write_resp;
   with st1 network_out_bytes app_out_bytes.
     assert (

@@ -68,6 +68,14 @@ incomplete writes. This is stronger than merely retaining an unspecified
 strict prefix or proving history growth. The server's bounded local-action
 drain now composes these snapshots into its transmitted-output journal;
 whole-handshake public observations remain separate.
+The server's traced buffered local writer additionally retains
+`Interrupted.after_write_sent`, indexing both physical ownership and the
+current history reference by that exact returned-count prefix.
+`Server.HandshakeTrace.Current` provides joint execution/ownership journals,
+with verified empty, single-step, complete-prefix resume, concatenation, and
+widening operations. They retain credential ownership and the same entropy
+suffix. The server local-action callers currently use an explicit forgetful
+adapter; propagating this joint index through the server workflow remains open.
 Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.

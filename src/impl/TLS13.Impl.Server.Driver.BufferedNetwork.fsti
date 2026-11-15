@@ -139,9 +139,11 @@ fn process_local_event_traced
     exists* st1 network_out_bytes app_out_bytes received.
       S.traced_local_transition log 'history 'st0 st1 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
-      Interrupted.after_write
+      Interrupted.after_write_sent
         (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
-        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.local_write_written)) **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **

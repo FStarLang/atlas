@@ -388,6 +388,8 @@ fn process_empty_local_event_exact_once
       exact_network_out_len
       app_out
       app_out_len;
+  Interrupted.forget_sent d
+    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
   with st1 exact_network_out_bytes app_out_bytes.
     assert (
       Interrupted.after_write
@@ -514,7 +516,15 @@ fn process_empty_local_event_once
       network_out_len
       app_out
       app_out_len;
-  with st1 network_out_bytes app_out_bytes. _;
+  Interrupted.forget_sent d
+    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
+  with st1 network_out_bytes app_out_bytes.
+    assert (
+      Interrupted.after_write
+        (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes);
   LocalOutput.lemma_failed_empty 'st0 st1 result.BN.local_write_resp
     kind B.empty network_out_bytes app_out_bytes;
   record_dispatch #log d #network_out_bytes #app_out_bytes kind

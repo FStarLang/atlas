@@ -82,6 +82,21 @@ let settled_indexed
     buffered buffered_len model received committed sent
 
 noextract
+let after_write_sent
+  (complete:bool)
+  (d:DS.buffered_driver)
+  (st:CS.connection_state)
+  (certificate_chain:B.bytes)
+  (credential_identity:CS.server_credential_identity)
+  (buffered:B.bytes)
+  (buffered_len:SZ.t)
+  (sent:B.bytes)
+  : slprop =
+  exists* model received committed.
+    settled_indexed complete d st certificate_chain credential_identity
+      buffered buffered_len model received committed sent
+
+noextract
 let after_write
   (complete:bool)
   (d:DS.buffered_driver)
@@ -118,6 +133,27 @@ fn package_write (d:DS.buffered_driver) (complete:bool)
 requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
   'buffered 'buffered_len 'model 'received 'committed 'sent
 ensures after_write complete d 'st 'certificate_chain 'credential_identity 'buffered 'buffered_len
+
+ghost
+fn package_write_sent (d:DS.buffered_driver) (complete:bool)
+requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write_sent complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'sent
+
+ghost
+fn from_live (d:DS.buffered_driver)
+requires DS.buffered_driver_exactly d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len
+ensures after_write_sent true d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'st.CS.cs_wire_log.CL.raw_sent
+
+ghost
+fn forget_sent (d:DS.buffered_driver) (complete:bool)
+requires after_write_sent complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'sent
+ensures after_write complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len
 
 ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
