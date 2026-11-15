@@ -18,6 +18,11 @@ module L = FStar.List.Tot
 module E = Atlas.KeySchedule.Encoding
 module F = Atlas.KeySchedule.Finite
 module Seq = FStar.Seq
+module Random = Atlas.KeySchedule.RandomTrace
+module Entropy = Atlas.KeySchedule.Entropy
+module D = SSProve.Distribution
+
+open FStar.Real
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -52,6 +57,49 @@ let concrete certificate_chain signer capacity sample =
           E.bytes_inverse (suffix certificate_chain bytes) in
   FStar.Classical.forall_intro law;
   f
+
+let concrete_samples certificate_chain signer capacity =
+  let failed = concrete certificate_chain signer capacity None in
+  let table = F.tabulate 32
+    (fun nonce ->
+      if L.length nonce = 32 then
+        concrete certificate_chain signer capacity (Some (E.to_bytes nonce))
+      else (fun _ -> None))
+    (fun _ -> None) in
+  let f (sample:option S.nonce) : builder =
+    match sample with
+    | None -> failed
+    | Some nonce -> table (E.from_bytes nonce) in
+  let law (sample:option S.nonce)
+    : Lemma (realizes certificate_chain signer capacity sample (f sample)) =
+    match sample with
+    | None -> ()
+    | Some nonce -> E.bytes_inverse nonce in
+  FStar.Classical.forall_intro law;
+  f
+
+let run_refines rng policy history capacity f hello =
+  if capacity < 72 then ()
+  else (
+    assert (D.equivalent (rng history 32) (Random.ideal_source policy history 32));
+    let law (test:outcome -> Tot real)
+      : Lemma (D.expect (run rng history capacity f hello) test ==
+          D.expect (run (Random.ideal_source policy) history capacity f hello) test) =
+      let observe (sample:option S.nonce) : Tot real = test (f sample hello) in
+      D.expect_map_as (rng history 32) (sample_result f hello) test observe;
+      D.expect_map_as (Random.ideal_source policy history 32)
+        (sample_result f hello) test observe;
+      assert (D.expect (rng history 32) observe ==
+        D.expect (Random.ideal_source policy history 32) observe) in
+    FStar.Classical.forall_intro law)
+
+let run_normalized rng policy history capacity f hello =
+  run_refines rng policy history capacity f hello;
+  if capacity < 72 then ()
+  else (
+    D.expect_map (Random.ideal_source policy history 32)
+      (sample_result f hello) (fun _ -> 1.0R);
+    Entropy.attempt_normalized 32 (policy (RT.public_history history) 32))
 
 let unsigned_state certificate_chain hello before after_extensions after_certificate
     extensions_wire certificate_wire =

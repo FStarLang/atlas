@@ -17,6 +17,10 @@ module S = Atlas.KeySchedule.Signing
 module RT = TLS13.Crypto.RandomTrace
 module E = Atlas.KeySchedule.Encoding
 module L = FStar.List.Tot
+module Random = Atlas.KeySchedule.RandomTrace
+module D = SSProve.Distribution
+
+open FStar.Real
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -54,7 +58,9 @@ let evaluate (certificate_chain:chain) (signer:S.functions) (capacity:nat)
 
 let suffix_bound : nat = 27 + Bounds.max_server_certificate_chain_len + 72
 
-type builder = TLS.Types.bytes -> option (bytes:TLS.Types.bytes{L.length bytes <= suffix_bound})
+type outcome = option (bytes:TLS.Types.bytes{L.length bytes <= suffix_bound})
+type builder = TLS.Types.bytes -> outcome
+type samples = option S.nonce -> builder
 
 let output (f:builder) (hello:TLS.Types.bytes) : option B.bytes =
   match f hello with | None -> None | Some bytes -> Some (E.to_bytes bytes)
@@ -64,6 +70,18 @@ let realizes (certificate_chain:chain) (signer:S.functions) (capacity:nat)
   forall hello. L.length hello <= 16762 ==>
     output f hello == evaluate certificate_chain signer capacity sample (E.to_bytes hello)
 
+let sample_realizes (certificate_chain:chain) (signer:S.functions) (capacity:nat)
+  (f:samples) : prop =
+  forall sample. realizes certificate_chain signer capacity sample (f sample)
+
+let sample_result (f:samples) (hello:TLS.Types.bytes) (sample:option S.nonce) : outcome =
+  f sample hello
+
+let run (rng:Random.source) (history:RT.trace) (capacity:nat)
+  (f:samples) (hello:TLS.Types.bytes) : D.dist outcome =
+  if capacity < 72 then D.Return None
+  else D.map (sample_result f hello) (rng history 32)
+
 val length (certificate_chain:chain) (bytes:signature)
   : Lemma (B.length (suffix certificate_chain bytes) ==
     27 + B.length certificate_chain + B.length bytes)
@@ -71,6 +89,22 @@ val length (certificate_chain:chain) (bytes:signature)
 val concrete (certificate_chain:chain) (signer:S.functions) (capacity:nat)
   (sample:option S.nonce)
   : GTot (f:builder{realizes certificate_chain signer capacity sample f})
+
+val concrete_samples (certificate_chain:chain) (signer:S.functions) (capacity:nat)
+  : GTot (f:samples{sample_realizes certificate_chain signer capacity f})
+
+val run_refines (rng:Random.source) (policy:Random.failure_policy)
+  (history:RT.trace) (capacity:nat) (f:samples) (hello:TLS.Types.bytes)
+  : Lemma
+      (requires Random.per_call rng policy)
+      (ensures D.equivalent (run rng history capacity f hello)
+        (run (Random.ideal_source policy) history capacity f hello))
+
+val run_normalized (rng:Random.source) (policy:Random.failure_policy)
+  (history:RT.trace) (capacity:nat) (f:samples) (hello:TLS.Types.bytes)
+  : Lemma
+      (requires Random.per_call rng policy)
+      (ensures D.mass (run rng history capacity f hello) == 1.0R)
 
 val unsigned_state (certificate_chain:chain) (hello:B.bytes)
   (before after_extensions after_certificate:CS.connection_state)

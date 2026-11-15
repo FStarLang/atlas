@@ -855,6 +855,13 @@ has exact length `27 + |chain| + |signature|` and respects the actual
 in the actual signing journal. Composing this optional result with failure
 observations and the network controller, and proving the joint sampling law,
 is still required.
+`ServerFlight.concrete_samples` also constructs a total family indexed by the
+optional signing sample. Its `run` takes the actual single 32-byte sampling
+branch (or returns failure without sampling when capacity is insufficient).
+`run_refines` transports the external conditional per-call law through the
+complete flight-content calculation, and `run_normalized` preserves total
+mass, including failed outcomes. This is a one-call probability theorem, not
+the joint law of the two endpoint executions.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
