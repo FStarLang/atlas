@@ -579,8 +579,7 @@ and protocol failures. Their existing traced APIs delegate to these indexed
 implementations before explicitly forgetting the extra indices. The client's
 `drain_pending_internal_indexed` likewise preserves all physical I/O indices
 while processing already-buffered handshake messages. These local preservation
-contracts support receipt chaining; the client still needs whole-handshake
-receive continuity.
+contracts support receipt chaining through both whole-handshake schedulers.
 The actual server local-action scheduler and bounded recursive local drain now
 use those indexed dispatchers. `BufferedLocal.current_execution_indexed` joins
 the same local journal and entropy suffix with exact received history,
@@ -663,8 +662,19 @@ cleanup body is now `Cleanup.close_failed_connect_from_indexed`: it retains
 the caller's exact received history through channel detachment and buffer
 release. The prior cleanup and sent-only packaging APIs delegate, explicitly
 hiding the receive index only in their compatibility contracts.
-The enclosing mixed client handshake and connection cleanup still need to use
-the indexed producers and receipt-chain composition.
+The actual mixed client scheduler now uses these producers:
+`Core.driver_handshake_indexed` returns `Current.io_outputs`, joining local
+actions, internal draining, actual socket reads, and recursive calls using
+the exact erased prefixes returned by `io_resume`. Its network wrapper retains
+the read-start receipt and per-drive read-fuel accounting; the actual network
+call still uses the current outer `fuel`. `Connect.run_indexed` starts the
+receive chain at the newly attached channel's empty history. Its
+`current_result_indexed` uses the same journal for functional/entropy execution,
+read-start continuity, and current received/sent ownership through success and
+every cleanup path, including partial writes, retained-input refusal, and
+missing application keys. The existing success guards and legacy entrypoints
+are preserved. These are endpoint I/O correspondence results, not yet a
+probabilistic interpretation or cryptographic theorem for the complete endpoints.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

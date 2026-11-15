@@ -46,6 +46,16 @@ let current_outcome (d:client_driver) (before after:CS.connection_state)
       client_driver_received_no_read_ahead after received)
   | _ -> Cleanup.closed_indexed d after (wire_history received sent)
 
+let current_result_indexed (d:client_driver) (before after:CS.connection_state)
+  (history final_history:RT.trace) (fuel:nat) (status:driver_workflow_status) : slprop =
+  exists* (steps:list HT.step).
+    current_outcome d before after (HT.received B.empty steps)
+      (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status **
+    pure (HTO.execution before after history final_history (2 * fuel)
+      (not (HT.complete steps)) (status = DriverWorkflowOk) steps /\
+      HT.reads_from B.empty steps /\
+      (not (HT.complete steps) ==> status == DriverWorkflowStepFailed))
+
 let current_result (d:client_driver) (before after:CS.connection_state)
   (history final_history:RT.trace) (fuel:nat) (status:driver_workflow_status) : slprop =
   exists* (steps:list HT.step) received.
@@ -53,6 +63,27 @@ let current_result (d:client_driver) (before after:CS.connection_state)
     pure (HTO.execution before after history final_history (2 * fuel)
       (not (HT.complete steps)) (status = DriverWorkflowOk) steps /\
       (not (HT.complete steps) ==> status == DriverWorkflowStepFailed))
+
+fn run_indexed
+  (#log:GR.ref RT.trace)
+  (d:client_driver)
+  (connect_host:array U8.t)
+  (connect_host_len:SZ.t)
+  (port:U16.t)
+  (local_fuel:SZ.t)
+  (fuel:SZ.t)
+  requires client_driver_live d 'st0 **
+           GR.pts_to log 'history **
+           pts_to connect_host 'connect_host_bytes **
+           pure (B.length 'connect_host_bytes == SZ.v connect_host_len)
+  returns status:driver_workflow_status
+  ensures exists* st1 final_history.
+          GR.pts_to log final_history **
+          current_result_indexed d 'st0 st1 'history final_history (SZ.v fuel) status **
+          pure (RTrace.bounded_trace (SZ.v fuel)
+            (status = DriverWorkflowStepFailed) 'history final_history) **
+          pure (STrace.traced 'st0 st1 'history final_history) **
+          pts_to connect_host 'connect_host_bytes
 
 fn run_traced
   (#log:GR.ref RT.trace)
