@@ -206,7 +206,9 @@ ghost fn record_dispatch
       d 'after 'certificate_chain 'identity 'buffered 'buffered_len
       'model 'received 'committed
       (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written)) **
-    pure (ST.server_local_event_end_to_end_correct
+    pure (ST.server_local_event_input_ready_with_credentials
+      'before kind B.empty 'certificate_chain 'identity /\
+      ST.server_local_event_end_to_end_correct
       'before 'after resp kind B.empty network application /\
       SZ.v written <= SZ.v resp.ST.network_out_len /\
       (resp.ST.status <> ST.StepOk ==> resp.ST.network_out_len == 0sz))

@@ -22,7 +22,13 @@ noeq type step = {
   written: SZ.t;
 }
 
+let ready (identity:B.bytes) (s:step) : prop =
+  exists (certificate_chain:B.bytes).
+    ST.server_local_event_input_ready_with_credentials
+      s.before s.kind B.empty certificate_chain identity
+
 let valid (identity secret:B.bytes) (s:step) : prop =
+  ready identity s /\
   S.local_transition_draws s.before s.after identity secret s.kind s.response s.entropy /\
   ST.server_local_event_end_to_end_correct
     s.before s.after s.response s.kind B.empty s.network s.application /\

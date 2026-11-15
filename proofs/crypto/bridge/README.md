@@ -931,17 +931,23 @@ identify their protected packets; `verify_step` uses the stored
 CertificateVerify, and `finished_step` uses the actual legal Finished check
 and installed handshake secret. Thus all five command kinds have adapters
 from actual local receipts, not assumptions about their serialized outputs.
-The remaining composition must establish the phase ordering, evolving traffic
-state, and causal transport policy across the complete endpoints.
+The remaining composition must connect these local receipts and the causal
+transport policy across the complete endpoints.
 The step adapters now preserve the configuration and handshake-key slots,
 advance the write sequence only for record sends, and establish the exact
 transcript append. Signing preserves the sequence and transcript on either
 outcome. `signing_prefix` composes the two unsigned sends with the actual
 signing receipt from a single entry state; `flight_packets` additionally
 composes the three-action signing-failure case or the five-action signed
-flight. It still takes the corresponding action shape and successful send
-responses as premises; it does not derive automatic phase selection or
-handle every earlier fuel/readiness exit.
+flight. Actual local journal validity now also retains the credential-aware
+input-readiness gate from the empty-local dispatcher. `next_kind` uses that
+gate to derive the unique action at each flight phase; `advance_phase` proves
+progression after successful protocol actions, including the final
+`HsServerFinishedSent` control state. The composed packet proof derives all
+five action kinds from entry-phase metadata rather than assuming them.
+It still takes the three-/five-entry trace shape and successful send responses
+as premises; phase uniqueness for a recorded action does not establish that
+an action occurs, or account for every earlier fuel/readiness exit.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

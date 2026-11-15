@@ -62,6 +62,21 @@ let concrete chain signer capacity sample alg sequence =
 let bounded f write index initial hello traffic =
   Write.bounded write index initial (f hello traffic)
 
+let next_kind position identity step =
+  let chain = ID.indefinite_description_ghost B.bytes
+    (fun chain -> ST.server_local_event_input_ready_with_credentials
+      step.LT.before step.LT.kind B.empty chain identity) in
+  if step.LT.kind = ST.LocalSendCertificateVerify then (
+    let cv = Some?.v step.LT.before.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify in
+    assert (CS.legal_handshake_message step.LT.before.CS.cs_model CL.Sent (M.CertificateVerify cv))
+  );
+  match position with
+  | 0 -> ()
+  | 1 -> ()
+  | 2 -> ()
+  | 3 -> ()
+  | _ -> ()
+
 let signing_step chain identity secret signer hello sample step =
   let input = F.signing_input chain hello in
   assert (Auth.signing_input step.LT.before == input);
@@ -190,17 +205,66 @@ let finished_step identity secret epoch alg sequence traffic step =
      | _ -> ())
   | _ -> ()
 
+let advance_phase position identity secret step =
+  next_kind position identity step;
+  match position with
+  | 0 ->
+    let wire = ID.indefinite_description_ghost B.bytes
+      (fun wire -> step.LT.after == CM.sent_encrypted_extensions_state step.LT.before [] wire) in
+    ()
+  | 1 ->
+    assert (Some? step.LT.before.CS.cs_model.CS.model_config.CS.config_server);
+    let config = Some?.v step.LT.before.CS.cs_model.CS.model_config.CS.config_server in
+    let wire = ID.indefinite_description_ghost B.bytes
+      (fun wire -> step.LT.after == CM.sent_certificate_state step.LT.before
+        (Send.mk_cert_witness config.CS.server_certificate_chain) wire) in
+    ()
+  | 2 ->
+    let len = ID.indefinite_description_ghost SZ.t
+      (fun len -> exists (output:B.bytes).
+        Auth.signing_state step.LT.before step.LT.after identity output (Some len)) in
+    let output = ID.indefinite_description_ghost B.bytes
+      (fun output -> Auth.signing_state step.LT.before step.LT.after identity output (Some len)) in
+    ()
+  | _ ->
+    let (ev,sent,received) = local_response step in
+    match ev with
+    | CS.ConnNetworkEvent network ->
+      (match network.CL.message_value with
+       | M.TlsHandshake (M.CertificateVerify cv) ->
+         assert (position == 3);
+         assert (at_phase 4 step.LT.after)
+         by (FStar.Tactics.norm [delta_only [
+               `%at_phase; `%CS.step_handshake_message; `%CS.with_handshake_stage;
+               `%CS.append_handshake_to_transcript; `%TLS13.Transcript.append]; iota; zeta];
+             FStar.Tactics.smt ())
+       | M.TlsHandshake (M.Finished finished) ->
+         assert (position == 4);
+         protected_continuity step.LT.before step.LT.after (M.Finished finished)
+       | _ -> ())
+    | _ -> ()
+
 let signing_prefix chain identity secret signer hello sample epoch alg sequence traffic config
     extensions certificate signing =
   assert (LT.ordered [certificate;signing]);
+  next_kind 0 identity extensions;
   extensions_step identity secret epoch alg sequence traffic extensions;
+  advance_phase 0 identity secret extensions;
+  next_kind 1 identity certificate;
   certificate_step chain identity secret epoch alg (sequence+1) traffic config certificate;
+  advance_phase 1 identity secret certificate;
+  next_kind 2 identity signing;
   Seq.append_assoc hello (W.serialize_handshake (M.EncryptedExtensions []))
     (W.serialize_handshake (M.Certificate (Send.mk_cert_witness chain)));
-  signing_step chain identity secret signer hello sample signing
+  signing_step chain identity secret signer hello sample signing;
+  if Some? (F.signing_result chain signer 4096 sample hello) then
+    advance_phase 2 identity secret signing
 
 let flight_packets chain identity secret signer hello sample epoch alg sequence traffic config
     extensions certificate signing rest =
+  assert (Write.server_packets [] [])
+  by (FStar.Tactics.norm [delta_only [`%Write.server_packets]; iota; zeta];
+      FStar.Tactics.smt ());
   signing_prefix chain identity secret signer hello sample epoch alg sequence traffic config
     extensions certificate signing;
   let ee = Write.packet_command alg sequence traffic (M.EncryptedExtensions []) in
@@ -212,7 +276,10 @@ let flight_packets chain identity secret signer hello sample epoch alg sequence 
     Write.packets_cons cert certificate [sign] [signing];
     Write.packets_cons ee extensions [cert;sign] [certificate;signing]
   | Some signature, [verify;finished] ->
+    next_kind 3 identity verify;
     verify_step signature identity secret epoch alg (sequence+2) traffic verify;
+    advance_phase 3 identity secret verify;
+    next_kind 4 identity finished;
     Seq.append_assoc hello (F.unsigned chain)
       (W.serialize_handshake (M.CertificateVerify (F.certificate_verify signature)));
     assert (finished.LT.before.CS.cs_model.CS.model_handshake.CS.hs_transcript ==

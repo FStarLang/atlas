@@ -67,6 +67,32 @@ val bounded (f:builder) (write:Write.writer) (index:nat)
   (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret)
   : Lemma ((run f write index initial hello traffic).Write.attempted <= 5)
 
+type phase = n:nat{n < 5}
+
+let phase_kind (position:phase) : ST.local_event_kind =
+  match position with
+  | 0 -> ST.LocalSendEncryptedExtensions
+  | 1 -> ST.LocalSendCertificate
+  | 2 -> ST.LocalSignCertificateVerify
+  | 3 -> ST.LocalSendCertificateVerify
+  | _ -> ST.LocalSendServerFinished
+
+let at_phase (position:phase) (state:CS.connection_state) : prop =
+  let hs = state.cs_model.model_handshake in
+  state.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  state.cs_model.model_control == CS.ControlHandshaking
+    (if position = 0 then CS.HsServerHelloSent else CS.HsServerEncryptedFlightSent) /\
+  Some? hs.hs_keys.ks_client_handshake_traffic /\ Some? hs.hs_keys.ks_server_handshake_traffic /\
+  hs.hs_encrypted_extensions == (if position = 0 then None else Some []) /\
+  (if position <= 1 then hs.hs_certificate == None else Some? hs.hs_certificate) /\
+  (if position <= 2 then hs.hs_certificate_verify == None else Some? hs.hs_certificate_verify) /\
+  hs.hs_certificate_verify_verified == (position = 4)
+
+val next_kind (position:phase) (identity:B.bytes) (step:LT.step)
+  : Lemma
+      (requires LT.ready identity step /\ at_phase position step.before)
+      (ensures step.kind == phase_kind position)
+
 let retained (before after:CS.connection_state) : prop =
   after.cs_model.model_config == before.cs_model.model_config /\
   after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys
@@ -159,6 +185,14 @@ val finished_step (identity secret:B.bytes) (epoch:Record.epoch)
             (C.sha256 step.before.cs_model.model_handshake.hs_transcript))) /\
         step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent)
 
+val advance_phase (position:phase) (identity secret:B.bytes) (step:LT.step)
+  : Lemma
+      (requires LT.valid identity secret step /\ at_phase position step.before /\
+        step.response.ST.status == ST.StepOk)
+      (ensures
+        (if position < 4 then at_phase (position+1) step.after
+         else step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent))
+
 val signing_prefix (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
   (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)
@@ -168,8 +202,7 @@ val signing_prefix (chain:F.chain) (identity secret:B.bytes)
       (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
         LT.valid identity secret extensions /\ LT.valid identity secret certificate /\
         LT.valid identity secret signing /\ LT.ordered [extensions;certificate;signing] /\
-        extensions.kind == ST.LocalSendEncryptedExtensions /\
-        certificate.kind == ST.LocalSendCertificate /\ signing.kind == ST.LocalSignCertificateVerify /\
+        at_phase 0 extensions.before /\
         certificate.before == extensions.after /\ signing.before == certificate.after /\
         extensions.before.cs_model.model_config.config_server == Some config /\
         config.server_certificate_chain == chain /\
@@ -195,6 +228,7 @@ val signing_prefix (chain:F.chain) (identity secret:B.bytes)
          | Some signature ->
            signing.after.cs_model.model_handshake.hs_certificate_verify ==
              Some (F.certificate_verify signature) /\
+           at_phase 3 signing.after /\
            signing.after.cs_model.model_control ==
              CS.ControlHandshaking CS.HsServerEncryptedFlightSent))
 
@@ -207,8 +241,7 @@ val flight_packets (chain:F.chain) (identity secret:B.bytes)
       (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
         LT.valid identity secret extensions /\ LT.valid identity secret certificate /\
         LT.valid identity secret signing /\ LT.ordered [extensions;certificate;signing] /\
-        extensions.kind == ST.LocalSendEncryptedExtensions /\
-        certificate.kind == ST.LocalSendCertificate /\ signing.kind == ST.LocalSignCertificateVerify /\
+        at_phase 0 extensions.before /\
         certificate.before == extensions.after /\ signing.before == certificate.after /\
         extensions.before.cs_model.model_config.config_server == Some config /\
         config.server_certificate_chain == chain /\
@@ -223,7 +256,6 @@ val flight_packets (chain:F.chain) (identity secret:B.bytes)
          | Some _, [verify;finished] ->
            LT.valid identity secret verify /\ LT.valid identity secret finished /\
            verify.LT.before == signing.after /\ finished.LT.before == verify.LT.after /\
-           verify.LT.kind == ST.LocalSendCertificateVerify /\ finished.LT.kind == ST.LocalSendServerFinished /\
            verify.LT.response.ST.status == ST.StepOk /\ finished.LT.response.ST.status == ST.StepOk
          | _, _ -> False))
       (ensures Write.server_packets (commands chain signer 4096 sample alg sequence hello traffic)
