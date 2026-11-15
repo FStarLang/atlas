@@ -107,6 +107,35 @@ fn free_disconnected_client_driver
 }
 
 inline_for_extraction
+fn close_failed_connect_from_indexed
+  (d:client_driver)
+  (channel:BT.t)
+  requires buffered_driver_indexed (client_buffered_driver d channel)
+             'st0 'buffered 'buffered_len 'model 'received 'committed 'sent **
+           Box.pts_to d.client_driver_channel no_channel **
+           client_driver_buffers d
+  ensures closed_indexed d 'st0
+    (DS.wire_history 'received 'st0.CS.cs_wire_log.CL.raw_sent)
+{
+  unfold (buffered_driver_indexed (client_buffered_driver d channel)
+    'st0 'buffered 'buffered_len 'model 'received 'committed 'sent);
+  Seq.lemma_eq_elim 'sent 'st0.CS.cs_wire_log.CL.raw_sent;
+  let storage = BT.close_detach channel;
+  with storage_model.
+    assert (BT.is_storage storage storage_model);
+  BT.lemma_same_storage_unique channel d.client_driver_storage storage;
+  rewrite (BT.is_storage storage storage_model) as
+    (BT.is_storage d.client_driver_storage storage_model);
+  rewrite
+    (buffered_driver_canonical_progress (client_buffered_driver d channel) 'st0)
+    as (client_driver_canonical_progress d 'st0);
+  free_disconnected_client_driver_indexed d;
+  rewrite (closed_indexed d 'st0 (DS.wire_history 'received 'sent))
+    as (closed_indexed d 'st0
+      (DS.wire_history 'received 'st0.CS.cs_wire_log.CL.raw_sent));
+}
+
+inline_for_extraction
 fn close_failed_connect_indexed
   (d:client_driver)
   (channel:BT.t)
@@ -140,34 +169,7 @@ fn close_failed_connect_indexed
       received
       committed
       sent);
-  unfold (buffered_driver_indexed
-    (client_buffered_driver d channel)
-    'st0
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len)
-    model
-    received
-    committed
-    sent);
-  Seq.lemma_eq_elim sent 'st0.CS.cs_wire_log.CL.raw_sent;
-  let storage = BT.close_detach channel;
-  with storage_model.
-    assert (BT.is_storage storage storage_model);
-  BT.lemma_same_storage_unique
-    channel
-    d.client_driver_storage
-    storage;
-  rewrite (BT.is_storage storage storage_model) as
-    (BT.is_storage d.client_driver_storage storage_model);
-  rewrite
-    (buffered_driver_canonical_progress
-      (client_buffered_driver d channel)
-      'st0)
-    as
-    (client_driver_canonical_progress d 'st0);
-  free_disconnected_client_driver_indexed d;
-  rewrite (closed_indexed d 'st0 (DS.wire_history received sent))
-    as (closed_indexed d 'st0 (DS.wire_history received 'st0.CS.cs_wire_log.CL.raw_sent));
+  close_failed_connect_from_indexed d channel;
 }
 
 inline_for_extraction

@@ -657,6 +657,12 @@ No-op/external-payload choices preserve the indices; actual dispatch retains
 them on success, protocol failure, and partial writes. Authentication queries
 and zero-output authentication transitions no longer forget the input owner.
 Legacy traced entrypoints delegate and explicitly forget only the added indices.
+`Client.Driver.Interrupted.package_top_indexed` preserves the supplied receive
+history when packaging a partially written connection. The actual failed-connect
+cleanup body is now `Cleanup.close_failed_connect_from_indexed`: it retains
+the caller's exact received history through channel detachment and buffer
+release. The prior cleanup and sent-only packaging APIs delegate, explicitly
+hiding the receive index only in their compatibility contracts.
 The enclosing mixed client handshake and connection cleanup still need to use
 the indexed producers and receipt-chain composition.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through

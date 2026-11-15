@@ -55,6 +55,17 @@ fn free_disconnected_client_driver
   ensures DS.client_driver_closed d 'st0
 
 inline_for_extraction
+fn close_failed_connect_from_indexed
+  (d:DS.client_driver)
+  (channel:BT.t)
+  requires DS.buffered_driver_indexed (DS.client_buffered_driver d channel)
+             'st0 'buffered 'buffered_len 'model 'received 'committed 'sent **
+           Box.pts_to d.DS.client_driver_channel DS.no_channel **
+           DS.client_driver_buffers d
+  ensures closed_indexed d 'st0
+    (DS.wire_history 'received 'st0.CS.cs_wire_log.CL.raw_sent)
+
+inline_for_extraction
 fn close_failed_connect_indexed
   (d:DS.client_driver)
   (channel:BT.t)

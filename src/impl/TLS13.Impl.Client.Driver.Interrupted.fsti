@@ -200,6 +200,15 @@ let connected_after_write
   else top_exactly d st received sent
 
 ghost
+fn package_top_indexed (d:DS.client_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.client_driver_channel (Some channel) **
+  settled_indexed false (DS.client_buffered_driver d channel)
+    'st 'buffered 'buffered_len 'model 'received 'committed 'sent **
+  DS.client_driver_buffers d
+ensures top_exactly d 'st 'received 'sent
+
+ghost
 fn package_top_sent (d:DS.client_driver) (channel:BT.t)
 requires
   Box.pts_to d.DS.client_driver_channel (Some channel) **
