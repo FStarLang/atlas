@@ -646,7 +646,19 @@ physical pending buffer, received and committed input, and sent history;
 the original APIs delegate before forgetting those indices. The shared
 connection-frame helpers preserve the same indices, and the strengthened
 certificate-validation implementation verifies with its proof limit reduced
-from 100 to 10. The local-action scheduler still needs to use these entrypoints.
+from 100 to 10.
+`Core.process_ready_internal_local_action_once_indexed`,
+`driver_handshake_step_indexed`, and
+`top_driver_process_one_local_action_indexed` now retain these indices through
+the actual local-action scheduler, including certificate validation and
+CertificateVerify authentication. `ready_action_ownership_indexed` joins the
+same response/output witness to exact current input and sent ownership.
+No-op/external-payload choices preserve the indices; actual dispatch retains
+them on success, protocol failure, and partial writes. Authentication queries
+and zero-output authentication transitions no longer forget the input owner.
+Legacy traced entrypoints delegate and explicitly forget only the added indices.
+The enclosing mixed client handshake and connection cleanup still need to use
+the indexed producers and receipt-chain composition.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or
