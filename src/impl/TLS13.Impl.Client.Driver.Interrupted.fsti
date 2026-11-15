@@ -76,6 +76,19 @@ let after_write
   else exactly d.DS.top_buffered_driver_core st buffered buffered_len
 
 noextract
+let after_write_sent
+  (complete:bool)
+  (d:DS.top_buffered_driver)
+  (st:CS.connection_state)
+  (buffered:B.bytes)
+  (buffered_len:SZ.t)
+  (sent:B.bytes)
+  : slprop =
+  exists* model received committed.
+    settled_indexed complete d.DS.top_buffered_driver_core
+      st buffered buffered_len model received committed sent
+
+noextract
 let top_after_write
   (complete:bool)
   (d:DS.top_driver)
@@ -106,6 +119,17 @@ ghost
 fn package_write (d:DS.top_buffered_driver) (complete:bool)
 requires settled_indexed complete d.DS.top_buffered_driver_core
   'st 'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write complete d 'st 'buffered 'buffered_len
+
+ghost
+fn package_write_sent (d:DS.top_buffered_driver) (complete:bool)
+requires settled_indexed complete d.DS.top_buffered_driver_core
+  'st 'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write_sent complete d 'st 'buffered 'buffered_len 'sent
+
+ghost
+fn forget_sent (d:DS.top_buffered_driver) (complete:bool)
+requires after_write_sent complete d 'st 'buffered 'buffered_len 'sent
 ensures after_write complete d 'st 'buffered 'buffered_len
 
 ghost

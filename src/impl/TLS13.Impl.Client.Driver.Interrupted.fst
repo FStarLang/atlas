@@ -84,6 +84,27 @@ ensures after_write complete d 'st 'buffered 'buffered_len
 }
 
 ghost
+fn package_write_sent (d:DS.top_buffered_driver) (complete:bool)
+requires settled_indexed complete d.DS.top_buffered_driver_core
+  'st 'buffered 'buffered_len 'model 'received 'committed 'sent
+ensures after_write_sent complete d 'st 'buffered 'buffered_len 'sent
+{
+  fold (after_write_sent complete d 'st 'buffered 'buffered_len 'sent);
+}
+
+ghost
+fn forget_sent (d:DS.top_buffered_driver) (complete:bool)
+requires after_write_sent complete d 'st 'buffered 'buffered_len 'sent
+ensures after_write complete d 'st 'buffered 'buffered_len
+{
+  unfold (after_write_sent complete d 'st 'buffered 'buffered_len 'sent);
+  with model received committed.
+    assert (settled_indexed complete d.DS.top_buffered_driver_core
+      'st 'buffered 'buffered_len model received committed 'sent);
+  package_write d complete;
+}
+
+ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
   (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires

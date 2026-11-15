@@ -1214,9 +1214,11 @@ fn process_local_event_traced
   returns result:local_write_result
   ensures
     exists* st1 network_out_bytes app_out_bytes received.
-      Interrupted.after_write
+      Interrupted.after_write_sent
         (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
-        d st1 'buffered 'buffered_len **
+        d st1 'buffered 'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.DS.local_write_written)) **
       HLocal.traced_local_event log 'history 'st0 st1 kind result.local_write_resp **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
@@ -1423,7 +1425,12 @@ fn process_local_event_traced
           (CPI.output_prefix network_out_bytes written))));
   Interrupted.finish_write d.top_buffered_driver_core written resp.CT.network_out_len
     'buffered 'buffered_len;
-  Interrupted.package_write d (SZ.eq written resp.CT.network_out_len);
+  Interrupted.package_write_sent d (SZ.eq written resp.CT.network_out_len);
+  rewrite (Interrupted.after_write_sent (SZ.eq written resp.CT.network_out_len)
+    d st1 'buffered 'buffered_len (Seq.append sent (CPI.output_prefix network_out_bytes written)))
+    as (Interrupted.after_write_sent (SZ.eq written resp.CT.network_out_len)
+      d st1 'buffered 'buffered_len
+      (B.append 'st0.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network_out_bytes written)));
   ({
     local_write_resp = resp;
     local_write_written = written;
@@ -1473,6 +1480,8 @@ fn process_local_event
   let log = GR.alloc #RT.trace [];
   let result = process_local_event_traced #log d kind payload payload_len
     network_out network_out_len app_out app_out_len;
+  Interrupted.forget_sent d
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
   with st1. assert (Interrupted.after_write
     (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
     d st1 'buffered 'buffered_len);

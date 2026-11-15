@@ -953,6 +953,8 @@ fn process_ready_internal_local_action_once_traced
           network_out_len
           app_out
           app_out_len;
+      Interrupted.forget_sent (top_driver_as_buffered d)
+        (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len);
       with st1 network_out_bytes app_out_bytes.
         assert (Interrupted.after_write
                   (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len)
@@ -1646,6 +1648,8 @@ fn top_driver_process_one_local_action_traced
                 network_out_len
                 app_out
                 app_out_len;
+            Interrupted.forget_sent (top_driver_as_buffered d)
+              (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len);
             with st2 network_out_bytes2 app_out_bytes2.
               assert (Interrupted.after_write
                         (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len)
@@ -1873,6 +1877,8 @@ fn top_driver_process_one_local_action_traced
                 network_out_len
                 app_out
                 app_out_len;
+            Interrupted.forget_sent (top_driver_as_buffered d)
+              (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len);
             with st2 network_out_bytes2 app_out_bytes2.
               assert (Interrupted.after_write
                         (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len)

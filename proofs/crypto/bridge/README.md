@@ -296,6 +296,21 @@ snapshot the unchanged live history; dispatched actions retain the snapshot
 from the actual buffered write. Count bounds hold even for protocol failure.
 Certificate validation and signature verification preserve these observations
 through their zero-output dispatches.
+The traced buffered local dispatcher additionally returns
+`Interrupted.after_write_sent`: live or interrupted channel ownership indexed
+by the actual returned-count prefix, not merely a historical snapshot. Its
+physical buffer and current TCP-history reference share that exact sent-byte
+index on both complete and partial writes. The legacy wrapper and three Core
+dispatch sites currently use an explicit forgetful adapter; propagating this
+joint ownership index through the whole journals and cleanup remains open.
+`Client.HandshakeTrace.Current` supplies the corresponding joint journal
+predicate: the same step list indexes both the functional/entropy execution
+and live physical ownership. Its verified empty, single-step, resume, and
+concatenation operations preserve that index, including terminal partial
+writes. Conversion to the older snapshot API takes a fresh snapshot from the
+owned current history; it does not infer current equality from an old snapshot
+or change recorded write counts. These combinators are not yet used by the
+recursive client loop.
 `Client.ActionTrace` now supplies the shared action/entropy relations and a
 functional transition witness, retained by all three traced dispatchers.
 The authentication cases expose their actual payload witness rather than
