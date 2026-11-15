@@ -914,6 +914,12 @@ any later send and attempts at most five local actions. This is the public
 server write phase, not the complete endpoint controller: deriving its command
 obligations throughout the actual dispatcher, composing client processing and
 causal reads, and proving the joint sampling law remain necessary.
+`ServerFlightReplay.signing_step` now discharges the signing-command obligation
+from an actual valid local journal entry and its recorded optional nonce.
+It uses the endpoint's real 4096-byte signature buffer and proves the exact
+success/failure flag, including RNG failure and a rejected nonce; both outcomes
+produce zero network bytes. The successful P-256 signature-length theorem
+discharges the public builder's length guard rather than assuming it passes.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.

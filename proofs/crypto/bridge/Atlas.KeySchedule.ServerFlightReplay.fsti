@@ -10,6 +10,10 @@ module S = Atlas.KeySchedule.Signing
 module Send = TLS13.Impl.Server.Send
 module Write = Atlas.KeySchedule.WriteReplay
 module L = FStar.List.Tot
+module LT = TLS13.Impl.Server.LocalTrace
+module ST = TLS13.Impl.Server.Types
+module RT = TLS13.Crypto.RandomTrace
+module T = TLS13.Types
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -58,3 +62,15 @@ let run (f:builder) (write:Write.writer) (index:nat)
 val bounded (f:builder) (write:Write.writer) (index:nat)
   (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret)
   : Lemma ((run f write index initial hello traffic).Write.attempted <= 5)
+
+val signing_step (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes) (sample:option S.nonce) (step:LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.valid identity secret step /\ step.kind == ST.LocalSignCertificateVerify /\
+        step.before.cs_model.model_handshake.hs_transcript == B.append hello (F.unsigned chain) /\
+        step.entropy == [{RT.width=32; RT.value=sample}])
+      (ensures Write.server_command
+        {Write.wire=[]; Write.successful=Some? (F.signing_result chain signer 4096 sample hello)}
+        step)

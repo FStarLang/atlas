@@ -5,6 +5,16 @@ module F = Atlas.KeySchedule.ServerFlight
 module Finite = Atlas.KeySchedule.Finite
 module Write = Atlas.KeySchedule.WriteReplay
 module L = FStar.List.Tot
+module B = TLS13.Bytes
+module S = Atlas.KeySchedule.Signing
+module LT = TLS13.Impl.Server.LocalTrace
+module ST = TLS13.Impl.Server.Types
+module Server = TLS13.Impl.Server
+module Auth = TLS13.Impl.Server.Auth
+module O = TLS13.Impl.ServerCredentials
+module P = TLS13.Crypto.P256Signing
+module SZ = FStar.SizeT
+module ID = FStar.IndefiniteDescription
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -39,3 +49,25 @@ let concrete chain signer capacity sample alg sequence =
 
 let bounded f write index initial hello traffic =
   Write.bounded write index initial (f hello traffic)
+
+let signing_step chain identity secret signer hello sample step =
+  let input = F.signing_input chain hello in
+  assert (Auth.signing_input step.LT.before == input);
+  assert (Server.local_transition_draws step.LT.before step.LT.after identity secret
+    step.LT.kind step.LT.response step.LT.entropy);
+  let result = ID.indefinite_description_ghost (option SZ.t)
+    (fun result -> exists (output:B.bytes).
+      O.signing_execution identity secret input 4096 output result step.LT.entropy /\
+      step.LT.response.ST.status == (if Some? result then ST.StepOk else ST.IllegalTransition) /\
+      SZ.v step.LT.response.ST.network_out_len == 0) in
+  let output = ID.indefinite_description_ghost B.bytes
+    (fun output -> O.signing_execution identity secret input 4096 output result step.LT.entropy) in
+  S.execution_refines identity secret signer input 4096
+    (O.observed_signature output result) step.LT.entropy;
+  (match sample with
+   | None -> ()
+   | Some nonce ->
+     (match signer.S.sign input nonce with
+      | None -> ()
+      | Some bytes -> P.successful identity secret input nonce bytes));
+  Write.empty_matches step
