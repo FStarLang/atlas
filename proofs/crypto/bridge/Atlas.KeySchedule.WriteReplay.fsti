@@ -1,0 +1,130 @@
+module Atlas.KeySchedule.WriteReplay
+
+module B = TLS13.Bytes
+module E = Atlas.KeySchedule.Encoding
+module R = Atlas.KeySchedule.Records
+module L = FStar.List.Tot
+module S = FStar.Seq
+module SZ = FStar.SizeT
+module LT = TLS13.Impl.Server.LocalTrace
+module ST = TLS13.Impl.Server.Types
+module CPI = Common.ProtocolImplementation
+module C = TLS13.Crypto.Spec
+module Record = TLS13.Record.Spec
+module CS = TLS13.Spec.StateMachine
+module CL = TLS13.ConnectionLog
+module M = TLS13.Messages
+module W = TLS13.Wire.Spec
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+type command = {
+  wire:TLS.Types.bytes;
+  successful:bool
+}
+
+type writer = nat -> TLS.Types.bytes -> wire:TLS.Types.bytes ->
+  Tot (written:nat{written <= L.length wire})
+
+type status = | Finished | ProtocolFailed | TransportFailed
+
+type result = {
+  sent:TLS.Types.bytes;
+  attempted:nat;
+  status:status
+}
+
+let extend (initial chunk:TLS.Types.bytes) : TLS.Types.bytes =
+  E.from_bytes (B.append (E.to_bytes initial) (E.to_bytes chunk))
+
+let rec run (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) : Tot result (decreases commands) =
+  match commands with
+  | [] -> {sent=initial; attempted=0; status=Finished}
+  | command::rest ->
+    let observed = R.observe_write command.wire (write index initial command.wire) in
+    let next = extend initial observed.R.sent in
+    if not observed.R.complete then
+      {sent=next; attempted=1; status=TransportFailed}
+    else if not command.successful then
+      {sent=next; attempted=1; status=ProtocolFailed}
+    else
+      let result = run write (index+1) next rest in
+      {result with attempted=result.attempted+1}
+
+val bounded (write:writer) (index:nat) (initial:TLS.Types.bytes) (commands:list command)
+  : Lemma ((run write index initial commands).attempted <= L.length commands)
+      (decreases commands)
+
+let server_command (command:command) (step:LT.step) : prop =
+  SZ.v step.response.ST.network_out_len <= B.length step.network /\
+  E.to_bytes command.wire ==
+    S.slice step.network 0 (SZ.v step.response.ST.network_out_len) /\
+  command.successful == (step.response.ST.status = ST.StepOk)
+
+// Local obligations, not a hypothesis equating whole executions.
+let rec server_commands (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) (steps:list LT.step) : Tot prop (decreases steps) =
+  match steps, commands with
+  | [], [] -> True
+  | step::rest, command::tail ->
+    server_command command step /\
+    SZ.v step.LT.written == write index initial command.wire /\
+    (if step.LT.response.ST.status = ST.StepOk &&
+        SZ.eq step.LT.written step.LT.response.ST.network_out_len
+     then server_commands write (index+1)
+       (E.from_bytes (B.append (E.to_bytes initial)
+         (CPI.output_prefix step.LT.network step.LT.written))) tail rest
+     else rest == [])
+  | _, _ -> False
+
+val server_journal (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_commands write index initial commands steps)
+      (ensures
+        E.to_bytes (run write index initial commands).sent ==
+          LT.sent (E.to_bytes initial) steps /\
+        (run write index initial commands).attempted == L.length steps /\
+        ((run write index initial commands).status == TransportFailed <==>
+          not (LT.complete steps)) /\
+        ((run write index initial commands).status == Finished <==>
+          LT.successful steps))
+      (decreases steps)
+
+val protected_command (limit:nat) (f:R.encoder) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
+  (step:LT.step) (msg:M.handshake_msg) (raw_sent raw_received:B.bytes)
+  : Lemma
+      (requires 16640 <= limit /\ R.realizes limit alg sequence f /\
+        step.before.CS.cs_model.CS.model_record.CS.record_write ==
+          R.traffic_state epoch alg sequence traffic /\
+        not (CS.network_message_is_cleartext CL.Sent (M.TlsHandshake msg)) /\
+        ST.legal_local_response step.before step.after step.response step.kind B.empty
+          (CS.ConnNetworkEvent {CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg})
+          raw_sent raw_received step.network step.application)
+      (ensures server_command
+        {wire=f (E.from_bytes (W.serialize_handshake msg)) (E.encode traffic); successful=true}
+        step)
+
+let packet_command (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
+  (msg:M.handshake_msg) : GTot command =
+  {wire=E.from_bytes (R.packet alg sequence traffic (W.serialize_handshake msg)); successful=true}
+
+val packet_matches (epoch:Record.epoch) (alg:C.aead_alg) (sequence:nat)
+  (traffic:C.secret) (step:LT.step) (msg:M.handshake_msg) (raw_sent raw_received:B.bytes)
+  : Lemma
+      (requires
+        step.before.CS.cs_model.CS.model_record.CS.record_write ==
+          R.traffic_state epoch alg sequence traffic /\
+        not (CS.network_message_is_cleartext CL.Sent (M.TlsHandshake msg)) /\
+        ST.legal_local_response step.before step.after step.response step.kind B.empty
+          (CS.ConnNetworkEvent {CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake msg})
+          raw_sent raw_received step.network step.application)
+      (ensures server_command (packet_command alg sequence traffic msg) step)
+
+val empty_matches (step:LT.step)
+  : Lemma
+      (requires step.response.ST.network_out_len == 0sz)
+      (ensures server_command
+        {wire=[]; successful=(step.response.ST.status = ST.StepOk)} step)

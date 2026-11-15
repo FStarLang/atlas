@@ -1,0 +1,55 @@
+module Atlas.KeySchedule.WriteReplay
+
+module B = TLS13.Bytes
+module E = Atlas.KeySchedule.Encoding
+module R = Atlas.KeySchedule.Records
+module L = FStar.List.Tot
+module SZ = FStar.SizeT
+module LT = TLS13.Impl.Server.LocalTrace
+module ST = TLS13.Impl.Server.Types
+module CPI = Common.ProtocolImplementation
+module W = TLS13.Wire.Spec
+module Seq = FStar.Seq
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let rec bounded write index initial commands =
+  match commands with
+  | [] -> ()
+  | command::rest ->
+    let observed = R.observe_write command.wire (write index initial command.wire) in
+    if observed.R.complete && command.successful then
+      bounded write (index+1) (extend initial observed.R.sent) rest
+
+let rec server_journal write index initial commands steps =
+  match steps, commands with
+  | [], [] -> ()
+  | step::rest, command::tail ->
+    R.write_correspondence command.wire step.LT.network
+      step.LT.response.ST.network_out_len step.LT.written;
+    let observed = R.observe_write command.wire (write index initial command.wire) in
+    let next = E.from_bytes (B.append (E.to_bytes initial)
+      (CPI.output_prefix step.LT.network step.LT.written)) in
+    E.bytes_inverse (B.append (E.to_bytes initial)
+      (CPI.output_prefix step.LT.network step.LT.written));
+    assert (extend initial observed.R.sent == next);
+    if observed.R.complete && command.successful then
+      server_journal write (index+1) next tail rest
+    else assert (rest == [])
+  | _, _ -> ()
+
+let protected_command limit f epoch alg sequence traffic step msg raw_sent raw_received =
+  R.server_response limit f epoch alg sequence traffic
+    step.LT.before step.LT.after step.LT.response step.LT.kind msg B.empty
+    raw_sent raw_received step.LT.network step.LT.application
+
+let packet_matches epoch alg sequence traffic step msg raw_sent raw_received =
+  R.sealed_serialized (R.traffic_state epoch alg sequence traffic) msg raw_sent;
+  let f = R.concrete 16640 alg sequence in
+  protected_command 16640 f epoch alg sequence traffic step msg raw_sent raw_received;
+  R.correspondence 16640 alg sequence f (W.serialize_handshake msg) traffic;
+  E.bytes_inverse (R.packet alg sequence traffic (W.serialize_handshake msg))
+
+let empty_matches step =
+  Seq.lemma_eq_intro (E.to_bytes []) (Seq.slice step.LT.network 0 0);
+  Seq.lemma_eq_elim (E.to_bytes []) (Seq.slice step.LT.network 0 0)

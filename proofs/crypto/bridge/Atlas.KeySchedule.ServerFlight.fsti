@@ -47,14 +47,20 @@ let suffix (certificate_chain:chain) (bytes:signature) : GTot B.bytes =
   B.append (unsigned certificate_chain)
     (W.serialize_handshake (M.CertificateVerify (certificate_verify bytes)))
 
-let evaluate (certificate_chain:chain) (signer:S.functions) (capacity:nat)
-  (sample:option S.nonce) (hello:B.bytes) : GTot (option B.bytes) =
+let signing_result (certificate_chain:chain) (signer:S.functions) (capacity:nat)
+  (sample:option S.nonce) (hello:B.bytes) : GTot (option signature) =
   match S.evaluate signer (signing_input certificate_chain hello) capacity sample with
   | None -> None
   | Some bytes ->
     if 8 <= B.length bytes && B.length bytes <= 72
-    then Some (suffix certificate_chain bytes)
+    then Some bytes
     else None
+
+let evaluate (certificate_chain:chain) (signer:S.functions) (capacity:nat)
+  (sample:option S.nonce) (hello:B.bytes) : GTot (option B.bytes) =
+  match signing_result certificate_chain signer capacity sample hello with
+  | None -> None
+  | Some bytes -> Some (suffix certificate_chain bytes)
 
 let suffix_bound : nat = 27 + Bounds.max_server_certificate_chain_len + 72
 

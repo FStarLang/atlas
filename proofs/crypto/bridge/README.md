@@ -219,6 +219,8 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.AdaptiveFlight` | Branches on the optional signed flight: failure observes only handshake outputs and requests no application keys; success constructs Finished and continues. Both branches satisfy the 16-query bound and the existing conditional oracle-program security theorem. |
 | `Atlas.KeySchedule.AdaptiveFlightExecution` | Proves exact checked schedule execution for both branches, retaining only the handshake store prefix on failure. The concrete hello/Finished realizations establish its frontend compatibility without assuming signing success. |
 | `Atlas.KeySchedule.ServerFlight` | Builds the actual empty EncryptedExtensions, single-entry Certificate, and P-256 CertificateVerify flight from the public hello prefix and a signing sample. Retains failure as `None`; connects successful suffixes to actual producer state equations and recorded signing nonces. |
+| `Atlas.KeySchedule.WriteReplay` | A bounded public write controller stops on partial writes or protocol failure. Its local command obligations imply exact server-journal bytes, attempted-action count, and transport/success classification; protected and zero-output operations have concrete adapters. |
+| `Atlas.KeySchedule.ServerFlightReplay` | Constructs the server's protected EE/Certificate/sign/CV/Finished command sequence from public hellos, a separate signing sample, and the current traffic output. Every replacement key gets its own Finished and record encryption; replay attempts at most five local actions. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -891,6 +893,27 @@ distribution. `pair_constructed` discharges compatibility for the concrete
 hello/Finished frontend for every generated pair. This extends the earlier
 independent-seed theorem to failed signing; it does not identify that
 distribution with the actual endpoints' joint entropy and I/O law.
+`WriteReplay.run` supplies the public write-control loop: the transport policy
+sees only an action index, previously transmitted bytes, and the next packet.
+It retains the returned-count prefix and stops immediately on a short write,
+before considering later commands. Complete writes preserve protocol failure
+separately. `server_journal` proves exact physical output, action count, and
+transport/success classification from local command and transport-policy
+obligations; it does not assume equality of complete runs. `protected_command`
+and `packet_matches` discharge the packet obligation using actual legal send
+responses and the installed traffic state. `empty_matches` handles the
+zero-output signing/local operations.
+`ServerFlightReplay.concrete` builds the corresponding bounded command list:
+EncryptedExtensions, Certificate, the zero-output signing result, and, only
+on signing success, CertificateVerify and Finished. Record sequence numbers
+advance across the four sends, not across signing. Finished and every protected
+packet are recomputed from the supplied 256-bit traffic output, including
+ideal replacements. The optional signing result is shared with `ServerFlight`
+rather than silently replaced by success. Replay may stop before signing or
+any later send and attempts at most five local actions. This is the public
+server write phase, not the complete endpoint controller: deriving its command
+obligations throughout the actual dispatcher, composing client processing and
+causal reads, and proving the joint sampling law remain necessary.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
