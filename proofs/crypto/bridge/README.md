@@ -324,10 +324,15 @@ writes. Conversion to the older snapshot API takes a fresh snapshot from the
 owned current history; it does not infer current equality from an old snapshot
 or change recorded write counts. The actual recursive client loop now uses
 these combinators: its returned journal and live/interrupted channel share the
-same sent-byte projection, including terminal partial writes. Both the legacy
-handshake wrapper and `Connect.run_traced` currently convert this to a fresh
-snapshot with `Core.forget_handshake_outputs`. Preserving the joint index
-through connection cleanup and the corresponding server path remains open.
+same sent-byte projection, including terminal partial writes. The legacy
+handshake wrapper converts this to a fresh snapshot with
+`Core.forget_handshake_outputs`.
+`Connect.run_traced` instead retains a joint `current_result`: one journal
+indexes both its execution and the connected or closed result's current sent
+history. Indexed cleanup preserves the exact history reference after freeing
+transport resources, including partial writes and failed post-handshake checks.
+The original connection API explicitly forgets the extra index.
+Propagation through the corresponding server workflow remains open.
 `Client.ActionTrace` now supplies the shared action/entropy relations and a
 functional transition witness, retained by all three traced dispatchers.
 The authentication cases expose their actual payload witness rather than
@@ -343,11 +348,11 @@ outer fuel, through local actions, internal draining, network processing,
 and empty exits. It shares the exact initial/final RNG histories with the
 existing entropy and stored-start provenance.
 `Connect.run_traced` exports the journal through TCP connection failure,
-handshake failure cleanup, and post-handshake checks. Its transport witness
-is equivalent to an incomplete journal write and implies `StepFailed`; the
+handshake failure cleanup, and post-handshake checks. An incomplete journal
+write implies `StepFailed`; the
 converse is deliberately not required because other failures also use that
 status. `ClientEntropy.connect` preserves this same observation predicate.
-These are execution-journal and snapshot results, not yet an interpretation
+These are execution-journal and current-ownership results, not yet an interpretation
 of the full endpoint as a total public probabilistic controller.
 The recursive handshake also retains whole-run stored-start provenance.
 `Client.StartPreservation` proves that non-start local actions, received

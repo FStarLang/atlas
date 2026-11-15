@@ -8,6 +8,7 @@ module B = TLS13.Bytes
 module BT = Common.BufferedTCP
 module Box = Pulse.Lib.Box
 module C = TLS13.Impl.Client
+module Cleanup = TLS13.Impl.Client.Driver.Cleanup
 module CL = TLS13.ConnectionLog
 module CS = TLS13.Spec.StateMachine
 module CPI = Common.ProtocolImplementation
@@ -199,6 +200,14 @@ let connected_after_write
   else top_exactly d st received sent
 
 ghost
+fn package_top_sent (d:DS.client_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.client_driver_channel (Some channel) **
+  after_write_sent false (DS.client_top_buffered_driver d channel) 'st 'buffered 'buffered_len 'sent **
+  DS.client_driver_buffers d
+ensures exists* received. top_exactly d 'st received 'sent
+
+ghost
 fn package_top (d:DS.client_driver) (channel:BT.t)
 requires
   Box.pts_to d.DS.client_driver_channel (Some channel) **
@@ -244,6 +253,15 @@ ensures
   top_exactly d 'st 'received 'sent **
   DS.client_channel_snapshot d 'old_received 'old_sent 'old_log **
   pure (CPI.histories_ahead 'old_received 'old_sent 'received 'sent)
+
+fn close_indexed (d:DS.client_driver)
+requires top_exactly d 'st 'received 'sent
+ensures
+  Cleanup.closed_indexed d 'st (DS.wire_history 'received 'sent) **
+  MR.snapshot d.DS.client_driver_tcp_history (DS.wire_history 'received 'sent) **
+  pure (
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
 
 fn close (d:DS.client_driver)
 requires top_exactly d 'st 'received 'sent

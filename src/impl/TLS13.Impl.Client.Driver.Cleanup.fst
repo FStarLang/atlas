@@ -36,6 +36,15 @@ module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module DS = TLS13.Impl.Client.Driver.State
 open TLS13.Impl.Client.Driver.State
+
+ghost fn forget_history (d:DS.client_driver)
+  requires closed_indexed d 'st 'history
+  ensures DS.client_driver_closed d 'st
+{
+  unfold (closed_indexed d 'st 'history);
+  fold (DS.client_driver_closed d 'st);
+}
+
 inline_for_extraction
 fn free_client_driver_buffers
   (d:client_driver)
@@ -63,6 +72,25 @@ fn free_client_driver_buffers
 }
 
 inline_for_extraction
+fn free_disconnected_client_driver_indexed
+  (d:client_driver)
+  requires C.connection_exactly d.client_driver_client 'st0 **
+           client_driver_canonical_progress d 'st0 **
+           Box.pts_to d.client_driver_channel no_channel **
+           MR.pts_to d.client_driver_tcp_history #1.0R 'history **
+           client_driver_buffers d **
+           (exists* model. BT.is_storage d.client_driver_storage model)
+  ensures closed_indexed d 'st0 'history
+{
+  with model.
+    assert (BT.is_storage d.client_driver_storage model);
+  BT.free_storage d.client_driver_storage;
+  Box.free d.client_driver_channel;
+  free_client_driver_buffers d;
+  fold (closed_indexed d 'st0 'history);
+}
+
+inline_for_extraction
 fn free_disconnected_client_driver
   (d:client_driver)
   requires C.connection_exactly d.client_driver_client 'st0 **
@@ -73,16 +101,13 @@ fn free_disconnected_client_driver
            (exists* model. BT.is_storage d.client_driver_storage model)
   ensures client_driver_closed d 'st0
 {
-  with model.
-    assert (BT.is_storage d.client_driver_storage model);
-  BT.free_storage d.client_driver_storage;
-  Box.free d.client_driver_channel;
-  free_client_driver_buffers d;
-  fold (client_driver_closed d 'st0);
+  with history. assert (MR.pts_to d.client_driver_tcp_history #1.0R history);
+  free_disconnected_client_driver_indexed d;
+  forget_history d;
 }
 
 inline_for_extraction
-fn close_failed_connect
+fn close_failed_connect_indexed
   (d:client_driver)
   (channel:BT.t)
   requires top_buffered_driver_exactly
@@ -92,7 +117,8 @@ fn close_failed_connect
              'buffered_len **
            Box.pts_to d.client_driver_channel no_channel **
            client_driver_buffers d
-  ensures client_driver_closed d 'st0
+  ensures exists* received.
+    closed_indexed d 'st0 (DS.wire_history received 'st0.CS.cs_wire_log.CL.raw_sent)
 {
   unfold (top_buffered_driver_exactly
     (client_top_buffered_driver d channel)
@@ -123,6 +149,7 @@ fn close_failed_connect
     received
     committed
     sent);
+  Seq.lemma_eq_elim sent 'st0.CS.cs_wire_log.CL.raw_sent;
   let storage = BT.close_detach channel;
   with storage_model.
     assert (BT.is_storage storage storage_model);
@@ -138,14 +165,29 @@ fn close_failed_connect
       'st0)
     as
     (client_driver_canonical_progress d 'st0);
-  free_disconnected_client_driver d;
+  free_disconnected_client_driver_indexed d;
+  rewrite (closed_indexed d 'st0 (DS.wire_history received sent))
+    as (closed_indexed d 'st0 (DS.wire_history received 'st0.CS.cs_wire_log.CL.raw_sent));
 }
 
 inline_for_extraction
-fn close_connected_client_driver
+fn close_failed_connect
+  (d:client_driver) (channel:BT.t)
+  requires top_buffered_driver_exactly (client_top_buffered_driver d channel)
+             'st0 'buffered 'buffered_len **
+           Box.pts_to d.client_driver_channel no_channel **
+           client_driver_buffers d
+  ensures client_driver_closed d 'st0
+{
+  close_failed_connect_indexed d channel;
+  forget_history d;
+}
+
+inline_for_extraction
+fn close_connected_client_driver_indexed
   (d:DS.client_driver)
   requires DS.client_driver_connected d 'st0 'received 'sent
-  ensures DS.client_driver_closed d 'st0
+  ensures closed_indexed d 'st0 (DS.wire_history 'received 'sent)
 {
   unfold (DS.client_driver_connected
     d
@@ -226,5 +268,15 @@ fn close_connected_client_driver
       (Ghost.reveal 'st0))
     as
     (DS.client_driver_canonical_progress d (Ghost.reveal 'st0));
-  free_disconnected_client_driver d
+  free_disconnected_client_driver_indexed d
+}
+
+inline_for_extraction
+fn close_connected_client_driver
+  (d:DS.client_driver)
+  requires DS.client_driver_connected d 'st0 'received 'sent
+  ensures DS.client_driver_closed d 'st0
+{
+  close_connected_client_driver_indexed d;
+  forget_history d;
 }

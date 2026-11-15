@@ -182,6 +182,27 @@ ensures
 }
 
 ghost
+fn package_top_sent (d:DS.client_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.client_driver_channel (Some channel) **
+  after_write_sent false (DS.client_top_buffered_driver d channel) 'st 'buffered 'buffered_len 'sent **
+  DS.client_driver_buffers d
+ensures exists* received. top_exactly d 'st received 'sent
+{
+  unfold (after_write_sent false (DS.client_top_buffered_driver d channel) 'st 'buffered 'buffered_len 'sent);
+  with model received committed.
+    unfold (settled_indexed false (DS.client_buffered_driver d channel)
+      'st 'buffered 'buffered_len model received committed 'sent);
+  unfold (indexed (DS.client_buffered_driver d channel) 'st 'buffered
+    'buffered_len model received committed 'sent);
+  Seq.lemma_eq_elim (BT.pending model) 'buffered;
+  fold (indexed (DS.client_buffered_driver d channel) 'st (BT.pending model)
+    'buffered_len model received committed 'sent);
+  fold (top_indexed d 'st received 'sent channel model committed 'buffered_len);
+  fold (top_exactly d 'st received 'sent);
+}
+
+ghost
 fn package_top (d:DS.client_driver) (channel:BT.t)
 requires
   Box.pts_to d.DS.client_driver_channel (Some channel) **
@@ -193,13 +214,10 @@ ensures exists* received sent. top_exactly d 'st received sent
   with model received committed sent.
     assert (indexed (DS.client_buffered_driver d channel) 'st 'buffered
       'buffered_len model received committed sent);
-  unfold (indexed (DS.client_buffered_driver d channel) 'st 'buffered
-    'buffered_len model received committed sent);
-  Seq.lemma_eq_elim (BT.pending model) 'buffered;
-  fold (indexed (DS.client_buffered_driver d channel) 'st (BT.pending model)
-    'buffered_len model received committed sent);
-  fold (top_indexed d 'st received sent channel model committed 'buffered_len);
-  fold (top_exactly d 'st received sent);
+  fold (settled_indexed false (DS.client_buffered_driver d channel)
+    'st 'buffered 'buffered_len model received committed sent);
+  package_write_sent (DS.client_top_buffered_driver d channel) false;
+  package_top_sent d channel;
 }
 
 ghost
@@ -295,10 +313,10 @@ ensures
   fold (DS.client_channel_snapshot d 'old_received 'old_sent 'old_log);
 }
 
-fn close (d:DS.client_driver)
+fn close_indexed (d:DS.client_driver)
 requires top_exactly d 'st 'received 'sent
 ensures
-  DS.client_driver_closed d 'st **
+  Cleanup.closed_indexed d 'st (DS.wire_history 'received 'sent) **
   MR.snapshot d.DS.client_driver_tcp_history (DS.wire_history 'received 'sent) **
   pure (
     H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
@@ -328,5 +346,18 @@ ensures
   rewrite (DS.buffered_driver_canonical_progress
     (DS.client_buffered_driver d concrete_channel) 'st)
     as (DS.client_driver_canonical_progress d 'st);
-  Cleanup.free_disconnected_client_driver d
+  Cleanup.free_disconnected_client_driver_indexed d
+}
+
+fn close (d:DS.client_driver)
+requires top_exactly d 'st 'received 'sent
+ensures
+  DS.client_driver_closed d 'st **
+  MR.snapshot d.DS.client_driver_tcp_history (DS.wire_history 'received 'sent) **
+  pure (
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
+{
+  close_indexed d;
+  Cleanup.forget_history d;
 }

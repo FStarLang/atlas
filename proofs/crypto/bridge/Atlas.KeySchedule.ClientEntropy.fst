@@ -88,25 +88,14 @@ fn connect
   returns status:DS.driver_workflow_status
   ensures exists* after final_history.
     GR.pts_to log final_history **
-    Connect.traced_outputs d.DS.client_driver_tcp_history 'before after 'history final_history (SZ.v fuel) status **
+    Connect.current_result d 'before after 'history final_history (SZ.v fuel) status **
     pts_to host 'host_bytes **
     pure (
       TLS13.Impl.Client.RandomTrace.bounded_trace (SZ.v fuel)
         (status = DS.DriverWorkflowStepFailed) 'history final_history /\
       ST.traced 'before after 'history final_history /\
       (forall start. after.CS.cs_model.CS.model_handshake.CS.hs_start == Some start ==>
-        recorded_start 'history final_history start)) **
-    (match status with
-     | DS.DriverWorkflowOk ->
-       exists* received sent.
-         DS.client_driver_connected d after received sent **
-         pure (DS.client_driver_application_ready after /\
-           after.CS.cs_model.CS.model_config == 'before.CS.cs_model.CS.model_config /\
-           DS.client_driver_sent_log_exact after sent /\
-           DS.client_driver_received_log_accounted after received /\
-           DS.client_driver_received_log_exact_prefix after received /\
-           DS.client_driver_received_no_read_ahead after received)
-     | _ -> DS.client_driver_closed d after)
+        recorded_start 'history final_history start))
 {
   let status = Connect.run_traced #log d host host_len port local_fuel fuel;
   with after final_history. _;

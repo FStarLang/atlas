@@ -42,6 +42,7 @@ module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module HTO = TLS13.Impl.Client.HandshakeTrace.Output
 module HT = TLS13.Impl.Client.HandshakeTrace
+module HC = TLS13.Impl.Client.HandshakeTrace.Current
 module CI = Common.ChannelImplementation
 module RTrace = TLS13.Impl.Client.RandomTrace
 module STrace = TLS13.Impl.Client.StartTrace
@@ -60,41 +61,128 @@ let lemma_application_data_control_not_failed
   | CS.ControlApplicationData -> ()
   | _ -> assert False
 
-ghost fn close_outputs
-  (hist:MR.mref CI.io_history_preorder)
+ghost fn close_current_result
+  (d:client_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace)
+  (#steps:list HT.step) (#received:B.bytes)
+  (fuel:nat) (status:driver_workflow_status)
+  (transport all_continuing:bool)
+  requires current_outcome d before after received (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status **
+    pure (HTO.execution before after history final_history (2 * fuel) transport all_continuing steps /\
+      (transport ==> status == DriverWorkflowStepFailed) /\
+      (status == DriverWorkflowOk ==> all_continuing))
+  ensures current_result d before after history final_history fuel status
+{
+  introduce exists* (events:list HT.step).
+    exists* bytes.
+    current_outcome d before after bytes (HT.sent before.CS.cs_wire_log.CL.raw_sent events) status **
+    pure (HTO.execution before after history final_history (2 * fuel)
+      (not (HT.complete events)) (status = DriverWorkflowOk) events /\
+      (not (HT.complete events) ==> status == DriverWorkflowStepFailed))
+    with steps;
+  fold (current_result d before after history final_history fuel status);
+}
+
+ghost fn close_current_failure
+  (d:client_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (#steps:list HT.step)
+  (#received:B.bytes) (#sent:B.bytes)
+  (fuel:nat) (status:driver_workflow_status) (transport all_continuing:bool)
+  requires DCleanup.closed_indexed d after (wire_history received sent) **
+    pure (sent == HT.sent before.CS.cs_wire_log.CL.raw_sent steps /\
+      HTO.execution before after history final_history (2 * fuel) transport all_continuing steps /\
+      status <> DriverWorkflowOk /\ (transport ==> status == DriverWorkflowStepFailed))
+  ensures current_result d before after history final_history fuel status
+{
+  rewrite (DCleanup.closed_indexed d after (wire_history received sent))
+    as (current_outcome d before after received (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status);
+  close_current_result d #before #after #history #final_history #steps #received
+    fuel status transport all_continuing;
+}
+
+ghost fn close_current_success
+  (d:client_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (#steps:list HT.step)
+  (#received:B.bytes) (#sent:B.bytes) (fuel:nat)
+  requires client_driver_connected d after received sent **
+    pure (HTO.execution before after history final_history (2 * fuel) false true steps /\
+      client_driver_application_ready after /\
+      after.CS.cs_model.CS.model_config == before.CS.cs_model.CS.model_config /\
+      client_driver_sent_log_exact after sent /\
+      client_driver_received_log_accounted after received /\
+      client_driver_received_log_exact_prefix after received /\
+      client_driver_received_no_read_ahead after received)
+  ensures current_result d before after history final_history fuel DriverWorkflowOk
+{
+  HT.sent_complete before after history final_history steps;
+  Seq.lemma_eq_elim sent after.CS.cs_wire_log.CL.raw_sent;
+  rewrite (client_driver_connected d after received sent)
+    as (client_driver_connected d after received (HT.sent before.CS.cs_wire_log.CL.raw_sent steps));
+  fold (current_outcome d before after received (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) DriverWorkflowOk);
+  close_current_result d #before #after #history #final_history #steps #received fuel DriverWorkflowOk false true;
+}
+
+ghost fn empty_current_result
+  (d:client_driver) (#st:CS.connection_state) (#history:RT.trace)
+  (fuel:nat)
+  requires DCleanup.closed_indexed d st (wire_history B.empty B.empty) **
+    pure (Seq.equal st.CS.cs_wire_log.CL.raw_sent B.empty)
+  ensures current_result d st st history history fuel DriverWorkflowStepFailed
+{
+  Seq.lemma_eq_elim st.CS.cs_wire_log.CL.raw_sent B.empty;
+  close_current_failure d #st #st #history #history #[] #B.empty #B.empty
+    fuel DriverWorkflowStepFailed false false;
+}
+
+ghost fn forget_current_result
+  (d:client_driver)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (#history:RT.trace) (#final_history:RT.trace)
   (fuel:nat) (status:driver_workflow_status)
-  (#transport:bool) (#all_continuing:bool)
-  requires HTO.outputs hist before after history final_history (2 * fuel) transport all_continuing **
-    pure ((transport ==> status == DriverWorkflowStepFailed) /\
-      (status == DriverWorkflowOk ==> all_continuing))
-  ensures traced_outputs hist before after history final_history fuel status
+  requires current_result d before after history final_history fuel status
+  ensures
+    (match status with
+     | DriverWorkflowOk ->
+       exists* received sent.
+         client_driver_connected d after received sent **
+         pure (client_driver_application_ready after /\
+           after.CS.cs_model.CS.model_config == before.CS.cs_model.CS.model_config /\
+           client_driver_sent_log_exact after sent /\
+           client_driver_received_log_accounted after received /\
+           client_driver_received_log_exact_prefix after received /\
+           client_driver_received_no_read_ahead after received)
+     | _ -> client_driver_closed d after)
 {
-  HTO.widen hist #before #after #history #final_history (2 * fuel) (2 * fuel)
-    transport all_continuing (status = DriverWorkflowOk);
-  introduce exists* (partial:bool).
-    HTO.outputs hist before after history final_history (2 * fuel) partial (status = DriverWorkflowOk) **
-    pure (partial ==> status == DriverWorkflowStepFailed)
-    with transport;
-  fold (traced_outputs hist before after history final_history fuel status);
-}
-
-ghost fn empty_outputs
-  (hist:MR.mref CI.io_history_preorder) (#st:CS.connection_state) (#history:RT.trace)
-  (fuel:nat)
-  requires MR.pts_to hist #1.0R (wire_history B.empty B.empty) **
-    pure (Seq.equal st.CS.cs_wire_log.CL.raw_sent B.empty)
-  ensures MR.pts_to hist #1.0R (wire_history B.empty B.empty) **
-    HTO.outputs hist st st history history (2 * fuel) false false
-{
-  Seq.lemma_eq_elim st.CS.cs_wire_log.CL.raw_sent B.empty;
-  MR.take_snapshot hist (wire_history B.empty B.empty);
-  FStar.Classical.exists_intro
-    (fun (steps:list HT.step) ->
-      HTO.execution st st history history (2 * fuel) false false steps /\
-      B.empty == HT.sent st.CS.cs_wire_log.CL.raw_sent steps) [];
-  fold (HTO.outputs hist st st history history (2 * fuel) false false);
+  unfold (current_result d before after history final_history fuel status);
+  with steps received. _;
+  match status {
+    DriverWorkflowOk -> {
+      unfold (current_outcome d before after received
+        (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) DriverWorkflowOk);
+    }
+    _ -> {
+      rewrite (current_outcome d before after received
+        (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status)
+        as (DCleanup.closed_indexed d after
+          (wire_history received (HT.sent before.CS.cs_wire_log.CL.raw_sent steps)));
+      DCleanup.forget_history d;
+      rewrite (client_driver_closed d after)
+        as (match status with
+          | DriverWorkflowOk ->
+            exists* received sent.
+              client_driver_connected d after received sent **
+              pure (client_driver_application_ready after /\
+                after.CS.cs_model.CS.model_config == before.CS.cs_model.CS.model_config /\
+                client_driver_sent_log_exact after sent /\
+                client_driver_received_log_accounted after received /\
+                client_driver_received_log_exact_prefix after received /\
+                client_driver_received_no_read_ahead after received)
+          | _ -> client_driver_closed d after);
+    }
+  }
 }
 
 fn run_traced
@@ -112,24 +200,11 @@ fn run_traced
   returns status:driver_workflow_status
   ensures exists* st1 final_history.
           GR.pts_to log final_history **
-          traced_outputs d.client_driver_tcp_history 'st0 st1 'history final_history (SZ.v fuel) status **
+          current_result d 'st0 st1 'history final_history (SZ.v fuel) status **
           pure (RTrace.bounded_trace (SZ.v fuel)
             (status = DriverWorkflowStepFailed) 'history final_history) **
           pure (STrace.traced 'st0 st1 'history final_history) **
-          pts_to connect_host 'connect_host_bytes **
-          (match status with
-           | DriverWorkflowOk ->
-             exists* received sent.
-               client_driver_connected d st1 received sent **
-               pure (client_driver_application_ready st1 /\
-                     st1.CS.cs_model.CS.model_config ==
-                       'st0.CS.cs_model.CS.model_config /\
-                     client_driver_sent_log_exact st1 sent /\
-                     client_driver_received_log_accounted st1 received /\
-                     client_driver_received_log_exact_prefix st1 received /\
-                     client_driver_received_no_read_ahead st1 received)
-           | _ ->
-             client_driver_closed d st1)
+          pts_to connect_host 'connect_host_bytes
 {
          assert (pure (2 * SZ.v fuel >= 0));
          RTrace.empty (SZ.v fuel) true 'history;
@@ -147,10 +222,8 @@ fn run_traced
          let ch_opt = IO.connect_tcp connect_host connect_host_len port;
          match ch_opt {
            None -> {
-             empty_outputs d.client_driver_tcp_history #'st0 #'history (SZ.v fuel);
-             close_outputs d.client_driver_tcp_history #'st0 #'st0 #'history #'history
-               (SZ.v fuel) DriverWorkflowStepFailed;
-             free_disconnected_client_driver d;
+             free_disconnected_client_driver_indexed d;
+             empty_current_result d #'st0 #'history (SZ.v fuel);
              DriverWorkflowStepFailed
            }
            Some ch -> {
@@ -269,16 +342,15 @@ fn run_traced
                  driver_app_out_capacity
                  local_fuel
                  fuel;
-             forget_handshake_outputs td (SZ.v fuel) result;
              with final_history. assert (GR.pts_to log final_history);
              RTrace.weaken (SZ.v fuel) (SZ.v fuel)
                (result.driver_workflow_status = DriverWorkflowStepFailed)
                true 'history final_history;
              with st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
                assert (
-                 Interrupted.top_after_write
-                   (ready_write_complete result.driver_workflow_local.driver_drain_last)
-                   td st1 buffered_after result.driver_workflow_rx_len **
+                 HC.outputs td 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
+                   (2 * SZ.v fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+                   (result.driver_workflow_status = DriverWorkflowOk) **
                  pts_to
                    (V.vec_to_array d.client_driver_empty_payload)
                    empty_payload **
@@ -300,12 +372,10 @@ fn run_traced
                  pts_to
                    (V.vec_to_array d.client_driver_app_out)
                    app_out_bytes);
-             rewrite (HTO.outputs td.top_driver_core.driver_tcp_history 'st0 st1 'history final_history (2 * SZ.v fuel)
-                (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
-                (result.driver_workflow_status = DriverWorkflowOk))
-               as (HTO.outputs d.client_driver_tcp_history 'st0 st1 'history final_history (2 * SZ.v fuel)
-                 (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
-                 (result.driver_workflow_status = DriverWorkflowOk));
+             unfold (HC.outputs td 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
+               (2 * SZ.v fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+               (result.driver_workflow_status = DriverWorkflowOk));
+             with steps. _;
              V.to_vec_pts_to d.client_driver_empty_payload;
              V.to_vec_pts_to d.client_driver_network_out;
              V.to_vec_pts_to d.client_driver_auth_leaf_der;
@@ -316,24 +386,26 @@ fn run_traced
              fold (client_driver_buffers d);
              let complete = ready_write_complete result.driver_workflow_local.driver_drain_last;
              if not complete {
-               close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                 (SZ.v fuel) DriverWorkflowStepFailed;
-               rewrite (Interrupted.top_after_write
-                 (ready_write_complete result.driver_workflow_local.driver_drain_last)
-                 td st1 buffered_after result.driver_workflow_rx_len)
-                 as (Interrupted.top_after_write false
-                   td st1 buffered_after result.driver_workflow_rx_len);
-               unfold (Interrupted.top_after_write false
-                 td st1 buffered_after result.driver_workflow_rx_len);
-               rewrite (Interrupted.exactly (driver_as_buffered td.top_driver_core)
-                 st1 buffered_after result.driver_workflow_rx_len)
-                 as (Interrupted.exactly (client_buffered_driver d buffered)
-                   st1 buffered_after result.driver_workflow_rx_len);
+               rewrite (Interrupted.after_write_sent (not (not (ready_write_complete result.driver_workflow_local.driver_drain_last)))
+                 (top_driver_as_buffered td) st1 buffered_after result.driver_workflow_rx_len
+                 (HT.sent 'st0.CS.cs_wire_log.CL.raw_sent steps))
+                 as (Interrupted.after_write_sent false (client_top_buffered_driver d buffered)
+                   st1 buffered_after result.driver_workflow_rx_len (HT.sent 'st0.CS.cs_wire_log.CL.raw_sent steps));
                Box.(d.client_driver_channel := Some buffered);
-               Interrupted.package_top d buffered;
-               Interrupted.close d;
+               Interrupted.package_top_sent d buffered;
+               Interrupted.close_indexed d;
+               close_current_failure d #'st0 #st1 #'history #final_history #steps
+                 (SZ.v fuel) DriverWorkflowStepFailed (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                return DriverWorkflowStepFailed;
              };
+             HT.sent_complete 'st0 st1 'history final_history steps;
+             Interrupted.forget_sent (top_driver_as_buffered td)
+               (not (not (ready_write_complete result.driver_workflow_local.driver_drain_last)));
+             Interrupted.top_write td (not (not (ready_write_complete result.driver_workflow_local.driver_drain_last)));
+             rewrite (Interrupted.top_after_write (not (not (ready_write_complete result.driver_workflow_local.driver_drain_last)))
+               td st1 buffered_after result.driver_workflow_rx_len)
+               as (Interrupted.top_after_write (ready_write_complete result.driver_workflow_local.driver_drain_last)
+                 td st1 buffered_after result.driver_workflow_rx_len);
              Interrupted.resume_top td
                (ready_write_complete result.driver_workflow_local.driver_drain_last);
              match result.driver_workflow_status {
@@ -446,8 +518,6 @@ fn run_traced
                      committed
                      sent);
                    if keys_installed {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowOk;
                      CSL.lemma_client_application_ready_stable_x25519_key_share_projection
                        st1;
                      Box.(d.client_driver_channel := Some buffered);
@@ -461,10 +531,9 @@ fn run_traced
                        committed
                        result.driver_workflow_rx_len);
                      fold (client_driver_connected d st1 received sent);
+                     close_current_success d #'st0 #st1 #'history #final_history #steps (SZ.v fuel);
                      DriverWorkflowOk
                    } else {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowStepFailed;
                      fold (buffered_driver_exactly
                        (client_buffered_driver d buffered)
                        st1
@@ -488,12 +557,12 @@ fn run_traced
                        st1
                        buffered_after
                        result.driver_workflow_rx_len);
-                     close_failed_connect d buffered;
+                     close_failed_connect_indexed d buffered;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowStepFailed (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowStepFailed
                    }
                  } else {
-                   close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                     (SZ.v fuel) DriverWorkflowStepFailed;
                    rewrite
                      (top_driver_exactly
                        td st1 buffered_after result.driver_workflow_rx_len)
@@ -503,7 +572,9 @@ fn run_traced
                        st1
                        buffered_after
                        result.driver_workflow_rx_len);
-                   close_failed_connect d buffered;
+                   close_failed_connect_indexed d buffered;
+                   close_current_failure d #'st0 #st1 #'history #final_history #steps
+                     (SZ.v fuel) DriverWorkflowStepFailed (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                    DriverWorkflowStepFailed
                  }
                }
@@ -518,41 +589,41 @@ fn run_traced
                      st1
                      buffered_after
                      result.driver_workflow_rx_len);
-                 close_failed_connect d buffered;
+                 close_failed_connect_indexed d buffered;
                  match status {
                    DriverWorkflowOk -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowStepFailed;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowStepFailed (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowStepFailed
                    }
                    DriverWorkflowNeedMoreInput -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowNeedMoreInput;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowNeedMoreInput (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowNeedMoreInput
                    }
                    DriverWorkflowStepFailed -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowStepFailed;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowStepFailed (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowStepFailed
                    }
                    DriverWorkflowExhausted -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowExhausted;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowExhausted (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowExhausted
                    }
                    DriverWorkflowClosed -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowClosed;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowClosed (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowClosed
                    }
                    DriverWorkflowPayloadTooLarge -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowPayloadTooLarge;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowPayloadTooLarge (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowPayloadTooLarge
                    }
                    DriverWorkflowOutputBufferTooSmall -> {
-                     close_outputs d.client_driver_tcp_history #'st0 #st1 #'history #final_history
-                       (SZ.v fuel) DriverWorkflowOutputBufferTooSmall;
+                     close_current_failure d #'st0 #st1 #'history #final_history #steps
+                       (SZ.v fuel) DriverWorkflowOutputBufferTooSmall (not complete) (result.driver_workflow_status = DriverWorkflowOk);
                      DriverWorkflowOutputBufferTooSmall
                    }
                  }
@@ -591,15 +662,9 @@ fn run
 {
   let log = GR.alloc #RT.trace [];
   let status = run_traced #log d connect_host connect_host_len port local_fuel fuel;
-  with final_history. assert (GR.pts_to log final_history);
-  with st1.
-    assert (traced_outputs d.client_driver_tcp_history 'st0 st1 [] final_history (SZ.v fuel) status);
-  unfold (traced_outputs d.client_driver_tcp_history 'st0 st1 [] final_history (SZ.v fuel) status);
-  with transport.
-    assert (HTO.outputs d.client_driver_tcp_history 'st0 st1 [] final_history (2 * SZ.v fuel)
-      transport (status = DriverWorkflowOk));
-  unfold (HTO.outputs d.client_driver_tcp_history 'st0 st1 [] final_history (2 * SZ.v fuel)
-    transport (status = DriverWorkflowOk));
+  with st1 final_history.
+    assert (GR.pts_to log final_history ** current_result d 'st0 st1 [] final_history (SZ.v fuel) status);
+  forget_current_result d #'st0 #st1 #[] #final_history (SZ.v fuel) status;
   GR.free log;
   status
 }
