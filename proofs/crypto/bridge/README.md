@@ -693,6 +693,10 @@ including empty reads and runs that exhaust their budget. This property uses
 only the pending wire bytes in the TLS adapters and is included in the same
 received-input witness carried by both mixed journals. No endpoint fuel
 argument or process-before-read behavior is changed.
+`ClientEntropy.connect_indexed` carries these same current I/O witnesses
+alongside the actual startup entropy-source theorem into the cryptographic
+bridge. The original `connect` harness delegates and explicitly forgets the
+receive relation; neither harness assumes a whole-run probability law.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

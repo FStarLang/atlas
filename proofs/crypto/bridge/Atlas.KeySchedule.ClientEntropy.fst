@@ -75,6 +75,35 @@ let all_starts (before after:CS.connection_state) (history final_history:RT.trac
   | Some start -> source before after history final_history start
 
 noextract
+fn connect_indexed
+  (#log:GR.ref RT.trace)
+  (d:DS.client_driver)
+  (host:array U8.t) (host_len:SZ.t) (port:U16.t)
+  (local_fuel:SZ.t) (fuel:SZ.t)
+  requires DS.client_driver_live d 'before **
+           GR.pts_to log 'history **
+           pts_to host 'host_bytes **
+           pure (B.length 'host_bytes == SZ.v host_len /\
+             'before.CS.cs_model.CS.model_handshake.CS.hs_start == None)
+  returns status:DS.driver_workflow_status
+  ensures exists* after final_history.
+    GR.pts_to log final_history **
+    Connect.current_result_indexed d 'before after 'history final_history (SZ.v fuel) status **
+    pts_to host 'host_bytes **
+    pure (
+      TLS13.Impl.Client.RandomTrace.bounded_trace (SZ.v fuel)
+        (status = DS.DriverWorkflowStepFailed) 'history final_history /\
+      ST.traced 'before after 'history final_history /\
+      (forall start. after.CS.cs_model.CS.model_handshake.CS.hs_start == Some start ==>
+        recorded_start 'history final_history start))
+{
+  let status = Connect.run_indexed #log d host host_len port local_fuel fuel;
+  with after final_history. _;
+  all_starts 'before after 'history final_history;
+  status
+}
+
+noextract
 fn connect
   (#log:GR.ref RT.trace)
   (d:DS.client_driver)
@@ -97,8 +126,12 @@ fn connect
       (forall start. after.CS.cs_model.CS.model_handshake.CS.hs_start == Some start ==>
         recorded_start 'history final_history start))
 {
-  let status = Connect.run_traced #log d host host_len port local_fuel fuel;
-  with after final_history. _;
-  all_starts 'before after 'history final_history;
+  let status = connect_indexed #log d host host_len port local_fuel fuel;
+  with after final_history.
+    assert (GR.pts_to log final_history **
+      Connect.current_result_indexed d 'before after 'history final_history (SZ.v fuel) status);
+  unfold (Connect.current_result_indexed d 'before after 'history final_history (SZ.v fuel) status);
+  with steps. _;
+  fold (Connect.current_result d 'before after 'history final_history (SZ.v fuel) status);
   status
 }
