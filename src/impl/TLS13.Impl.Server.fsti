@@ -1904,6 +1904,22 @@ fn process_sign_certificate_verify
                   network_out_bytes
                   app_out_bytes)
 
+let encrypted_extensions_produced (before after:CS.connection_state)
+  (kind:ST.local_event_kind) (resp:ST.server_response) : prop =
+  kind == ST.LocalSendEncryptedExtensions /\ resp.ST.status == ST.StepOk ==>
+    exists (wire:B.bytes).
+      after == CM.sent_encrypted_extensions_state before [] wire
+
+let certificate_produced (before after:CS.connection_state)
+  (kind:ST.local_event_kind) (resp:ST.server_response) : prop =
+  kind == ST.LocalSendCertificate /\ resp.ST.status == ST.StepOk ==>
+    (match before.CS.cs_model.CS.model_config.CS.config_server with
+    | None -> False
+    | Some config ->
+      exists (wire:B.bytes).
+        after == CM.sent_certificate_state before
+          (SS.mk_cert_witness config.CS.server_certificate_chain) wire)
+
 fn process_local_event
   (s:server)
   (kind:ST.local_event_kind)
@@ -1974,6 +1990,8 @@ fn process_local_event
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                B.length app_out_bytes == SZ.v app_out_len /\
+               encrypted_extensions_produced 'st0 st1 kind resp /\
+               certificate_produced 'st0 st1 kind resp /\
                ST.server_local_event_end_to_end_correct
                  'st0
                  st1
@@ -2008,6 +2026,8 @@ let local_transition_draws
   (before after:CS.connection_state) (identity secret:B.bytes)
   (kind:ST.local_event_kind) (resp:ST.server_response) (draws:RT.trace) : prop =
   local_event_draws kind resp draws /\
+  encrypted_extensions_produced before after kind resp /\
+  certificate_produced before after kind resp /\
   (kind == ST.LocalSignCertificateVerify ==>
     exists (result:option SZ.t) (output:B.bytes).
       O.signing_execution identity secret (SA.signing_input before) 4096 output result draws /\

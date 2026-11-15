@@ -920,6 +920,19 @@ It uses the endpoint's real 4096-byte signature buffer and proves the exact
 success/failure flag, including RNG failure and a rejected nonce; both outcomes
 produce zero network bytes. The successful P-256 signature-length theorem
 discharges the public builder's length guard rather than assuming it passes.
+It also identifies the CertificateVerify value actually installed on success.
+The real dispatcher now retains canonical producer equations for empty
+EncryptedExtensions and the configured single-entry Certificate in
+`local_transition_draws`, so these equations survive in the existing local
+journals. The generic unexpected-message wrapper preserves the failure status
+already returned by its Auth implementation. `extensions_step` and
+`certificate_step` use those producer equations and the actual event log to
+identify their protected packets; `verify_step` uses the stored
+CertificateVerify, and `finished_step` uses the actual legal Finished check
+and installed handshake secret. Thus all five command kinds have adapters
+from actual local receipts, not assumptions about their serialized outputs.
+The remaining composition must establish the phase ordering, evolving traffic
+state, and causal transport policy across the complete endpoints.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.

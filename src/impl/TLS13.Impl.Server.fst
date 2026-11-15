@@ -2556,6 +2556,7 @@ fn process_local_unexpected_message
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                resp.ST.status == ST.IllegalTransition /\
                 ST.server_local_event_end_to_end_correct
                   'st0
                   st1
@@ -2741,6 +2742,8 @@ fn process_local_event
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                encrypted_extensions_produced 'st0 st1 kind resp /\
+                certificate_produced 'st0 st1 kind resp /\
                 ST.server_local_event_end_to_end_correct
                   'st0
                   st1
@@ -3247,7 +3250,9 @@ ghost fn trace_no_local_draws
   (kind:ST.local_event_kind)
   (resp:ST.server_response)
   requires connection_exactly s 'after ** GR.pts_to log 'history **
-           pure (kind <> ST.LocalSignCertificateVerify)
+           pure (kind <> ST.LocalSignCertificateVerify /\
+             encrypted_extensions_produced before 'after kind resp /\
+             certificate_produced before 'after kind resp)
   ensures connection_exactly s 'after **
     traced_local_transition log 'history before 'after identity
       (O.private_material creds) kind resp
