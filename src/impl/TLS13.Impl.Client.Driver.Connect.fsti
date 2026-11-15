@@ -17,7 +17,18 @@ module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module RTrace = TLS13.Impl.Client.RandomTrace
 module STrace = TLS13.Impl.Client.StartTrace
+module CI = Common.ChannelImplementation
+module MR = Pulse.Lib.MonotonicGhostRef
+module HTO = TLS13.Impl.Client.HandshakeTrace.Output
 open TLS13.Impl.Client.Driver.State
+
+let traced_outputs (hist:MR.mref CI.io_history_preorder)
+  (before after:CS.connection_state) (history final_history:RT.trace)
+  (fuel:nat) (status:driver_workflow_status) : slprop =
+  exists* (transport:bool).
+    HTO.outputs hist before after history final_history (2 * fuel)
+      transport (status = DriverWorkflowOk) **
+    pure (transport ==> status == DriverWorkflowStepFailed)
 
 fn run_traced
   (#log:GR.ref RT.trace)
@@ -34,6 +45,7 @@ fn run_traced
   returns status:driver_workflow_status
   ensures exists* st1 final_history.
           GR.pts_to log final_history **
+          traced_outputs d.client_driver_tcp_history 'st0 st1 'history final_history (SZ.v fuel) status **
           pure (RTrace.bounded_trace (SZ.v fuel)
             (status = DriverWorkflowStepFailed) 'history final_history) **
           pure (STrace.traced 'st0 st1 'history final_history) **

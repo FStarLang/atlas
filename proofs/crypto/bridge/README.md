@@ -295,8 +295,7 @@ indexed by the actual output buffer and returned write count. No-op choices
 snapshot the unchanged live history; dispatched actions retain the snapshot
 from the actual buffered write. Count bounds hold even for protocol failure.
 Certificate validation and signature verification preserve these observations
-through their zero-output dispatches. The recursive client handshake still
-forgets these per-action observations; its mixed output journal remains open.
+through their zero-output dispatches.
 `Client.ActionTrace` now supplies the shared action/entropy relations and a
 functional transition witness, retained by all three traced dispatchers.
 The authentication cases expose their actual payload witness rather than
@@ -306,8 +305,18 @@ with internal draining and completed network processing, chaining both state
 and exact initial/final RNG histories. Its network lemma derives unchanged
 sent history through coalesced processing and draining. The companion Pulse
 output module packages and joins physical-history snapshots, preserves
-terminal partial writes, and bounds journal length. This composition
-infrastructure is not yet connected to the recursive client handshake.
+terminal partial writes, and bounds journal length. The actual recursive
+client handshake retains this journal, with at most two entries per unit of
+outer fuel, through local actions, internal draining, network processing,
+and empty exits. It shares the exact initial/final RNG histories with the
+existing entropy and stored-start provenance.
+`Connect.run_traced` exports the journal through TCP connection failure,
+handshake failure cleanup, and post-handshake checks. Its transport witness
+is equivalent to an incomplete journal write and implies `StepFailed`; the
+converse is deliberately not required because other failures also use that
+status. `ClientEntropy.connect` preserves this same observation predicate.
+These are execution-journal and snapshot results, not yet an interpretation
+of the full endpoint as a total public probabilistic controller.
 The recursive handshake also retains whole-run stored-start provenance.
 `Client.StartPreservation` proves that non-start local actions, received
 records, coalesced handshake steps, and internal draining preserve the exact

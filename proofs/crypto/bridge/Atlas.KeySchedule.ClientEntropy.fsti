@@ -14,6 +14,7 @@ module SH = TLS13.Wire.Generated.ServerHello
 module RT = TLS13.Crypto.RandomTrace
 module ST = TLS13.Impl.Client.StartTrace
 module DS = TLS13.Impl.Client.Driver.State
+module Connect = TLS13.Impl.Client.Driver.Connect
 module GR = Pulse.Lib.GhostReference
 module Selected = Atlas.KeySchedule.SelectedX25519
 module List = FStar.List.Tot
@@ -68,6 +69,7 @@ fn connect
   returns status:DS.driver_workflow_status
   ensures exists* after final_history.
     GR.pts_to log final_history **
+    Connect.traced_outputs d.DS.client_driver_tcp_history 'before after 'history final_history (SZ.v fuel) status **
     pts_to host 'host_bytes **
     pure (
       TLS13.Impl.Client.RandomTrace.bounded_trace (SZ.v fuel)

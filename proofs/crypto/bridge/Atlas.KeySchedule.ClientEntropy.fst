@@ -88,6 +88,7 @@ fn connect
   returns status:DS.driver_workflow_status
   ensures exists* after final_history.
     GR.pts_to log final_history **
+    Connect.traced_outputs d.DS.client_driver_tcp_history 'before after 'history final_history (SZ.v fuel) status **
     pts_to host 'host_bytes **
     pure (
       TLS13.Impl.Client.RandomTrace.bounded_trace (SZ.v fuel)
