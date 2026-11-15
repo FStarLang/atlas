@@ -26,7 +26,9 @@ type command = {
 type writer = nat -> TLS.Types.bytes -> wire:TLS.Types.bytes ->
   Tot (written:nat{written <= L.length wire})
 
-type status = | Finished | ProtocolFailed | TransportFailed | FuelExhausted
+type status = | Finished | ProtocolFailed | TransportFailed | FuelExhausted | NotReady
+
+type gate = nat -> bool
 
 type result = {
   sent:TLS.Types.bytes;
@@ -84,6 +86,31 @@ val fuel_bound (fuel:nat) (write:writer) (index:nat) (initial:TLS.Types.bytes)
        (L.length commands <= fuel ==>
          run_bounded fuel write index initial commands == run write index initial commands))
 
+let rec run_checked (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command) : Tot result (decreases fuel) =
+  match commands with
+  | [] -> {sent=initial; attempted=0; status=Finished}
+  | command::rest ->
+    if fuel = 0 then {sent=initial; attempted=0; status=FuelExhausted}
+    else if not (ready index) then {sent=initial; attempted=0; status=NotReady}
+    else
+      let observed = R.observe_write command.wire (write index initial command.wire) in
+      let next = extend initial observed.R.sent in
+      if not observed.R.complete then
+        {sent=next; attempted=1; status=TransportFailed}
+      else if not command.successful then
+        {sent=next; attempted=1; status=ProtocolFailed}
+      else
+        let result = run_checked (fuel-1) ready write (index+1) next rest in
+        {result with attempted=result.attempted+1}
+
+val checked_bound (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command)
+  : Lemma
+      ((run_checked fuel ready write index initial commands).attempted <= fuel /\
+       (run_checked fuel ready write index initial commands).attempted <= L.length commands)
+      (decreases fuel)
+
 let server_command (command:command) (step:LT.step) : prop =
   SZ.v step.response.ST.network_out_len <= B.length step.network /\
   E.to_bytes command.wire ==
@@ -101,6 +128,12 @@ val packets_cons (head:command) (step:LT.step) (commands:list command) (steps:li
   : Lemma
       (requires server_command head step /\ server_packets commands steps)
       (ensures server_packets (head::commands) (step::steps))
+
+val packets_length (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_packets commands steps)
+      (ensures L.length commands == L.length steps)
+      (decreases steps)
 
 val prefix_packets_nil (commands:list command)
   : Lemma (server_packets (prefix 0 commands) [])
@@ -188,6 +221,65 @@ val server_bounded_journal (fuel:nat) (write:writer) (index:nat) (initial:TLS.Ty
           LT.successful steps /\ L.length commands <= fuel) /\
         ((run_bounded fuel write index initial commands).status == FuelExhausted <==>
           LT.successful steps /\ fuel < L.length commands))
+
+let rec server_checked_commands (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command) (steps:list LT.step) (terminal:status)
+  : Tot prop (decreases steps) =
+  match commands, steps with
+  | [], [] -> terminal == Finished
+  | _::_, [] ->
+    if fuel = 0 then terminal == FuelExhausted
+    else not (ready index) /\ terminal == NotReady
+  | command::tail, step::rest ->
+    fuel > 0 /\ ready index /\ server_command command step /\
+    SZ.v step.LT.written == write index initial command.wire /\
+    (if SZ.eq step.LT.written step.LT.response.ST.network_out_len then
+       if step.LT.response.ST.status = ST.StepOk then
+         server_checked_commands (fuel-1) ready write (index+1)
+           (E.from_bytes (B.append (E.to_bytes initial)
+             (CPI.output_prefix step.LT.network step.LT.written))) tail rest terminal
+       else rest == [] /\ terminal == ProtocolFailed
+     else rest == [] /\ terminal == TransportFailed)
+  | _, _ -> False
+
+let rec server_gates (ready:gate) (index:nat) (steps:list LT.step) : Tot prop (decreases steps) =
+  match steps with
+  | [] -> True
+  | _::rest -> ready index /\ server_gates ready (index+1) rest
+
+let checked_stop (fuel:nat) (ready:gate) (index:nat)
+  (commands:list command) (steps:list LT.step) (terminal:status) : prop =
+  (terminal == TransportFailed /\ not (LT.complete steps)) \/
+  (terminal == ProtocolFailed /\ LT.complete steps /\ not (LT.successful steps)) \/
+  (LT.successful steps /\
+    ((L.length steps == L.length commands /\ terminal == Finished) \/
+     (L.length steps < L.length commands /\
+       ((L.length steps == fuel /\ terminal == FuelExhausted) \/
+        (L.length steps < fuel /\ not (ready (index + L.length steps)) /\ terminal == NotReady)))))
+
+val couple_checked (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command) (steps:list LT.step) (terminal:status)
+  : Lemma
+      (requires server_packets (prefix (L.length steps) commands) steps /\
+        server_policy write index initial steps /\ server_gates ready index steps /\
+        LT.ordered steps /\ L.length steps <= fuel /\
+        checked_stop fuel ready index commands steps terminal)
+      (ensures server_checked_commands fuel ready write index initial commands steps terminal)
+      (decreases steps)
+
+val server_checked_journal (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command) (steps:list LT.step) (terminal:status)
+  : Lemma
+      (requires server_checked_commands fuel ready write index initial commands steps terminal)
+      (ensures
+        E.to_bytes (run_checked fuel ready write index initial commands).sent ==
+          LT.sent (E.to_bytes initial) steps /\
+        (run_checked fuel ready write index initial commands).attempted == L.length steps /\
+        (run_checked fuel ready write index initial commands).status == terminal /\
+        L.length steps <= fuel /\
+        (terminal == TransportFailed <==> not (LT.complete steps)) /\
+        (terminal == ProtocolFailed <==> LT.complete steps /\ not (LT.successful steps)))
+      (decreases steps)
 
 val protected_command (limit:nat) (f:R.encoder) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)

@@ -32,7 +32,22 @@ let fuel_bound fuel write index initial commands =
   prefix_length fuel commands;
   bounded write index initial (prefix fuel commands)
 
+let rec checked_bound fuel ready write index initial commands =
+  match commands with
+  | [] -> ()
+  | command::rest ->
+    if fuel > 0 && ready index then (
+      let observed = R.observe_write command.wire (write index initial command.wire) in
+      if observed.R.complete && command.successful then
+        checked_bound (fuel-1) ready write (index+1) (extend initial observed.R.sent) rest
+    )
+
 let packets_cons head step commands steps = ()
+
+let rec packets_length commands steps =
+  match commands, steps with
+  | _::tail, _::rest -> packets_length tail rest
+  | _, _ -> ()
 
 let prefix_packets_nil commands = ()
 
@@ -89,6 +104,40 @@ let server_bounded_journal fuel write index initial commands steps =
   server_journal write index initial (prefix fuel commands) steps;
   bounded write index initial (prefix fuel commands);
   fuel_bound fuel write index initial commands
+
+let rec couple_checked fuel ready write index initial commands steps terminal =
+  match commands, steps with
+  | _, [] -> ()
+  | command::tail, step::rest ->
+    prefix_cons (L.length steps) command tail;
+    E.bytes_roundtrip command.wire;
+    assert (E.from_bytes (ST.response_network_out step.LT.response step.LT.network) == command.wire);
+    if step.LT.response.ST.status = ST.StepOk &&
+        SZ.eq step.LT.written step.LT.response.ST.network_out_len then
+      couple_checked (fuel-1) ready write (index+1)
+        (E.from_bytes (B.append (E.to_bytes initial)
+          (CPI.output_prefix step.LT.network step.LT.written))) tail rest terminal
+    else assert (rest == [])
+  | _, _ -> ()
+
+let rec server_checked_journal fuel ready write index initial commands steps terminal =
+  checked_bound fuel ready write index initial commands;
+  match commands, steps with
+  | [], [] -> ()
+  | _::_, [] -> ()
+  | command::tail, step::rest ->
+    R.write_correspondence command.wire step.LT.network
+      step.LT.response.ST.network_out_len step.LT.written;
+    let observed = R.observe_write command.wire (write index initial command.wire) in
+    let next = E.from_bytes (B.append (E.to_bytes initial)
+      (CPI.output_prefix step.LT.network step.LT.written)) in
+    E.bytes_inverse (B.append (E.to_bytes initial)
+      (CPI.output_prefix step.LT.network step.LT.written));
+    assert (extend initial observed.R.sent == next);
+    if observed.R.complete && command.successful then
+      server_checked_journal (fuel-1) ready write (index+1) next tail rest terminal
+    else assert (rest == [])
+  | _, _ -> ()
 
 let protected_command limit f epoch alg sequence traffic step msg raw_sent raw_received =
   R.server_response limit f epoch alg sequence traffic

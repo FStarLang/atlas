@@ -219,7 +219,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.AdaptiveFlight` | Branches on the optional signed flight: failure observes only handshake outputs and requests no application keys; success constructs Finished and continues. Both branches satisfy the 16-query bound and the existing conditional oracle-program security theorem. |
 | `Atlas.KeySchedule.AdaptiveFlightExecution` | Proves exact checked schedule execution for both branches, retaining only the handshake store prefix on failure. The concrete hello/Finished realizations establish its frontend compatibility without assuming signing success. |
 | `Atlas.KeySchedule.ServerFlight` | Builds the actual empty EncryptedExtensions, single-entry Certificate, and P-256 CertificateVerify flight from the public hello prefix and a signing sample. Retains failure as `None`; connects successful suffixes to actual producer state equations and recorded signing nonces. |
-| `Atlas.KeySchedule.WriteReplay` | A bounded public write controller stops on partial writes or protocol failure. Its local command obligations imply exact server-journal bytes, attempted-action count, and transport/success classification; protected and zero-output operations have concrete adapters. |
+| `Atlas.KeySchedule.WriteReplay` | A bounded public write controller checks readiness before each action and distinguishes completion, exhausted fuel, non-readiness, partial writes, and protocol failure. Local receipts imply exact server-journal bytes, action count, and terminal status. |
 | `Atlas.KeySchedule.ServerFlightReplay` | Constructs the server's protected EE/Certificate/sign/CV/Finished command sequence from public hellos, a separate signing sample, and the current traffic output. Every replacement key gets its own Finished and record encryption; replay attempts at most five local actions. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
@@ -996,9 +996,30 @@ a negative final flight gate. The one-action API distinguishes actual
 non-readiness from successful dispatch, and the recursive drain composes this
 evidence. `prefix_phase` retains the final phase of a successful incomplete
 flight, while `stopped` converts the whole-drain negative gate to the public
-numeric readiness function. The public write loop still needs to incorporate
-readiness stops, and the drain's exhausted flag, unsupported exits, and complete
-endpoint/probability correspondence remain to be connected.
+numeric readiness function.
+`WriteReplay.run_checked` checks fuel and the public readiness gate before
+attempting each remaining command. It preserves the priority of short-write
+and protocol failures, including on the last allowed action. Its local
+`server_checked_commands` receipts imply exact transmitted bytes, action count,
+and terminal status through `server_checked_journal`; `couple_checked` constructs
+those receipts from separate packet, transport-policy, positive-gate, and
+stopping facts.
+`ServerFlightReplay.concrete_readiness` tabulates the five public decisions
+from bounded hello bytes, the configured chain, initial sequence, and separate
+signing sample. It contains no private DH seed or hidden KDF parent.
+`flight_prefix_readiness` derives every reached positive decision and the final
+gate of a successful incomplete flight using exact transcript/counter continuity.
+`checked_prefix_journal` then proves readiness-aware replay from the actual
+local execution relation: its stop case is `LocalNotReady`, `LocalProcessed`,
+or a failed recorded action. It no longer assumes the public positive gates or
+negative readiness decision. The per-operation transport-policy relation and
+the reached signing nonce remain explicit premises.
+This theorem excludes successful-prefix credential/unsupported exits. Its
+`Finished` marks the modeled five-action flight boundary, not the return of the
+complete drain or endpoint; the drain may continue to application-key
+installation. Exact correspondence of the returned `drain_exhausted` flag,
+the remaining guard exits, and complete endpoint/probability correspondence
+remain to be connected.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

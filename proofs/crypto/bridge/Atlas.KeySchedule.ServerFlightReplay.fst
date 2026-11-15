@@ -62,6 +62,34 @@ let concrete chain signer capacity sample alg sequence =
 let bounded f write index initial hello traffic =
   Write.bounded write index initial (f hello traffic)
 
+let concrete_readiness chain signer sample sequence =
+  let flags (hello:TLS.Types.bytes) : GTot (phase -> Tot bool) =
+    let bytes = E.to_bytes hello in
+    let r0 = readiness chain signer sample sequence bytes 0 in
+    let r1 = readiness chain signer sample sequence bytes 1 in
+    let r2 = readiness chain signer sample sequence bytes 2 in
+    let r3 = readiness chain signer sample sequence bytes 3 in
+    let r4 = readiness chain signer sample sequence bytes 4 in
+    fun position ->
+      match position with
+      | 0 -> r0
+      | 1 -> r1
+      | 2 -> r2
+      | 3 -> r3
+      | _ -> r4 in
+  let f = Finite.tabulate #(phase -> Tot bool) 16762 flags (fun _ -> false) in
+  let law (hello:TLS.Types.bytes) (position:phase)
+    : Lemma (L.length hello <= 16762 ==>
+        f hello position == readiness chain signer sample sequence (E.to_bytes hello) position) =
+    match position with
+    | 0 -> ()
+    | 1 -> ()
+    | 2 -> ()
+    | 3 -> ()
+    | _ -> () in
+  FStar.Classical.forall_intro (fun hello -> FStar.Classical.forall_intro (law hello));
+  f
+
 let public_gate position state signature_length =
   match position with
   | 0 -> ()
@@ -442,6 +470,117 @@ let flight_prefix_packets chain identity secret signer hello sample epoch alg se
        Write.prefix_packets_cons cert certificate signed_commands signing_tail);
     Write.prefix_packets_cons ee extensions (cert::signed_commands) certificate_tail)
 
+private let phase_state (chain:F.chain) (signer:S.functions) (sample:option S.nonce)
+  (epoch:TLS13.Record.Spec.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
+  (hello:B.bytes) (config:CS.server_config) (position:phase) (state:CS.connection_state)
+  : GTot prop =
+  at_phase position state /\
+  state.cs_model.model_config.config_server == Some config /\
+  config.server_certificate_chain == chain /\
+  state.cs_model.model_record.record_write ==
+    Atlas.KeySchedule.Records.traffic_state epoch alg
+      (sequence + (if position <= 2 then position else position-1)) traffic /\
+  state.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+    Some (CS.traffic_key_material_for_secret alg traffic) /\
+  (match position with
+   | 0 -> state.cs_model.model_handshake.hs_transcript == hello
+   | 1 -> state.cs_model.model_handshake.hs_transcript ==
+       B.append hello (W.serialize_handshake (M.EncryptedExtensions []))
+   | 2 -> state.cs_model.model_handshake.hs_transcript == B.append hello (F.unsigned chain)
+   | _ ->
+     match F.signing_result chain signer 4096 sample hello with
+     | None -> False
+     | Some signature ->
+       (position == 3 ==>
+         state.cs_model.model_handshake.hs_certificate_verify == Some (F.certificate_verify signature)) /\
+       state.cs_model.model_handshake.hs_transcript ==
+         B.append hello (if position = 3 then F.unsigned chain else F.suffix chain signature))
+
+private let phase_readiness chain signer sample epoch alg sequence traffic hello config position state
+  : Lemma
+      (requires phase_state chain signer sample epoch alg sequence traffic hello config position state)
+      (ensures
+        (phase_gate position state <==> readiness chain signer sample sequence hello position) /\
+        (TLS13.Impl.Server.Schedule.flight_available state <==>
+          readiness chain signer sample sequence hello position))
+=
+  match position with
+  | 0 -> public_gate 0 state 0
+  | 1 -> public_gate 1 state 0
+  | 2 -> public_gate 2 state 0
+  | _ ->
+    match F.signing_result chain signer 4096 sample hello with
+    | None -> ()
+    | Some signature -> public_gate position state (B.length signature)
+
+private let phase_progress (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer}) (sample:option S.nonce)
+  (epoch:TLS13.Record.Spec.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
+  (hello:B.bytes) (config:CS.server_config) (position:phase{position < 4}) (step:LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        phase_state chain signer sample epoch alg sequence traffic hello config position step.before /\
+        LT.valid identity secret step /\ prefix_inputs sample [step] /\ step.response.ST.status == ST.StepOk)
+      (ensures phase_state chain signer sample epoch alg sequence traffic hello config (position+1) step.after)
+=
+  next_kind position identity step;
+  advance_phase position identity secret step;
+  match position with
+  | 0 -> extensions_step identity secret epoch alg sequence traffic step
+  | 1 ->
+    certificate_step chain identity secret epoch alg (sequence+1) traffic config step;
+    Seq.append_assoc hello (W.serialize_handshake (M.EncryptedExtensions []))
+      (W.serialize_handshake (M.Certificate (Send.mk_cert_witness chain)))
+  | 2 -> signing_step chain identity secret signer hello sample step
+  | _ ->
+    match F.signing_result chain signer 4096 sample hello with
+    | None -> ()
+    | Some signature ->
+      verify_step signature identity secret epoch alg (sequence+2) traffic step;
+      Seq.append_assoc hello (F.unsigned chain)
+        (W.serialize_handshake (M.CertificateVerify (F.certificate_verify signature)))
+
+private let rec prefix_gates (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer}) (sample:option S.nonce)
+  (epoch:TLS13.Record.Spec.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
+  (hello:B.bytes{B.length hello <= 16762}) (config:CS.server_config)
+  (position:phase) (before after:CS.connection_state) (steps:list LT.step)
+  (gates:readiness_builder{realizes_readiness chain signer sample sequence gates}) (base:nat)
+  : Lemma
+      (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        phase_state chain signer sample epoch alg sequence traffic hello config position before /\
+        LT.follows identity secret before after steps /\ LT.ordered steps /\
+        prefix_inputs sample steps /\ position + L.length steps <= 5)
+      (ensures Write.server_gates (ready_at gates (E.from_bytes hello) base) (base+position) steps /\
+        (LT.successful steps /\ position + L.length steps < 5 ==>
+          phase_state chain signer sample epoch alg sequence traffic hello config
+            (position + L.length steps) after))
+      (decreases steps)
+=
+  E.bytes_inverse hello;
+  match steps with
+  | [] -> ()
+  | step::rest ->
+    recorded_gate position identity secret step;
+    phase_readiness chain signer sample epoch alg sequence traffic hello config position before;
+    assert (ready_at gates (E.from_bytes hello) base (base+position));
+    if step.LT.response.ST.status = ST.StepOk && position < 4 then (
+      phase_progress chain identity secret signer sample epoch alg sequence traffic hello config position step;
+      prefix_gates chain identity secret signer sample epoch alg sequence traffic hello config
+        (position+1) step.LT.after after rest gates base
+    ) else (
+      if position = 4 then last_step step rest;
+      assert (rest == [])
+    )
+
+let flight_prefix_readiness chain identity secret signer hello sample epoch alg sequence traffic config
+    before after steps gates base =
+  prefix_gates chain identity secret signer sample epoch alg sequence traffic hello config
+    0 before after steps gates base;
+  if LT.successful steps && L.length steps < 5 then
+    phase_readiness chain signer sample epoch alg sequence traffic hello config (L.length steps) after;
+  E.bytes_inverse hello
+
 let prefix_journal chain identity secret signer hello sample epoch alg sequence traffic
     config before after steps f fuel write index initial =
   flight_prefix_packets chain identity secret signer hello sample epoch alg sequence traffic
@@ -460,3 +599,22 @@ let stopped position identity secret before after fuel steps signature_length =
   | 2 -> ()
   | 3 -> ()
   | _ -> ()
+
+let checked_prefix_journal chain identity secret signer hello sample epoch alg sequence traffic
+    config before after steps f gates fuel last write index initial =
+  flight_prefix_packets chain identity secret signer hello sample epoch alg sequence traffic
+    config before after steps;
+  flight_prefix_readiness chain identity secret signer hello sample epoch alg sequence traffic
+    config before after steps gates index;
+  let cmds = commands chain signer 4096 sample alg sequence hello traffic in
+  let ready = ready_at gates (E.from_bytes hello) index in
+  let terminal = prefix_status fuel (L.length cmds) steps in
+  Write.packets_length (Write.prefix (L.length steps) cmds) steps;
+  Write.prefix_length (L.length steps) cmds;
+  command_count chain signer 4096 sample alg sequence hello traffic;
+  assert (L.length steps <= L.length cmds);
+  assert (Write.checked_stop fuel ready index cmds steps terminal);
+  Write.couple_checked fuel ready write index initial cmds steps terminal;
+  Write.server_checked_journal fuel ready write index initial cmds steps terminal;
+  E.bytes_inverse hello;
+  E.decode_encode traffic
