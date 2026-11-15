@@ -13,6 +13,7 @@ module CI = Common.ChannelImplementation
 module CS = TLS13.Spec.StateMachine
 module CPI = Common.ProtocolImplementation
 module DS = TLS13.Impl.Server.Driver.State
+module BTrans = TLS13.Impl.Server.Driver.BufferedTransport
 module H = Common.TCP.History
 module IO = Common.TCP
 module MR = Pulse.Lib.MonotonicGhostRef
@@ -341,10 +342,10 @@ ensures top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sen
   unfold (top_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent);
 }
 
-fn close (d:DS.top_server_driver)
+fn close_indexed (d:DS.top_server_driver)
 requires top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
 ensures
-  DS.top_server_driver_closed d 'st 'certificate_chain 'credential_identity **
+  BTrans.closed_indexed d 'st 'certificate_chain 'credential_identity 'received 'sent **
   DS.top_server_driver_io_history_snapshot d 'received 'sent **
   pure (
     H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
@@ -381,7 +382,20 @@ ensures
   unfold (DS.buffered_driver_canonical_progress
     (DS.top_server_as_buffered d concrete_channel) 'st);
   fold (DS.top_server_driver_canonical_progress d 'st);
-  fold (DS.top_server_driver_closed d 'st 'certificate_chain 'credential_identity)
+  fold (BTrans.closed_indexed d 'st 'certificate_chain 'credential_identity 'received 'sent)
+}
+
+fn close (d:DS.top_server_driver)
+requires top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
+ensures
+  DS.top_server_driver_closed d 'st 'certificate_chain 'credential_identity **
+  DS.top_server_driver_io_history_snapshot d 'received 'sent **
+  pure (
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
+{
+  close_indexed d;
+  BTrans.forget_history d;
 }
 
 ghost

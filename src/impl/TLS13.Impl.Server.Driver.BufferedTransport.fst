@@ -14,6 +14,14 @@ module SZ = FStar.SizeT
 module U16 = FStar.UInt16
 module U8 = FStar.UInt8
 
+ghost fn forget_history (d:DS.top_server_driver)
+  requires closed_indexed d 'st 'certificate_chain 'identity 'received 'sent
+  ensures DS.top_server_driver_closed d 'st 'certificate_chain 'identity
+{
+  unfold (closed_indexed d 'st 'certificate_chain 'identity 'received 'sent);
+  fold (DS.top_server_driver_closed d 'st 'certificate_chain 'identity);
+}
+
 fn accept_transport_once_from
   (source:server_transport_source)
   (d:DS.top_server_driver)
@@ -188,7 +196,7 @@ fn accept_transport_once_from
   }
 }
 
-fn close_transport_once
+fn close_transport_once_indexed
   (d:DS.top_server_driver)
   requires
     DS.top_server_driver_connected
@@ -199,8 +207,7 @@ fn close_transport_once
       'received
       'sent
   ensures
-    DS.top_server_driver_closed
-      d 'st0 'certificate_chain 'credential_identity
+    closed_indexed d 'st0 'certificate_chain 'credential_identity 'received 'sent
 {
   unfold (DS.top_server_driver_connected
     d
@@ -287,21 +294,36 @@ fn close_transport_once
     (DS.top_server_as_buffered d concrete_channel)
     'st0);
   fold (DS.top_server_driver_canonical_progress d 'st0);
-  fold (DS.top_server_driver_closed
-    d 'st0 'certificate_chain 'credential_identity)
+  fold (closed_indexed d 'st0 'certificate_chain 'credential_identity 'received 'sent)
 }
 
-fn close_live_without_transport
+fn close_transport_once
+  (d:DS.top_server_driver)
+  requires DS.top_server_driver_connected d 'st0 'certificate_chain 'credential_identity 'received 'sent
+  ensures DS.top_server_driver_closed d 'st0 'certificate_chain 'credential_identity
+{
+  close_transport_once_indexed d;
+  forget_history d;
+}
+
+fn close_live_without_transport_indexed
   (d:DS.top_server_driver)
   requires
     DS.top_server_driver_live
       d 'st0 'certificate_chain 'credential_identity
   ensures
-    DS.top_server_driver_closed
-      d 'st0 'certificate_chain 'credential_identity
+    closed_indexed d 'st0 'certificate_chain 'credential_identity B.empty B.empty
 {
   unfold (DS.top_server_driver_live
     d 'st0 'certificate_chain 'credential_identity);
-  fold (DS.top_server_driver_closed
-    d 'st0 'certificate_chain 'credential_identity)
+  fold (closed_indexed d 'st0 'certificate_chain 'credential_identity B.empty B.empty)
+}
+
+fn close_live_without_transport
+  (d:DS.top_server_driver)
+  requires DS.top_server_driver_live d 'st0 'certificate_chain 'credential_identity
+  ensures DS.top_server_driver_closed d 'st0 'certificate_chain 'credential_identity
+{
+  close_live_without_transport_indexed d;
+  forget_history d;
 }

@@ -11,6 +11,7 @@ module CL = TLS13.ConnectionLog
 module CS = TLS13.Spec.StateMachine
 module CPI = Common.ProtocolImplementation
 module DS = TLS13.Impl.Server.Driver.State
+module BTrans = TLS13.Impl.Server.Driver.BufferedTransport
 module H = Common.TCP.History
 module IO = Common.TCP
 module MR = Pulse.Lib.MonotonicGhostRef
@@ -273,6 +274,15 @@ ghost
 fn open_top_interrupted (d:DS.top_server_driver)
 requires top_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent
 ensures top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+fn close_indexed (d:DS.top_server_driver)
+requires top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent
+ensures
+  BTrans.closed_indexed d 'st 'certificate_chain 'credential_identity 'received 'sent **
+  DS.top_server_driver_io_history_snapshot d 'received 'sent **
+  pure (
+    H.bytes_exact_prefix 'sent 'st.CS.cs_wire_log.CL.raw_sent /\
+    B.length 'sent < B.length 'st.CS.cs_wire_log.CL.raw_sent)
 
 fn close (d:DS.top_server_driver)
 requires top_exactly d 'st 'certificate_chain 'credential_identity 'received 'sent

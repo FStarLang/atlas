@@ -339,9 +339,9 @@ indexes both its execution and the connected or closed result's current sent
 history. Indexed cleanup preserves the exact history reference after freeing
 transport resources, including partial writes and failed post-handshake checks.
 The original connection API explicitly forgets the extra index.
-The server workflow and connected traced wrapper now retain the corresponding
-joint index; its acceptance and cleanup paths still need that stronger result
-propagated.
+The server workflow, connected traced wrapper, and traced acceptance now
+retain the corresponding joint index through successful connection and every
+failure cleanup path.
 `Client.ActionTrace` now supplies the shared action/entropy relations and a
 functional transition witness, retained by all three traced dispatchers.
 The authentication cases expose their actual payload witness rather than
@@ -551,6 +551,15 @@ its result using a fresh snapshot. Snapshots
 alone do not assert equality with an arbitrary later channel history. Relating the
 complete endpoint's returned observations to a total public controller remains
 necessary before applying the probabilistic security theorem.
+`BufferedAccept.run_traced` carries this joint journal through actual acceptance
+and cleanup. Its `current_result` owns the connected channel on success, or
+`BufferedTransport.closed_indexed` on failure, with the same exact sent
+projection and actual entropy suffix. Its execution relation retains the
+handshake status, entropy bound, selection source, and signing source; failures
+before a handshake instead have an empty journal and no added entropy. Indexed
+normal and interrupted close operations retain the current history reference,
+credentials, channel box, buffers, and detached storage. Legacy acceptance
+explicitly forgets the extra indices and packages the original channel API.
 `Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual
 handshake loop, including its refreshed 128-byte material, signing, and network
 processing. Its draw count is bounded by outer fuel. Every failed draw is

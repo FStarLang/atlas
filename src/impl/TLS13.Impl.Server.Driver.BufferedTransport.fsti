@@ -6,13 +6,35 @@ open Pulse.Lib.Pervasives
 open Pulse.Lib.Array.PtsTo
 
 module B = TLS13.Bytes
+module BT = Common.BufferedTCP
+module Box = Pulse.Lib.Box
+module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Server.Driver.State
 module IO = Common.TCP
+module MR = Pulse.Lib.MonotonicGhostRef
+module O = TLS13.Impl.ServerCredentials
+module S = TLS13.Impl.Server
 module SZ = FStar.SizeT
 module U16 = FStar.UInt16
 module U8 = FStar.UInt8
 
 type server_transport_source = option IO.listener
+
+noextract
+let closed_indexed (d:DS.top_server_driver) (st:CS.connection_state)
+  (certificate_chain:B.bytes) (identity:CS.server_credential_identity)
+  (received sent:B.bytes) : slprop =
+  S.connection_exactly d.DS.top_server_driver_server st **
+  O.is_server_credentials d.DS.top_server_driver_credentials certificate_chain identity **
+  DS.top_server_driver_canonical_progress d st **
+  Box.pts_to d.DS.top_server_driver_channel DS.no_buffered_channel **
+  MR.pts_to d.DS.top_server_driver_tcp_history #1.0R (DS.server_driver_history received sent) **
+  DS.top_server_driver_buffers d **
+  (exists* model. BT.is_storage d.DS.top_server_driver_storage model)
+
+ghost fn forget_history (d:DS.top_server_driver)
+  requires closed_indexed d 'st 'certificate_chain 'identity 'received 'sent
+  ensures DS.top_server_driver_closed d 'st 'certificate_chain 'identity
 
 noextract
 let owns_server_transport_source
@@ -53,6 +75,11 @@ fn accept_transport_once_from
        DS.top_server_driver_live
          d 'st0 'certificate_chain 'credential_identity)
 
+fn close_transport_once_indexed
+  (d:DS.top_server_driver)
+  requires DS.top_server_driver_connected d 'st0 'certificate_chain 'credential_identity 'received 'sent
+  ensures closed_indexed d 'st0 'certificate_chain 'credential_identity 'received 'sent
+
 fn close_transport_once
   (d:DS.top_server_driver)
   requires
@@ -66,6 +93,11 @@ fn close_transport_once
   ensures
     DS.top_server_driver_closed
       d 'st0 'certificate_chain 'credential_identity
+
+fn close_live_without_transport_indexed
+  (d:DS.top_server_driver)
+  requires DS.top_server_driver_live d 'st0 'certificate_chain 'credential_identity
+  ensures closed_indexed d 'st0 'certificate_chain 'credential_identity B.empty B.empty
 
 fn close_live_without_transport
   (d:DS.top_server_driver)
