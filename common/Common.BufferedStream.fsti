@@ -8,6 +8,14 @@ module Seq = FStar.Seq
 module SZ  = FStar.SizeT
 module TCP = Common.TCP
 module BT  = Common.BufferedTCP
+module L = FStar.List.Tot
+module GR = Pulse.Lib.GhostReference
+
+let rec received_after (initial:TCP.bytes) (chunks:list TCP.bytes)
+  : Tot TCP.bytes (decreases chunks) =
+  match chunks with
+  | [] -> initial
+  | chunk::rest -> received_after (Seq.append initial chunk) rest
 
 type classification (output:Type0) (error:Type0) =
   | NeedMore : classification output error
@@ -134,8 +142,8 @@ let process_post
   | Processed r decision ->
     match decision with
     | Reject _ ->
-      exists* st' received'.
-        terminal e st' received' **
+      exists* st'.
+        terminal e st' received **
         pure (
           decision == decide r /\
           result_valid e st r st')
@@ -335,6 +343,57 @@ let drive_post
       pure (
         ep.bse_decide r == Reject error /\
         ep.bse_result_valid e initial r st')
+
+noextract
+let drive_post_received
+  (#endpoint #state #output #error #result:Type0)
+  (ep:buffered_stream_endpoint endpoint state output error result)
+  (e:endpoint) (initial:state) (received:TCP.bytes)
+  (outcome:drive_outcome output error result) : slprop =
+  match outcome with
+  | DriveExhausted ->
+    exists* st' committed' b'.
+      ep.bse_owns e st' received committed' b' ** pure (st' == initial)
+  | DriveBufferFull r _ ->
+    exists* st'. ep.bse_buffer_full e st' received **
+      pure (ep.bse_result_valid e initial r st')
+  | DriveProgress r consumed _ ->
+    exists* st' committed' b'.
+      ep.bse_owns e st' received committed' b' **
+      pure (ep.bse_decide r == Progress consumed /\ ep.bse_result_valid e initial r st')
+  | DriveYield r consumed output _ ->
+    exists* st' committed' b'.
+      ep.bse_owns e st' received committed' b' **
+      pure (ep.bse_decide r == Yield consumed output /\ ep.bse_result_valid e initial r st')
+  | DriveReject r error _ ->
+    exists* st'. ep.bse_terminal e st' received **
+      pure (ep.bse_decide r == Reject error /\ ep.bse_result_valid e initial r st')
+
+noextract
+let traced_drive_post
+  (#endpoint #state #output #error #result:Type0)
+  (ep:buffered_stream_endpoint endpoint state output error result)
+  (e:endpoint) (initial:state) (received:TCP.bytes)
+  (log:GR.ref (list TCP.bytes)) (history:list TCP.bytes)
+  (fuel:nat) (outcome:drive_outcome output error result) : slprop =
+  exists* (chunks:list TCP.bytes).
+    GR.pts_to log (L.append history chunks) **
+    drive_post_received ep e initial (received_after received chunks) outcome **
+    pure (L.length chunks + SZ.v (drive_fuel_left outcome) == fuel)
+
+inline_for_extraction noextract
+fn drive_until_conclusive_traced
+  (#log:GR.ref (list TCP.bytes))
+  (#endpoint #state #output #error #result:Type0)
+  (ep:buffered_stream_endpoint endpoint state output error result)
+  (e:endpoint) (st:Ghost.erased state)
+  (received committed:Ghost.erased TCP.bytes) (b:Ghost.erased BT.phys_buffer)
+  (fuel:SZ.t)
+  requires GR.pts_to log 'history **
+    ep.bse_owns e (Ghost.reveal st) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal b)
+  returns outcome:drive_outcome output error result
+  ensures traced_drive_post ep e (Ghost.reveal st) (Ghost.reveal received)
+    log 'history (SZ.v fuel) outcome
 
 inline_for_extraction noextract
 fn drive_until_conclusive

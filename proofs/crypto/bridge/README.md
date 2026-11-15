@@ -551,8 +551,18 @@ its result using a fresh snapshot. Snapshots
 alone do not assert equality with an arbitrary later channel history. Relating the
 complete endpoint's returned observations to a total public controller remains
 necessary before applying the probabilistic security theorem.
-`BufferedAccept.run_traced` carries this joint journal through actual acceptance
-and cleanup. Its `current_result` owns the connected channel on success, or
+The generic `Common.BufferedStream.drive_until_conclusive_traced` now records
+one exact byte chunk per actual read callback, including zero-byte reads and
+reads preceding fuel exhaustion. Its journal jointly indexes the returned
+live/terminal ownership's received history; the journal length plus unused
+read fuel equals the supplied fuel. Processing rejection now preserves the
+input received history, just like the live processing cases. The original
+scheduler delegates to this implementation and explicitly forgets the read
+journal. Retaining these read journals in the TLS `completed_drive` results
+and composing them through the endpoint handshakes remains to be done.
+`BufferedAccept.run_traced` carries the server's output/entropy journal through
+actual acceptance and cleanup. Its `current_result` owns the connected channel
+on success, or
 `BufferedTransport.closed_indexed` on failure, with the same exact sent
 projection and actual entropy suffix. Its execution relation retains the
 handshake status, entropy bound, selection source, and signing source; failures
