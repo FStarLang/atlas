@@ -12,6 +12,7 @@ module HT = TLS13.Impl.Client.HandshakeTrace
 module O = TLS13.Impl.Client.HandshakeTrace.Output
 module RT = TLS13.Crypto.RandomTrace
 module B = TLS13.Bytes
+module BN = TLS13.Impl.Client.Driver.BufferedNetwork
 module MR = Pulse.Lib.MonotonicGhostRef
 module Seq = FStar.Seq
 module L = FStar.List.Tot
@@ -205,4 +206,201 @@ ghost fn observe
       HT.sent before.CS.cs_wire_log.CL.raw_sent steps == HT.sent before.CS.cs_wire_log.CL.raw_sent events) steps;
   fold (O.outputs d.DS.top_driver_core.DS.driver_tcp_history
     before after history final_history budget transport all_continuing);
+}
+
+ghost fn io_close
+  (d:DS.top_driver) (#initial_received:B.bytes) (#steps:list HT.step)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace)
+  (budget:nat) (transport all_continuing:bool)
+  requires I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+      after 'buffered 'buffered_len 'model (HT.received initial_received steps) 'committed
+      (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
+    pure (O.execution before after history final_history budget transport all_continuing steps /\
+      HT.reads_from initial_received steps)
+  ensures io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    budget transport all_continuing
+{
+  introduce exists* (events:list HT.step).
+    (exists* model committed.
+      I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+        after 'buffered 'buffered_len model (HT.received initial_received events) committed
+        (HT.sent before.CS.cs_wire_log.CL.raw_sent events) **
+      pure (O.execution before after history final_history budget transport all_continuing events /\
+        HT.reads_from initial_received events))
+    with steps;
+  fold (io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    budget transport all_continuing)
+}
+
+ghost fn io_from_live
+  (d:DS.top_driver) (#received:B.bytes) (#st:CS.connection_state)
+  requires BN.received_indexed (DS.top_driver_as_buffered d) st 'buffered 'buffered_len received
+  ensures exists* model committed.
+    I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+      st 'buffered 'buffered_len model received committed st.CS.cs_wire_log.CL.raw_sent
+{
+  unfold (BN.received_indexed (DS.top_driver_as_buffered d) st 'buffered 'buffered_len received);
+  with model committed sent. _;
+  unfold (DS.buffered_driver_indexed (DS.driver_as_buffered d.DS.top_driver_core)
+    st 'buffered 'buffered_len model received committed sent);
+  Seq.lemma_eq_elim sent st.CS.cs_wire_log.CL.raw_sent;
+  fold (DS.buffered_driver_indexed (DS.driver_as_buffered d.DS.top_driver_core)
+    st 'buffered 'buffered_len model received committed sent);
+  fold (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+    st 'buffered 'buffered_len model received committed sent);
+  rewrite (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+    st 'buffered 'buffered_len model received committed sent)
+    as (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+      st 'buffered 'buffered_len model received committed st.CS.cs_wire_log.CL.raw_sent)
+}
+
+ghost fn io_empty
+  (d:DS.top_driver) (#initial_received:B.bytes) (#st:CS.connection_state) (#history:RT.trace)
+  (budget:nat) (all_continuing:bool)
+  requires BN.received_indexed (DS.top_driver_as_buffered d) st 'buffered 'buffered_len initial_received
+  ensures io_outputs d initial_received st st history history 'buffered 'buffered_len budget false all_continuing
+{
+  io_from_live d #initial_received #st;
+  with model committed. _;
+  io_close d #initial_received #[] #st #st #history #history budget false all_continuing
+}
+
+ghost fn io_record
+  (d:DS.top_driver) (#initial_received:B.bytes)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (#action:HT.action)
+  (transport all_continuing:bool)
+  requires I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+      after 'buffered 'buffered_len 'model (HT.step_received initial_received action) 'committed
+      (HT.step_sent before.CS.cs_wire_log.CL.raw_sent action) **
+    pure (HT.valid { HT.before = before; HT.after = after; HT.history = history;
+        HT.final_history = final_history; HT.action = action } /\
+      HT.step_reads_from initial_received action /\
+      (transport <==> not (HT.write_complete action)) /\
+      (all_continuing ==> HT.continuing action /\ HT.write_complete action))
+  ensures io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    1 transport all_continuing
+{
+  let s = { HT.before = before; HT.after = after; HT.history = history;
+    HT.final_history = final_history; HT.action = action };
+  HT.single s;
+  HT.reads_single initial_received s;
+  rewrite (I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+    after 'buffered 'buffered_len 'model (HT.step_received initial_received action) 'committed
+    (HT.step_sent before.CS.cs_wire_log.CL.raw_sent action))
+    as (I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+      after 'buffered 'buffered_len 'model (HT.received initial_received [s]) 'committed
+      (HT.sent before.CS.cs_wire_log.CL.raw_sent [s]));
+  io_close d #initial_received #[s] #before #after #history #final_history 1 transport all_continuing
+}
+
+ghost fn io_record_live
+  (d:DS.top_driver) (#initial_received:B.bytes)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (#action:HT.action)
+  (all_continuing:bool)
+  requires BN.received_indexed (DS.top_driver_as_buffered d) after 'buffered 'buffered_len
+      (HT.step_received initial_received action) **
+    pure (HT.valid { HT.before = before; HT.after = after; HT.history = history;
+        HT.final_history = final_history; HT.action = action } /\
+      HT.step_reads_from initial_received action /\
+      HT.write_complete action /\ (all_continuing ==> HT.continuing action))
+  ensures io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    1 false all_continuing
+{
+  HT.step_sent_complete { HT.before = before; HT.after = after; HT.history = history;
+    HT.final_history = final_history; HT.action = action };
+  io_from_live d #(HT.step_received initial_received action) #after;
+  with model committed. _;
+  rewrite (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+    after 'buffered 'buffered_len model (HT.step_received initial_received action) committed
+    after.CS.cs_wire_log.CL.raw_sent)
+    as (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+      after 'buffered 'buffered_len model (HT.step_received initial_received action) committed
+      (HT.step_sent before.CS.cs_wire_log.CL.raw_sent action));
+  io_record d #initial_received #before #after #history #final_history #action false all_continuing
+}
+
+ghost fn io_resume
+  (d:DS.top_driver) (#initial_received:B.bytes)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (budget:nat)
+  requires io_outputs d initial_received before after history final_history 'buffered 'buffered_len budget false true
+  returns result:Ghost.erased (list HT.step)
+  ensures BN.received_indexed (DS.top_driver_as_buffered d) after 'buffered 'buffered_len
+      (HT.received initial_received (Ghost.reveal result)) **
+    pure (O.execution before after history final_history budget false true (Ghost.reveal result) /\
+      HT.reads_from initial_received (Ghost.reveal result))
+{
+  unfold (io_outputs d initial_received before after history final_history 'buffered 'buffered_len budget false true);
+  with steps model committed. _;
+  unfold (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+    after 'buffered 'buffered_len model (HT.received initial_received steps) committed
+    (HT.sent before.CS.cs_wire_log.CL.raw_sent steps));
+  fold (BN.received_indexed (DS.top_driver_as_buffered d) after 'buffered 'buffered_len
+    (HT.received initial_received steps));
+  Ghost.hide steps
+}
+
+ghost fn io_join
+  (d:DS.top_driver) (#initial_received:B.bytes) (#left:list HT.step)
+  (#before:CS.connection_state) (#middle:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#midway:RT.trace) (#final_history:RT.trace)
+  (left_budget right_budget budget:nat) (transport all_continuing:bool)
+  requires io_outputs d (HT.received initial_received left) middle after midway final_history
+      'buffered 'buffered_len right_budget transport all_continuing **
+    pure (O.execution before middle history midway left_budget false true left /\
+      HT.reads_from initial_received left /\ left_budget + right_budget <= budget)
+  ensures io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    budget transport all_continuing
+{
+  unfold (io_outputs d (HT.received initial_received left) middle after midway final_history
+    'buffered 'buffered_len right_budget transport all_continuing);
+  with right model committed. _;
+  HT.append before middle after history midway final_history left right;
+  HT.sent_complete before middle history midway left;
+  HT.sent_append before.CS.cs_wire_log.CL.raw_sent left right;
+  HT.reads_append initial_received left right;
+  rewrite (I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+    after 'buffered 'buffered_len model (HT.received (HT.received initial_received left) right) committed
+    (HT.sent middle.CS.cs_wire_log.CL.raw_sent right))
+    as (I.settled_indexed (not transport) (DS.driver_as_buffered d.DS.top_driver_core)
+      after 'buffered 'buffered_len model (HT.received initial_received (L.append left right)) committed
+      (HT.sent before.CS.cs_wire_log.CL.raw_sent (L.append left right)));
+  io_close d #initial_received #(L.append left right) #before #after #history #final_history
+    budget transport all_continuing
+}
+
+ghost fn io_widen
+  (d:DS.top_driver) (#initial_received:B.bytes)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace)
+  (small large:nat) (transport old_continuing new_continuing:bool)
+  requires io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+      small transport old_continuing **
+    pure (small <= large /\ (new_continuing ==> old_continuing))
+  ensures io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    large transport new_continuing
+{
+  unfold (io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    small transport old_continuing);
+  with steps model committed. _;
+  io_close d #initial_received #steps #before #after #history #final_history large transport new_continuing
+}
+
+ghost fn io_forget
+  (d:DS.top_driver) (#initial_received:B.bytes)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace)
+  (budget:nat) (transport all_continuing:bool)
+  requires io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    budget transport all_continuing
+  ensures outputs d before after history final_history 'buffered 'buffered_len budget transport all_continuing
+{
+  unfold (io_outputs d initial_received before after history final_history 'buffered 'buffered_len
+    budget transport all_continuing);
+  with steps model committed. _;
+  I.package_write_sent (DS.top_driver_as_buffered d) (not transport);
+  close d #steps #before #after #history #final_history budget transport all_continuing
 }

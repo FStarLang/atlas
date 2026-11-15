@@ -58,6 +58,27 @@ let step_sent (initial:B.bytes) (a:action) : B.bytes =
     else initial
   | _ -> initial
 
+let step_reads_from (initial:B.bytes) (a:action) : GTot prop =
+  match a with
+  | Network _ _ _ _ result -> Ghost.reveal result.BN.completed_drive_read_start == initial
+  | _ -> True
+
+let step_received (initial:B.bytes) (a:action) : GTot B.bytes =
+  match a with
+  | Network _ _ _ _ result ->
+    BS.received_after initial (Ghost.reveal result.BN.completed_drive_read_chunks)
+  | _ -> initial
+
+let rec received (initial:B.bytes) (steps:list step) : GTot B.bytes (decreases steps) =
+  match steps with
+  | [] -> initial
+  | s::rest -> received (step_received initial s.action) rest
+
+let rec reads_from (initial:B.bytes) (steps:list step) : GTot prop (decreases steps) =
+  match steps with
+  | [] -> True
+  | s::rest -> step_reads_from initial s.action /\ reads_from (step_received initial s.action) rest
+
 let rec follows (before after:CS.connection_state) (history final_history:RT.trace)
   (steps:list step) : Tot prop (decreases steps) =
   match steps with
@@ -132,3 +153,15 @@ val partial_is_last (prefix:list step) (s:step) (suffix:list step)
       (requires ordered (L.append prefix (s::suffix)) /\ not (write_complete s.action))
       (ensures suffix == [])
       (decreases prefix)
+
+val reads_single (initial:B.bytes) (s:step)
+  : Lemma (
+      received initial [s] == step_received initial s.action /\
+      (reads_from initial [s] <==> step_reads_from initial s.action))
+
+val reads_append (initial:B.bytes) (left right:list step)
+  : Lemma (
+      received initial (L.append left right) == received (received initial left) right /\
+      (reads_from initial (L.append left right) <==>
+        reads_from initial left /\ reads_from (received initial left) right))
+      (decreases left)

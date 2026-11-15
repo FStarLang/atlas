@@ -633,6 +633,12 @@ continuity, physical input/output history, functional execution, and entropy.
 The existing traced entrypoints delegate and explicitly forget only the
 additional receive relation. This is a whole-server I/O correspondence result,
 not yet the total public-controller or endpoint cryptographic theorem.
+The client now has the analogous `HandshakeTrace` receive projection and
+receipt-start concatenation proofs, plus `Current.io_outputs` composition
+helpers. Its erased `io_resume` witness also fixes the suffix's initial receive
+history in `io_join`, jointly with the exact sent projection and entropy
+endpoints. These client helpers verify, but the actual client Core scheduler
+and connection cleanup do not yet use them.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or
