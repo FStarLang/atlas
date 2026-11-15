@@ -128,6 +128,12 @@ requires settled_indexed complete d.DS.top_buffered_driver_core
 ensures after_write_sent complete d 'st 'buffered 'buffered_len 'sent
 
 ghost
+fn from_top (d:DS.top_driver)
+requires DS.top_driver_exactly d 'st 'buffered 'buffered_len
+ensures after_write_sent true (DS.top_driver_as_buffered d)
+  'st 'buffered 'buffered_len 'st.CS.cs_wire_log.CL.raw_sent
+
+ghost
 fn forget_sent (d:DS.top_buffered_driver) (complete:bool)
 requires after_write_sent complete d 'st 'buffered 'buffered_len 'sent
 ensures after_write complete d 'st 'buffered 'buffered_len

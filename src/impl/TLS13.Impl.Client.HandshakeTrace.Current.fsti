@@ -42,6 +42,17 @@ ghost fn record
       (all_continuing ==> HT.continuing action /\ HT.write_complete action))
   ensures outputs d before after history final_history 'buffered 'buffered_len 1 transport all_continuing
 
+ghost fn record_live
+  (d:DS.top_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (#action:HT.action)
+  (all_continuing:bool)
+  requires DS.top_driver_exactly d after 'buffered 'buffered_len **
+    pure (HT.valid { HT.before = before; HT.after = after; HT.history = history;
+        HT.final_history = final_history; HT.action = action } /\
+      HT.write_complete action /\ (all_continuing ==> HT.continuing action))
+  ensures outputs d before after history final_history 'buffered 'buffered_len 1 false all_continuing
+
 ghost fn resume
   (d:DS.top_driver)
   (#before:CS.connection_state) (#after:CS.connection_state)

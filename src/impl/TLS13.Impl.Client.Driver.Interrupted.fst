@@ -93,6 +93,30 @@ ensures after_write_sent complete d 'st 'buffered 'buffered_len 'sent
 }
 
 ghost
+fn from_top (d:DS.top_driver)
+requires DS.top_driver_exactly d 'st 'buffered 'buffered_len
+ensures after_write_sent true (DS.top_driver_as_buffered d)
+  'st 'buffered 'buffered_len 'st.CS.cs_wire_log.CL.raw_sent
+{
+  unfold (DS.top_driver_exactly d 'st 'buffered 'buffered_len);
+  unfold (DS.driver_exactly d.DS.top_driver_core 'st 'buffered 'buffered_len);
+  unfold (DS.buffered_driver_exactly (DS.driver_as_buffered d.DS.top_driver_core)
+    'st 'buffered 'buffered_len);
+  with model received committed sent.
+    unfold (DS.buffered_driver_indexed (DS.driver_as_buffered d.DS.top_driver_core)
+      'st 'buffered 'buffered_len model received committed sent);
+  Seq.lemma_eq_elim sent 'st.CS.cs_wire_log.CL.raw_sent;
+  fold (DS.buffered_driver_indexed (DS.driver_as_buffered d.DS.top_driver_core)
+    'st 'buffered 'buffered_len model received committed sent);
+  fold (settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
+    'st 'buffered 'buffered_len model received committed sent);
+  package_write_sent (DS.top_driver_as_buffered d) true;
+  rewrite (after_write_sent true (DS.top_driver_as_buffered d) 'st 'buffered 'buffered_len sent)
+    as (after_write_sent true (DS.top_driver_as_buffered d)
+      'st 'buffered 'buffered_len 'st.CS.cs_wire_log.CL.raw_sent);
+}
+
+ghost
 fn forget_sent (d:DS.top_buffered_driver) (complete:bool)
 requires after_write_sent complete d 'st 'buffered 'buffered_len 'sent
 ensures after_write complete d 'st 'buffered 'buffered_len

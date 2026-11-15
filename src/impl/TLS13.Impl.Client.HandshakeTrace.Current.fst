@@ -43,19 +43,9 @@ ghost fn empty
   requires DS.top_driver_exactly d st 'buffered 'buffered_len
   ensures outputs d st st history history 'buffered 'buffered_len budget false all_continuing
 {
-  unfold (DS.top_driver_exactly d st 'buffered 'buffered_len);
-  unfold (DS.driver_exactly d.DS.top_driver_core st 'buffered 'buffered_len);
-  unfold (DS.buffered_driver_exactly (DS.driver_as_buffered d.DS.top_driver_core) st 'buffered 'buffered_len);
-  with model received committed sent.
-    unfold (DS.buffered_driver_indexed (DS.driver_as_buffered d.DS.top_driver_core)
-      st 'buffered 'buffered_len model received committed sent);
-  Seq.lemma_eq_elim sent st.CS.cs_wire_log.CL.raw_sent;
-  fold (DS.buffered_driver_indexed (DS.driver_as_buffered d.DS.top_driver_core)
-    st 'buffered 'buffered_len model received committed sent);
-  fold (I.settled_indexed true (DS.driver_as_buffered d.DS.top_driver_core)
-    st 'buffered 'buffered_len model received committed sent);
-  I.package_write_sent (DS.top_driver_as_buffered d) true;
-  rewrite (I.after_write_sent true (DS.top_driver_as_buffered d) st 'buffered 'buffered_len sent)
+  I.from_top d;
+  rewrite (I.after_write_sent true (DS.top_driver_as_buffered d)
+    st 'buffered 'buffered_len st.CS.cs_wire_log.CL.raw_sent)
     as (I.after_write_sent true (DS.top_driver_as_buffered d) st 'buffered 'buffered_len
       (HT.sent st.CS.cs_wire_log.CL.raw_sent []));
   close d #[] #st #st #history #history budget false all_continuing;
@@ -82,6 +72,27 @@ ghost fn record
     as (I.after_write_sent (not transport) (DS.top_driver_as_buffered d)
       after 'buffered 'buffered_len (HT.sent before.CS.cs_wire_log.CL.raw_sent [s]));
   close d #[s] #before #after #history #final_history 1 transport all_continuing;
+}
+
+ghost fn record_live
+  (d:DS.top_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#history:RT.trace) (#final_history:RT.trace) (#action:HT.action)
+  (all_continuing:bool)
+  requires DS.top_driver_exactly d after 'buffered 'buffered_len **
+    pure (HT.valid { HT.before = before; HT.after = after; HT.history = history;
+        HT.final_history = final_history; HT.action = action } /\
+      HT.write_complete action /\ (all_continuing ==> HT.continuing action))
+  ensures outputs d before after history final_history 'buffered 'buffered_len 1 false all_continuing
+{
+  HT.step_sent_complete { HT.before = before; HT.after = after; HT.history = history;
+    HT.final_history = final_history; HT.action = action };
+  I.from_top d;
+  rewrite (I.after_write_sent true (DS.top_driver_as_buffered d)
+    after 'buffered 'buffered_len after.CS.cs_wire_log.CL.raw_sent)
+    as (I.after_write_sent true (DS.top_driver_as_buffered d)
+      after 'buffered 'buffered_len (HT.step_sent before.CS.cs_wire_log.CL.raw_sent action));
+  record d #before #after #history #final_history #action false all_continuing;
 }
 
 ghost fn resume

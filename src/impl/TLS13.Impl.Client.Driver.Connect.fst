@@ -269,6 +269,7 @@ fn run_traced
                  driver_app_out_capacity
                  local_fuel
                  fuel;
+             forget_handshake_outputs td (SZ.v fuel) result;
              with final_history. assert (GR.pts_to log final_history);
              RTrace.weaken (SZ.v fuel) (SZ.v fuel)
                (result.driver_workflow_status = DriverWorkflowStepFailed)

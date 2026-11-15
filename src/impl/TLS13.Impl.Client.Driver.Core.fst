@@ -58,7 +58,8 @@ module SP = TLS13.Impl.Client.StartPreservation
 module STrace = TLS13.Impl.Client.StartTrace
 module AT = TLS13.Impl.Client.ActionTrace
 module HT = TLS13.Impl.Client.HandshakeTrace
-module HTO = TLS13.Impl.Client.HandshakeTrace.Output
+module HTO = TLS13.Impl.Client.HandshakeTrace.Current
+module SnapshotOutput = TLS13.Impl.Client.HandshakeTrace.Output
 open TLS13.Impl.Client.Driver.State
 
 noextract
@@ -669,6 +670,38 @@ let ready_action_sent (before:CS.connection_state) (network:B.bytes)
   (result:ready_local_action_result) : B.bytes =
   AT.sent before network result
 
+let ready_action_ownership (d:top_driver) (before after:CS.connection_state)
+  (network:B.bytes) (result:ready_local_action_result) (buffered:B.bytes) (pending_len:SZ.t) : slprop =
+  Interrupted.after_write_sent (ready_write_complete result) (top_driver_as_buffered d)
+    after buffered pending_len (ready_action_sent before network result)
+
+ghost fn forget_ready_ownership (d:top_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#network:B.bytes) (#result:ready_local_action_result)
+  requires ready_action_ownership d before after network result 'buffered 'pending_len
+  ensures Interrupted.top_after_write (ready_write_complete result) d after 'buffered 'pending_len
+{
+  unfold (ready_action_ownership d before after network result 'buffered 'pending_len);
+  Interrupted.forget_sent (top_driver_as_buffered d) (ready_write_complete result);
+  Interrupted.top_write d (ready_write_complete result);
+}
+
+ghost fn own_ready_complete (d:top_driver)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#network:B.bytes) (#application:B.bytes) (#result:ready_local_action_result)
+  requires top_driver_exactly d after 'buffered 'pending_len **
+    pure (ready_write_complete result /\ AT.functional before after result network application)
+  ensures ready_action_ownership d before after network result 'buffered 'pending_len
+{
+  AT.sent_complete before after result network application;
+  Interrupted.from_top d;
+  rewrite (Interrupted.after_write_sent true (top_driver_as_buffered d)
+    after 'buffered 'pending_len after.CS.cs_wire_log.CL.raw_sent)
+    as (Interrupted.after_write_sent (ready_write_complete result) (top_driver_as_buffered d)
+      after 'buffered 'pending_len (ready_action_sent before network result));
+  fold (ready_action_ownership d before after network result 'buffered 'pending_len);
+}
+
 let ready_action_observation (hist:MR.mref CI.io_history_preorder)
   (before:CS.connection_state) (network:B.bytes) (result:ready_local_action_result) : slprop =
   exists* received.
@@ -777,7 +810,7 @@ fn process_ready_internal_local_action_once_traced
                 B.length 'old_app_out == SZ.v app_out_len)
   returns result: ready_local_action_result
   ensures exists* st1 network_out_bytes app_out_bytes final_history.
-           Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
+           ready_action_ownership d 'st0 st1 network_out_bytes result 'buffered 'pending_len **
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
@@ -918,7 +951,7 @@ fn process_ready_internal_local_action_once_traced
       };
       AT.from_payload 'st0 'st0 result B.empty 'old_network_out 'old_app_out;
       observe_ready_noop d #'st0 #'old_network_out #result;
-      Interrupted.keep_top_live d (ready_write_complete result);
+      own_ready_complete d #'st0 #'st0 #'old_network_out #'old_app_out #result;
       result
     } else {
       assert (pure (C.next_local_action_internal_input_ready 'st0 action));
@@ -953,15 +986,15 @@ fn process_ready_internal_local_action_once_traced
           network_out_len
           app_out
           app_out_len;
-      Interrupted.forget_sent (top_driver_as_buffered d)
-        (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len);
       with st1 network_out_bytes app_out_bytes.
-        assert (Interrupted.after_write
+        assert (Interrupted.after_write_sent
                   (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len)
                   (top_driver_as_buffered d)
                   st1
                   (Ghost.reveal 'buffered)
-                  (Ghost.reveal 'pending_len) **
+                  (Ghost.reveal 'pending_len)
+                  (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+                    (CPI.output_prefix network_out_bytes write_result.local_write_written)) **
                 pts_to empty_payload 'empty_payload_bytes **
                 pts_to network_out network_out_bytes **
                 pts_to app_out app_out_bytes);
@@ -972,8 +1005,6 @@ fn process_ready_internal_local_action_once_traced
       unfold (HLocal.traced_local_event log 'history 'st0 st1
         action.CT.next_local_kind write_result.local_write_resp);
       with final_history. assert (GR.pts_to log final_history);
-      Interrupted.top_write d
-        (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len);
       assert (pure (CT.local_event_end_to_end_correct
         'st0
         st1
@@ -1008,10 +1039,14 @@ fn process_ready_internal_local_action_once_traced
       close_ready_observation d.top_driver_core.driver_tcp_history #'st0 #network_out_bytes #result
         #received_after #(B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes write_result.local_write_written));
-      rewrite (Interrupted.top_after_write
+      rewrite (Interrupted.after_write_sent
         (SZ.eq write_result.local_write_written write_result.local_write_resp.CT.network_out_len)
-        d st1 'buffered 'pending_len)
-        as (Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len);
+        (top_driver_as_buffered d) st1 'buffered 'pending_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes write_result.local_write_written)))
+        as (Interrupted.after_write_sent (ready_write_complete result) (top_driver_as_buffered d)
+          st1 'buffered 'pending_len (ready_action_sent 'st0 network_out_bytes result));
+      fold (ready_action_ownership d 'st0 st1 network_out_bytes result 'buffered 'pending_len);
       result
     }
   } else {
@@ -1026,7 +1061,7 @@ fn process_ready_internal_local_action_once_traced
     };
     AT.from_payload 'st0 'st0 result B.empty 'old_network_out 'old_app_out;
     observe_ready_noop d #'st0 #'old_network_out #result;
-    Interrupted.keep_top_live d (ready_write_complete result);
+    own_ready_complete d #'st0 #'st0 #'old_network_out #'old_app_out #result;
     result
   }
 }
@@ -1077,6 +1112,7 @@ fn process_ready_internal_local_action_once
   let result = process_ready_internal_local_action_once_traced #log d
     empty_payload network_out network_out_len certificate_public_key_len
     server_finished_payload_len app_out app_out_len;
+  forget_ready_ownership d;
   with network_out_bytes. assert (pts_to network_out network_out_bytes);
   unfold (ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result);
   with final_history. assert (GR.pts_to log final_history);
@@ -1139,7 +1175,7 @@ fn driver_handshake_step_traced
                  B.length 'old_app_out == SZ.v app_out_len)
   returns result: ready_local_action_result
   ensures exists* st1 network_out_bytes app_out_bytes final_history.
-           Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
+           ready_action_ownership d 'st0 st1 network_out_bytes result 'buffered 'pending_len **
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
@@ -1188,7 +1224,7 @@ fn driver_handshake_step_traced
       app_out
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
-    assert (Interrupted.top_after_write (ready_write_complete result) d st1
+    assert (ready_action_ownership d 'st0 st1 network_out_bytes result
               (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len) **
             pts_to empty_payload 'empty_payload_bytes **
             pts_to network_out network_out_bytes **
@@ -1251,6 +1287,7 @@ fn driver_handshake_step
   let result = driver_handshake_step_traced #log d empty_payload
     network_out network_out_len certificate_public_key_len
     server_finished_payload_len app_out app_out_len;
+  forget_ready_ownership d;
   with network_out_bytes. assert (pts_to network_out network_out_bytes);
   unfold (ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result);
   with final_history. assert (GR.pts_to log final_history);
@@ -1487,7 +1524,7 @@ fn top_driver_process_one_local_action_traced
                  B.length 'old_app_out == SZ.v app_out_len)
   returns result: ready_local_action_result
   ensures exists* st1 network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes final_history.
-           Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
+           ready_action_ownership d 'st0 st1 network_out_bytes result 'buffered 'pending_len **
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
@@ -1529,7 +1566,7 @@ fn top_driver_process_one_local_action_traced
       app_out
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
-    assert (Interrupted.top_after_write (ready_write_complete step) d st1
+    assert (ready_action_ownership d 'st0 st1 network_out_bytes step
               (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len) **
             pts_to empty_payload 'empty_payload_bytes **
             pts_to network_out network_out_bytes **
@@ -1562,6 +1599,7 @@ fn top_driver_process_one_local_action_traced
   if step.ready_local_processed {
     step
   } else {
+    forget_ready_ownership d;
     Interrupted.resume_top d (ready_write_complete step);
     unfold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
     assert (pure (step_history == 'history));
@@ -1753,7 +1791,7 @@ fn top_driver_process_one_local_action_traced
             close_ready_observation d.top_driver_core.driver_tcp_history #'st0 #network_out_bytes2 #result
               #received_after #(B.append st1.CS.cs_wire_log.CL.raw_sent
                 (CPI.output_prefix network_out_bytes2 write_result.local_write_written));
-            Interrupted.keep_top_live d (ready_write_complete result);
+            own_ready_complete d #'st0 #st2 #network_out_bytes2 #app_out_bytes2 #result;
             result
           } else {
             A.to_mask auth_payload_prefix;
@@ -1786,12 +1824,12 @@ fn top_driver_process_one_local_action_traced
               assert (pts_to auth_payload auth_payload_bytes);
             assert (pure (B.length auth_payload_bytes == SZ.v certificate_public_key_len));
             fold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
-            Interrupted.keep_top_live d (ready_write_complete step);
+            own_ready_complete d #'st0 #st1 #network_out_bytes #app_out_bytes #step;
             step
           }
         } else {
           fold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
-          Interrupted.keep_top_live d (ready_write_complete step);
+          own_ready_complete d #'st0 #st1 #network_out_bytes #app_out_bytes #step;
           step
         }
       } else {
@@ -1953,22 +1991,22 @@ fn top_driver_process_one_local_action_traced
             close_ready_observation d.top_driver_core.driver_tcp_history #'st0 #network_out_bytes2 #result
               #received_after #(B.append st1.CS.cs_wire_log.CL.raw_sent
                 (CPI.output_prefix network_out_bytes2 write_result.local_write_written));
-            Interrupted.keep_top_live d (ready_write_complete result);
+            own_ready_complete d #'st0 #st2 #network_out_bytes2 #app_out_bytes2 #result;
             result
           } else {
             fold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
-            Interrupted.keep_top_live d (ready_write_complete step);
+            own_ready_complete d #'st0 #st1 #network_out_bytes #app_out_bytes #step;
             step
           }
         } else {
           fold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
-          Interrupted.keep_top_live d (ready_write_complete step);
+          own_ready_complete d #'st0 #st1 #network_out_bytes #app_out_bytes #step;
           step
         }
       }
     } else {
       fold (top_driver_exactly d st1 (Ghost.reveal 'buffered) (Ghost.reveal 'pending_len));
-      Interrupted.keep_top_live d (ready_write_complete step);
+      own_ready_complete d #'st0 #st1 #network_out_bytes #app_out_bytes #step;
       step
     }
   }
@@ -2040,6 +2078,7 @@ fn top_driver_process_one_local_action
     network_out network_out_len auth_leaf_der auth_leaf_der_len
     auth_payload certificate_public_key_len auth_cv_input auth_cv_input_len
     auth_signature auth_signature_len server_finished_payload_len app_out app_out_len;
+  forget_ready_ownership d;
   with network_out_bytes. assert (pts_to network_out network_out_bytes);
   unfold (ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result);
   with final_history. assert (GR.pts_to log final_history);
@@ -2069,45 +2108,47 @@ let completed_drive_start_preservation
 let lemma_handshake_journal_budget (next fuel:nat)
   : Lemma
       (requires next < fuel)
-      (ensures 2 + 2 * next <= 2 * fuel)
+      (ensures 2 * next >= 0 /\ 2 * fuel >= 0 /\ 2 + 2 * next <= 2 * fuel)
   = ()
 
 ghost fn record_local_outputs
-  (hist:MR.mref CI.io_history_preorder)
+  (d:top_driver)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (#history:RT.trace) (#final_history:RT.trace) (#network:B.bytes) (#application:B.bytes)
   (result:ready_local_action_result)
-  requires ready_action_observation hist before network result **
+  requires ready_action_ownership d before after network result 'buffered 'pending_len **
+    ready_action_observation d.top_driver_core.driver_tcp_history before network result **
     pure (AT.functional before after result network application /\
       AT.trace history before after result final_history)
-  ensures HTO.outputs hist before after history final_history 1
+  ensures HTO.outputs d before after history final_history 'buffered 'pending_len 1
     (not (ready_write_complete result))
     (HT.continuing (HT.Local result network application) && ready_write_complete result)
 {
-  unfold (ready_action_observation hist before network result);
-  with received.
-    assert (MR.snapshot hist (wire_history received (ready_action_sent before network result)));
-  rewrite (MR.snapshot hist (wire_history received (ready_action_sent before network result)))
-    as (MR.snapshot hist (wire_history received
-      (HT.step_sent before.CS.cs_wire_log.CL.raw_sent (HT.Local result network application))));
-  HTO.record hist #before #after #history #final_history #(HT.Local result network application) #received
+  unfold (ready_action_observation d.top_driver_core.driver_tcp_history before network result);
+  unfold (ready_action_ownership d before after network result 'buffered 'pending_len);
+  rewrite (Interrupted.after_write_sent (ready_write_complete result) (top_driver_as_buffered d)
+    after 'buffered 'pending_len (ready_action_sent before network result))
+    as (Interrupted.after_write_sent (not (not (ready_write_complete result))) (top_driver_as_buffered d)
+      after 'buffered 'pending_len
+      (HT.step_sent before.CS.cs_wire_log.CL.raw_sent (HT.Local result network application)));
+  HTO.record d #before #after #history #final_history #(HT.Local result network application)
     (not (ready_write_complete result))
     (HT.continuing (HT.Local result network application) && ready_write_complete result);
 }
 
 ghost fn finish_outputs
-  (hist:MR.mref CI.io_history_preorder)
+  (d:top_driver)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (#history:RT.trace) (#final_history:RT.trace)
   (small large:nat) (transport all_continuing:bool)
   (#old_transport:bool) (#old_continuing:bool)
-  requires HTO.outputs hist before after history final_history small old_transport old_continuing **
+  requires HTO.outputs d before after history final_history 'buffered 'pending_len small old_transport old_continuing **
     pure (small <= large /\ transport == old_transport /\ (all_continuing ==> old_continuing))
-  ensures HTO.outputs hist before after history final_history large transport all_continuing
+  ensures HTO.outputs d before after history final_history 'buffered 'pending_len large transport all_continuing
 {
-  HTO.widen hist #before #after #history #final_history small large old_transport old_continuing all_continuing;
-  rewrite (HTO.outputs hist before after history final_history large old_transport all_continuing)
-    as (HTO.outputs hist before after history final_history large transport all_continuing);
+  HTO.widen d #before #after #history #final_history small large old_transport old_continuing all_continuing;
+  rewrite (HTO.outputs d before after history final_history 'buffered 'pending_len large old_transport all_continuing)
+    as (HTO.outputs d before after history final_history 'buffered 'pending_len large transport all_continuing);
 }
 
 fn rec driver_handshake_traced
@@ -2154,11 +2195,8 @@ fn rec driver_handshake_traced
                  L.max_record_fragment_len <= SZ.v app_out_len)
   returns result: driver_workflow_result
   ensures exists* st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes final_history.
-           Interrupted.top_after_write
-             (ready_write_complete result.driver_workflow_local.driver_drain_last)
-             d st1 buffered_after result.driver_workflow_rx_len **
            GR.pts_to log final_history **
-           HTO.outputs d.top_driver_core.driver_tcp_history 'st0 st1 'history final_history (2 * SZ.v fuel)
+           HTO.outputs d 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len (2 * SZ.v fuel)
              (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
              (result.driver_workflow_status = DriverWorkflowOk) **
            pure (RTrace.bounded_trace (SZ.v fuel)
@@ -2229,9 +2267,8 @@ fn rec driver_handshake_traced
   };
   if (fuel = 0sz) {
     HTO.empty d #'st0 #'history (2 * SZ.v fuel) false;
-    finish_outputs d.top_driver_core.driver_tcp_history #'st0 #'st0 #'history #'history
+    finish_outputs d #'st0 #'st0 #'history #'history
       (2 * SZ.v fuel) (2 * SZ.v fuel) (not (ready_write_complete no_op_local)) false;
-    Interrupted.keep_top_live d (ready_write_complete no_op_local);
     ({
       driver_workflow_status = DriverWorkflowExhausted;
       driver_workflow_rx_len = buffered_len;
@@ -2264,9 +2301,8 @@ fn rec driver_handshake_traced
       assert (pure (st_snapshot.CS.cs_model.CS.model_control == CS.ControlApplicationData));
       assert (pure (CS.protected_handshake_buffer_empty st_snapshot.CS.cs_model));
       HTO.empty d #'st0 #'history (2 * SZ.v fuel) true;
-      finish_outputs d.top_driver_core.driver_tcp_history #'st0 #'st0 #'history #'history
+      finish_outputs d #'st0 #'st0 #'history #'history
         (2 * SZ.v fuel) (2 * SZ.v fuel) (not (ready_write_complete no_op_local)) true;
-      Interrupted.keep_top_live d (ready_write_complete no_op_local);
       ({
         driver_workflow_status = DriverWorkflowOk;
         driver_workflow_rx_len = buffered_len;
@@ -2280,9 +2316,8 @@ fn rec driver_handshake_traced
       let failed = snapshot.CR.snapshot_control_tag = 5uy;
       if failed {
         HTO.empty d #'st0 #'history (2 * SZ.v fuel) false;
-        finish_outputs d.top_driver_core.driver_tcp_history #'st0 #'st0 #'history #'history
+        finish_outputs d #'st0 #'st0 #'history #'history
           (2 * SZ.v fuel) (2 * SZ.v fuel) (not (ready_write_complete no_op_local)) false;
-        Interrupted.keep_top_live d (ready_write_complete no_op_local);
         ({
           driver_workflow_status = DriverWorkflowStepFailed;
           driver_workflow_rx_len = buffered_len;
@@ -2312,7 +2347,7 @@ fn rec driver_handshake_traced
             app_out
             app_out_len;
         with st_local network_out_local auth_leaf_der_local auth_payload_local auth_cv_input_local auth_signature_local app_out_local.
-          assert (Interrupted.top_after_write (ready_write_complete local) d st_local 'buffered buffered_len **
+          assert (ready_action_ownership d st_snapshot st_local network_out_local local 'buffered buffered_len **
                   pts_to network_out network_out_local **
                   pts_to auth_leaf_der auth_leaf_der_local **
                   pts_to auth_payload auth_payload_local **
@@ -2322,7 +2357,9 @@ fn rec driver_handshake_traced
         with local_history. assert (GR.pts_to log local_history);
         rewrite (ready_action_observation d.top_driver_core.driver_tcp_history st_snapshot network_out_local local)
           as (ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_local local);
-        record_local_outputs d.top_driver_core.driver_tcp_history #'st0 #st_local #'history #local_history
+        rewrite (ready_action_ownership d st_snapshot st_local network_out_local local 'buffered buffered_len)
+          as (ready_action_ownership d 'st0 st_local network_out_local local 'buffered buffered_len);
+        record_local_outputs d #'st0 #st_local #'history #local_history
           #network_out_local #app_out_local local;
         ready_action_trace_bounds 'history st_snapshot st_local local local_history;
         ready_action_start_source 'history st_snapshot st_local local local_history;
@@ -2351,9 +2388,9 @@ fn rec driver_handshake_traced
           let wrote_all =
             local.ready_local_written = local.ready_local_resp.CT.network_out_len;
           if (ok && wrote_all) {
-            Interrupted.resume_top d (ready_write_complete local);
-            finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_local #'history #local_history
+            finish_outputs d #'st0 #st_local #'history #local_history
               1 1 false true;
+            HTO.resume d #'st0 #st_local #'history #local_history 1;
             // A local event can unblock handshake messages still sitting in the
             // pending protected-handshake buffer: `CertificateVerify` only
             // becomes legal once `LocalValidateCertificate` has run.  Servers
@@ -2386,7 +2423,7 @@ fn rec driver_handshake_traced
               (top_driver_exactly d st_drained (Ghost.reveal 'buffered) buffered_len);
             D.lemma_drained_facts st_local st_drained;
             HTO.record_live d #st_local #st_drained #local_history #local_history #HT.Drained true;
-            HTO.join d.top_driver_core.driver_tcp_history #'st0 #st_local #st_drained
+            HTO.join d #'st0 #st_local #st_drained
               #'history #local_history #local_history 1 1 2 false true;
             SP.drained st_local st_drained;
             STrace.preserve 'st0 st_local st_drained 'history local_history;
@@ -2397,6 +2434,7 @@ fn rec driver_handshake_traced
             let next_fuel = SZ.sub fuel 1sz;
             assert (pure (SZ.v next_fuel < SZ.v fuel));
             lemma_handshake_journal_budget (SZ.v next_fuel) (SZ.v fuel);
+            HTO.resume d #'st0 #st_drained #'history #local_history 2;
             let result = driver_handshake_traced
               #log
               d
@@ -2419,20 +2457,21 @@ fn rec driver_handshake_traced
               next_fuel;
             with final_history. assert (GR.pts_to log final_history);
             with st_after buffered_after.
-              assert (Interrupted.top_after_write
-                (ready_write_complete result.driver_workflow_local.driver_drain_last)
-                d st_after buffered_after result.driver_workflow_rx_len);
+              assert (HTO.outputs d st_drained st_after local_history final_history
+                buffered_after result.driver_workflow_rx_len (2 * SZ.v next_fuel)
+                (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+                (result.driver_workflow_status = DriverWorkflowOk));
             STrace.compose 'st0 st_drained st_after 'history local_history final_history;
             RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
               (result.driver_workflow_status = DriverWorkflowStepFailed)
               'history local_history final_history;
-            HTO.join d.top_driver_core.driver_tcp_history #'st0 #st_drained #st_after
+            HTO.join d #'st0 #st_drained #st_after
               #'history #local_history #final_history 2 (2 * SZ.v next_fuel) (2 * SZ.v fuel)
               (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
               (result.driver_workflow_status = DriverWorkflowOk);
             result
           } else {
-            finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_local #'history #local_history
+            finish_outputs d #'st0 #st_local #'history #local_history
               1 (2 * SZ.v fuel) (not (ready_write_complete local)) false;
             ({
               driver_workflow_status = DriverWorkflowStepFailed;
@@ -2445,13 +2484,11 @@ fn rec driver_handshake_traced
             })
           }
         } else {
-          Interrupted.resume_top d (ready_write_complete local);
           RTrace.weaken 1 (SZ.v fuel) false false 'history local_history;
           let still_ready = local.ready_local_action.CT.next_local_ready;
           if still_ready {
-            finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_local #'history #local_history
+            finish_outputs d #'st0 #st_local #'history #local_history
               1 (2 * SZ.v fuel) (not (ready_write_complete local)) false;
-            Interrupted.keep_top_live d (ready_write_complete local);
             ({
               driver_workflow_status = DriverWorkflowStepFailed;
               driver_workflow_rx_len = buffered_len;
@@ -2462,8 +2499,9 @@ fn rec driver_handshake_traced
               driver_workflow_network = no_op_io;
             })
           } else {
-            finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_local #'history #local_history
+            finish_outputs d #'st0 #st_local #'history #local_history
               1 1 false true;
+            HTO.resume d #'st0 #st_local #'history #local_history 1;
             let network =
               driver_progress_buffered_network_step
                 d
@@ -2485,18 +2523,19 @@ fn rec driver_handshake_traced
             HTO.record_live d #st_local #st_network #local_history #local_history
               #(HT.Network network_out_local network_out_network app_out_local app_out_network network)
               (BS.DriveYield? network.BN.completed_drive_outcome);
-            HTO.join d.top_driver_core.driver_tcp_history #'st0 #st_local #st_network
+            HTO.join d #'st0 #st_local #st_network
               #'history #local_history #local_history 1 1 2 false (BS.DriveYield? network.BN.completed_drive_outcome);
             completed_drive_start_preservation st_local st_network
               network_out_local network_out_network app_out_local app_out_network network;
             STrace.preserve 'st0 st_local st_network 'history local_history;
             match network.BN.completed_drive_outcome {
               BS.DriveYield network_result consumed output fuel_left -> {
-                finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_network #'history #local_history
+                finish_outputs d #'st0 #st_network #'history #local_history
                   2 2 false true;
                 let next_fuel = SZ.sub fuel 1sz;
                 assert (pure (SZ.v next_fuel < SZ.v fuel));
                 lemma_handshake_journal_budget (SZ.v next_fuel) (SZ.v fuel);
+                HTO.resume d #'st0 #st_network #'history #local_history 2;
                 let result = driver_handshake_traced
                   #log
                   d
@@ -2519,25 +2558,27 @@ fn rec driver_handshake_traced
                   next_fuel;
                 with final_history. assert (GR.pts_to log final_history);
                 with st_after buffered_after.
-                  assert (Interrupted.top_after_write
-                    (ready_write_complete result.driver_workflow_local.driver_drain_last)
-                    d st_after buffered_after result.driver_workflow_rx_len);
+                  assert (HTO.outputs d st_network st_after local_history final_history
+                    buffered_after result.driver_workflow_rx_len (2 * SZ.v next_fuel)
+                    (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+                    (result.driver_workflow_status = DriverWorkflowOk));
                 STrace.compose 'st0 st_network st_after 'history local_history final_history;
                 RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
                   (result.driver_workflow_status = DriverWorkflowStepFailed)
                   'history local_history final_history;
-                HTO.join d.top_driver_core.driver_tcp_history #'st0 #st_network #st_after
+                HTO.join d #'st0 #st_network #st_after
                   #'history #local_history #final_history 2 (2 * SZ.v next_fuel) (2 * SZ.v fuel)
                   (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                   (result.driver_workflow_status = DriverWorkflowOk);
                 result
               }
               BS.DriveProgress network_result consumed fuel_left -> {
-                finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_network #'history #local_history
+                finish_outputs d #'st0 #st_network #'history #local_history
                   2 2 false true;
                 let next_fuel = SZ.sub fuel 1sz;
                 assert (pure (SZ.v next_fuel < SZ.v fuel));
                 lemma_handshake_journal_budget (SZ.v next_fuel) (SZ.v fuel);
+                HTO.resume d #'st0 #st_network #'history #local_history 2;
                 let result = driver_handshake_traced
                   #log
                   d
@@ -2560,23 +2601,23 @@ fn rec driver_handshake_traced
                   next_fuel;
                 with final_history. assert (GR.pts_to log final_history);
                 with st_after buffered_after.
-                  assert (Interrupted.top_after_write
-                    (ready_write_complete result.driver_workflow_local.driver_drain_last)
-                    d st_after buffered_after result.driver_workflow_rx_len);
+                  assert (HTO.outputs d st_network st_after local_history final_history
+                    buffered_after result.driver_workflow_rx_len (2 * SZ.v next_fuel)
+                    (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+                    (result.driver_workflow_status = DriverWorkflowOk));
                 STrace.compose 'st0 st_network st_after 'history local_history final_history;
                 RTrace.compose 1 (SZ.v next_fuel) (SZ.v fuel)
                   (result.driver_workflow_status = DriverWorkflowStepFailed)
                   'history local_history final_history;
-                HTO.join d.top_driver_core.driver_tcp_history #'st0 #st_network #st_after
+                HTO.join d #'st0 #st_network #st_after
                   #'history #local_history #final_history 2 (2 * SZ.v next_fuel) (2 * SZ.v fuel)
                   (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                   (result.driver_workflow_status = DriverWorkflowOk);
                 result
               }
               BS.DriveReject network_result status fuel_left -> {
-                finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_network #'history #local_history
+                finish_outputs d #'st0 #st_network #'history #local_history
                   2 (2 * SZ.v fuel) (not (ready_write_complete local)) false;
-                Interrupted.keep_top_live d (ready_write_complete local);
                 ({
                   driver_workflow_status = DriverWorkflowStepFailed;
                   driver_workflow_rx_len =
@@ -2592,9 +2633,8 @@ fn rec driver_handshake_traced
                 })
               }
               BS.DriveBufferFull network_result fuel_left -> {
-                finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_network #'history #local_history
+                finish_outputs d #'st0 #st_network #'history #local_history
                   2 (2 * SZ.v fuel) (not (ready_write_complete local)) false;
-                Interrupted.keep_top_live d (ready_write_complete local);
                 ({
                   driver_workflow_status = DriverWorkflowStepFailed;
                   driver_workflow_rx_len =
@@ -2610,9 +2650,8 @@ fn rec driver_handshake_traced
                 })
               }
               BS.DriveExhausted -> {
-                finish_outputs d.top_driver_core.driver_tcp_history #'st0 #st_network #'history #local_history
+                finish_outputs d #'st0 #st_network #'history #local_history
                   2 (2 * SZ.v fuel) (not (ready_write_complete local)) false;
-                Interrupted.keep_top_live d (ready_write_complete local);
                 ({
                   driver_workflow_status = DriverWorkflowExhausted;
                   driver_workflow_rx_len =
@@ -2637,6 +2676,26 @@ fn rec driver_handshake_traced
       }
     }
   }
+}
+
+ghost fn forget_handshake_outputs
+  (d:top_driver) (fuel:nat) (result:driver_workflow_result)
+  requires HTO.outputs d 'before 'after 'history 'final_history 'buffered result.driver_workflow_rx_len
+    (2 * fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+    (result.driver_workflow_status = DriverWorkflowOk)
+  ensures Interrupted.top_after_write (ready_write_complete result.driver_workflow_local.driver_drain_last)
+    d 'after 'buffered result.driver_workflow_rx_len **
+    SnapshotOutput.outputs d.top_driver_core.driver_tcp_history 'before 'after 'history 'final_history
+      (2 * fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+      (result.driver_workflow_status = DriverWorkflowOk)
+{
+  HTO.observe d #'before #'after #'history #'final_history (2 * fuel)
+    (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+    (result.driver_workflow_status = DriverWorkflowOk);
+  rewrite (Interrupted.top_after_write (not (not (ready_write_complete result.driver_workflow_local.driver_drain_last)))
+    d 'after 'buffered result.driver_workflow_rx_len)
+    as (Interrupted.top_after_write (ready_write_complete result.driver_workflow_local.driver_drain_last)
+      d 'after 'buffered result.driver_workflow_rx_len);
 }
 
 fn driver_handshake
@@ -2714,12 +2773,13 @@ fn driver_handshake
     auth_cv_input auth_cv_input_len auth_signature auth_signature_len
     certificate_public_key_len server_finished_payload_len app_out app_out_len
     local_fuel fuel;
+  forget_handshake_outputs d (SZ.v fuel) result;
   with final_history. assert (GR.pts_to log final_history);
   with st1 buffered_after.
     assert (Interrupted.top_after_write
       (ready_write_complete result.driver_workflow_local.driver_drain_last)
       d st1 buffered_after result.driver_workflow_rx_len);
-  unfold (HTO.outputs d.top_driver_core.driver_tcp_history 'st0 st1 [] final_history (2 * SZ.v fuel)
+  unfold (SnapshotOutput.outputs d.top_driver_core.driver_tcp_history 'st0 st1 [] final_history (2 * SZ.v fuel)
     (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
     (result.driver_workflow_status = DriverWorkflowOk));
   GR.free log;
