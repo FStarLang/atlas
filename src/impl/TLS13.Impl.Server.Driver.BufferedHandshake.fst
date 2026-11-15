@@ -350,8 +350,18 @@ let lemma_supported_profile_selection_started
     | None -> ()
   | _ -> assert False
 
-#push-options "--z3rlimit 100"
-fn start_server_once
+let lemma_started_server_wire_logs (st:CS.connection_state)
+  : Lemma (
+      Seq.equal (CM.started_server_state st).CS.cs_wire_log.CL.raw_received
+        st.CS.cs_wire_log.CL.raw_received /\
+      Seq.equal (CM.started_server_state st).CS.cs_wire_log.CL.raw_sent
+        st.CS.cs_wire_log.CL.raw_sent)
+  =
+  Seq.append_empty_r st.CS.cs_wire_log.CL.raw_received;
+  Seq.append_empty_r st.CS.cs_wire_log.CL.raw_sent
+
+#push-options "--z3rlimit 10"
+fn start_server_once_indexed
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
   (network_out:array U8.t)
@@ -359,13 +369,13 @@ fn start_server_once
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to empty_payload 'empty_payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -377,13 +387,13 @@ fn start_server_once
   returns resp:ST.server_response
   ensures
     exists* network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      DS.buffered_driver_indexed
         d
         (CM.started_server_state 'st0)
         'certificate_chain
         'credential_identity
         'buffered
-        'buffered_len **
+        'buffered_len 'model 'received 'committed 'sent **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -391,15 +401,9 @@ fn start_server_once
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len)
 {
-  unfold (DS.buffered_driver_exactly
-    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
-  with model received committed sent.
-    assert (DS.buffered_driver_indexed
-      d 'st0 'certificate_chain 'credential_identity
-      'buffered 'buffered_len model received committed sent);
   unfold (DS.buffered_driver_indexed
     d 'st0 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
+    'buffered 'buffered_len 'model 'received 'committed 'sent);
   assert (pure (ST.server_end_to_end_invariant 'st0));
   rewrite
     (S.connection_exactly d.buffered_driver_server 'st0)
@@ -465,42 +469,37 @@ fn start_server_once
     (CM.started_server_state 'st0)
     (Ghost.reveal 'certificate_chain)
     (Ghost.reveal 'credential_identity)));
-  assert (pure (Seq.equal
-    (CM.started_server_state 'st0).CS.cs_wire_log.CL.raw_received
-    'st0.CS.cs_wire_log.CL.raw_received));
-  assert (pure (Seq.equal
-    (CM.started_server_state 'st0).CS.cs_wire_log.CL.raw_sent
-    'st0.CS.cs_wire_log.CL.raw_sent));
+  lemma_started_server_wire_logs 'st0;
   assert (pure (DS.server_driver_wire_logs_match_witness
     (CM.started_server_state 'st0)
-    received
-    sent
-    committed
-    (BT.pending model)
+    'received
+    'sent
+    'committed
+    (BT.pending 'model)
     'buffered_len));
   fold (DS.buffered_driver_indexed
     d
     (CM.started_server_state 'st0)
     (Ghost.reveal 'certificate_chain)
     (Ghost.reveal 'credential_identity)
-    (BT.pending model)
+    (BT.pending 'model)
     'buffered_len
-    model
-    received
-    committed
-    sent);
+    'model
+    'received
+    'committed
+    'sent);
   rewrite
     (DS.buffered_driver_indexed
       d
       (CM.started_server_state 'st0)
       (Ghost.reveal 'certificate_chain)
       (Ghost.reveal 'credential_identity)
-      (BT.pending model)
+      (BT.pending 'model)
       'buffered_len
-      model
-      received
-      committed
-      sent)
+      'model
+      'received
+      'committed
+      'sent)
     as
     (DS.buffered_driver_indexed
       d
@@ -509,17 +508,53 @@ fn start_server_once
       (Ghost.reveal 'credential_identity)
       (Ghost.reveal 'buffered)
       'buffered_len
-      model
-      received
-      committed
-      sent);
+      'model
+      'received
+      'committed
+      'sent);
+  resp
+}
+
+fn start_server_once
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      CM.can_start_server 'st0)
+  returns resp:ST.server_response
+  ensures
+    exists* network_out_bytes app_out_bytes.
+      DS.buffered_driver_exactly
+        d (CM.started_server_state 'st0) 'certificate_chain 'credential_identity
+        'buffered 'buffered_len **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len)
+{
+  unfold (DS.buffered_driver_exactly
+    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+  with model received committed sent. _;
+  let resp = start_server_once_indexed
+    d empty_payload network_out network_out_len app_out app_out_len;
+  with network_out_bytes app_out_bytes. _;
   fold (DS.buffered_driver_exactly
-    d
-    (CM.started_server_state 'st0)
-    (Ghost.reveal 'certificate_chain)
-    (Ghost.reveal 'credential_identity)
-    (Ghost.reveal 'buffered)
-    'buffered_len);
+    d (CM.started_server_state 'st0) 'certificate_chain 'credential_identity
+    'buffered 'buffered_len);
   resp
 }
 

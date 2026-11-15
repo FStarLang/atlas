@@ -590,6 +590,10 @@ Successful prefixes retain them across recursion; rejection, unsupported or
 not-ready actions, fuel exhaustion, and short writes retain them on return.
 Legacy traced local APIs explicitly forget only the added input indices.
 The enclosing server handshake still uses those legacy APIs.
+`BufferedHandshake.start_server_once_indexed` also preserves every physical
+I/O index through actual server startup; the existing startup API delegates
+and forgets them. Startup wire-log preservation is factored into a small lemma,
+and the indexed startup verifies with the proof limit reduced from 100 to 10.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

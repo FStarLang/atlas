@@ -228,6 +228,38 @@ let select_derive_from_payload_success_correct
     selection_from_payload_correct st0 st1 payload /\
     derive_shared_secret_from_payload_correct st1 st2 resp payload
 
+fn start_server_once_indexed
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    DS.buffered_driver_indexed
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      'model 'received 'committed 'sent **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      CM.can_start_server 'st0)
+  returns resp:ST.server_response
+  ensures
+    exists* network_out_bytes app_out_bytes.
+      DS.buffered_driver_indexed
+        d (CM.started_server_state 'st0) 'certificate_chain 'credential_identity
+        'buffered 'buffered_len 'model 'received 'committed 'sent **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len)
+
 fn start_server_once
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
