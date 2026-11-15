@@ -602,7 +602,13 @@ them with the exact requested/written output witness, including derivation
 failure, send-not-ready, and partial-write returns. Its primitive
 selection/derive/send helpers now require indexed ownership. The existing
 complete-flight API delegates and explicitly forgets the added input indices.
-The hybrid flight and enclosing mixed handshake still need this strengthening.
+The hybrid counterpart now retains the same indices through eligibility,
+stored-share and readiness queries, encapsulation, selection, derivation, and
+the actual write, including encapsulation failure. Its existing complete-flight
+API likewise delegates and forgets only the added input indices. This is an
+I/O-preservation result for the hybrid runtime branch, not an extension of the
+X25519-only cryptographic bound. The enclosing mixed handshake still needs
+this strengthening.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or
