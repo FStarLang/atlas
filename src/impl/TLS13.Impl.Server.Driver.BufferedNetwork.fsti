@@ -61,6 +61,7 @@ noeq type completed_drive = {
   completed_drive_pending_len: SZ.t;
   completed_drive_read_start: Ghost.erased B.bytes;
   completed_drive_read_chunks: Ghost.erased (list B.bytes);
+  completed_drive_read_fuel: Ghost.erased SZ.t;
 }
 
 noeq type local_write_result = {
@@ -312,6 +313,8 @@ fn process_local_event
 
 noextract
 let completed_drive_input (pending:B.bytes) (result:completed_drive) : prop =
+  BS.reads_authorized W.record_prefix_incomplete pending
+    (Ghost.reveal result.completed_drive_read_chunks) /\
   BS.drive_input_matches result_input
     (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks))
     result.completed_drive_outcome
@@ -330,6 +333,9 @@ let completed_drive_correct
   (old_network_out network_out old_app_out app_out:B.bytes)
   (result:completed_drive)
   : prop =
+  List.length (Ghost.reveal result.completed_drive_read_chunks) +
+    SZ.v (BS.drive_fuel_left result.completed_drive_outcome) ==
+      SZ.v (Ghost.reveal result.completed_drive_read_fuel) /\
   completed_drive_received_input st0 result /\
   (match result.completed_drive_outcome with
   | BS.DriveExhausted ->
@@ -402,6 +408,7 @@ fn drive_traced
     pure (
       Ghost.reveal result.completed_drive_read_start == 'received /\
       Ghost.reveal result.completed_drive_read_chunks == chunks /\
+      Ghost.reveal result.completed_drive_read_fuel == fuel /\
       completed_drive_input 'buffered result /\
       List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
       B.length buffered_after == SZ.v result.completed_drive_pending_len /\
@@ -449,6 +456,7 @@ fn drive
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
       pure (
+        Ghost.reveal result.completed_drive_read_fuel == fuel /\
         List.length (Ghost.reveal result.completed_drive_read_chunks) +
           SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\

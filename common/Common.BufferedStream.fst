@@ -775,6 +775,30 @@ let rec append_read_history (initial:TCP.bytes) (chunks:list TCP.bytes) (chunk:T
   | [] -> ()
   | head::rest -> append_read_history (Seq.append initial head) rest chunk
 
+let rec reads_authorized_ext
+  (left right:TCP.bytes -> prop) (pending:TCP.bytes) (chunks:list TCP.bytes)
+  : Lemma
+      (requires forall bytes. left bytes <==> right bytes)
+      (ensures reads_authorized left pending chunks <==>
+        reads_authorized right pending chunks)
+      (decreases chunks)
+= match chunks with
+  | [] -> ()
+  | chunk::rest -> reads_authorized_ext left right (Seq.append pending chunk) rest
+
+let rec append_read_authorization
+  (needs_more:TCP.bytes -> prop)
+  (pending:TCP.bytes) (chunks:list TCP.bytes) (chunk:TCP.bytes)
+  : Lemma
+      (requires reads_authorized needs_more pending chunks /\
+        needs_more (received_after pending chunks))
+      (ensures reads_authorized needs_more pending (L.append chunks [chunk]))
+      (decreases chunks)
+= match chunks with
+  | [] -> ()
+  | head::rest ->
+    append_read_authorization needs_more (Seq.append pending head) rest chunk
+
 ghost fn record_read
   (#log:GR.ref (list TCP.bytes)) (#history:list TCP.bytes) (#initial:TCP.bytes)
   (#chunks:list TCP.bytes) (#before:TCP.bytes) (#after:TCP.bytes)
@@ -809,6 +833,7 @@ ghost fn close_read_journal
     drive_post_received ep e st received outcome **
     pure (received == received_after initial chunks /\
       L.length chunks + SZ.v (drive_fuel_left outcome) == fuel /\
+      reads_authorized (ep.bse_needs_more st) pending chunks /\
       drive_input_matches ep.bse_result_input (received_after pending chunks) outcome)
   ensures traced_drive_post ep e st initial pending log history fuel outcome
 {
@@ -818,6 +843,7 @@ ghost fn close_read_journal
     GR.pts_to log (L.append history reads) **
     drive_post_received ep e st (received_after initial reads) outcome **
     pure (L.length reads + SZ.v (drive_fuel_left outcome) == fuel /\
+      reads_authorized (ep.bse_needs_more st) pending reads /\
       drive_input_matches ep.bse_result_input (received_after pending reads) outcome)
     with chunks;
   fold (traced_drive_post ep e st initial pending log history fuel outcome);
@@ -855,6 +881,7 @@ fn drive_until_conclusive_traced
       ep.bse_owns e (Ghost.reveal st) received' committed' b' **
       pure (received' == received_after (Ghost.reveal received) chunks /\
         BT.pending b' == received_after (BT.pending (Ghost.reveal b)) chunks /\
+        reads_authorized (ep.bse_needs_more (Ghost.reveal st)) (BT.pending (Ghost.reveal b)) chunks /\
         L.length chunks + SZ.v fuel == SZ.v fuel)
     with [];
   while (true)
@@ -869,6 +896,7 @@ fn drive_until_conclusive_traced
         b' **
       pure (received' == received_after (Ghost.reveal received) chunks /\
         BT.pending b' == received_after (BT.pending (Ghost.reveal b)) chunks /\
+        reads_authorized (ep.bse_needs_more (Ghost.reveal st)) (BT.pending (Ghost.reveal b)) chunks /\
         L.length chunks + SZ.v (Pulse.Lib.Reference.read fuel_left) == SZ.v fuel)
     decreases (FStar.SizeT.v (Pulse.Lib.Reference.read fuel_left))
   {
@@ -1029,6 +1057,8 @@ fn drive_until_conclusive_traced
             let chunk = record_read #log #'history #(Ghost.reveal received) #chunks
               #received' #received_after_read #b' #b_after_read;
             append_read_history (BT.pending (Ghost.reveal b)) chunks (Ghost.reveal chunk);
+            append_read_authorization (ep.bse_needs_more (Ghost.reveal st))
+              (BT.pending (Ghost.reveal b)) chunks (Ghost.reveal chunk);
             assert (pure (
               FStar.SizeT.v next_fuel < FStar.SizeT.v current_fuel /\
               FStar.SizeT.v next_fuel <= FStar.SizeT.v fuel));

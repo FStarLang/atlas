@@ -17,6 +17,15 @@ let rec received_after (initial:TCP.bytes) (chunks:list TCP.bytes)
   | [] -> initial
   | chunk::rest -> received_after (Seq.append initial chunk) rest
 
+let rec reads_authorized
+  (needs_more:TCP.bytes -> prop) (pending:TCP.bytes) (chunks:list TCP.bytes)
+  : Tot prop (decreases chunks) =
+  match chunks with
+  | [] -> True
+  | chunk::rest ->
+    needs_more pending /\
+    reads_authorized needs_more (Seq.append pending chunk) rest
+
 type classification (output:Type0) (error:Type0) =
   | NeedMore : classification output error
   | Progress : consumed:SZ.t -> classification output error
@@ -404,7 +413,15 @@ let traced_drive_post
     GR.pts_to log (L.append history chunks) **
     drive_post_received ep e initial (received_after received chunks) outcome **
     pure (L.length chunks + SZ.v (drive_fuel_left outcome) == fuel /\
+      reads_authorized (ep.bse_needs_more initial) pending chunks /\
       drive_input_matches ep.bse_result_input (received_after pending chunks) outcome)
+
+val reads_authorized_ext
+  (left right:TCP.bytes -> prop) (pending:TCP.bytes) (chunks:list TCP.bytes)
+  : Lemma
+      (requires forall bytes. left bytes <==> right bytes)
+      (ensures reads_authorized left pending chunks <==>
+        reads_authorized right pending chunks)
 
 inline_for_extraction noextract
 fn drive_until_conclusive_traced

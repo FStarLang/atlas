@@ -1924,6 +1924,7 @@ fn drive_traced
       pure (
         Ghost.reveal result.completed_drive_read_start == 'received /\
         Ghost.reveal result.completed_drive_read_chunks == chunks /\
+        Ghost.reveal result.completed_drive_read_fuel == fuel /\
         completed_drive_input 'buffered result /\
         List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\
@@ -2071,6 +2072,9 @@ fn drive_traced
     'received 'buffered read_log 'read_history (SZ.v fuel)
     outcome);
   with chunks. _;
+  BS.reads_authorized_ext (server_endpoint.BS.bse_needs_more (Ghost.reveal st))
+    W.record_prefix_incomplete 'buffered chunks;
+  assert (pure (BS.reads_authorized W.record_prefix_incomplete 'buffered chunks));
   introduce exists* current_received.
     BS.drive_post_received server_endpoint e (Ghost.reveal st) current_received outcome **
     pure (current_received == BS.received_after 'received chunks)
@@ -2098,6 +2102,7 @@ fn drive_traced
         completed_drive_pending_len = pending_len;
         completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
         completed_drive_read_chunks = Ghost.hide chunks;
+        completed_drive_read_fuel = Ghost.hide fuel;
       })
     }
     BS.DriveProgress network consumed fuel_left -> {
@@ -2129,6 +2134,7 @@ fn drive_traced
         completed_drive_pending_len = pending_len;
         completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
         completed_drive_read_chunks = Ghost.hide chunks;
+        completed_drive_read_fuel = Ghost.hide fuel;
       })
     }
     BS.DriveYield network consumed output fuel_left -> {
@@ -2161,6 +2167,7 @@ fn drive_traced
         completed_drive_pending_len = pending_len;
         completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
         completed_drive_read_chunks = Ghost.hide chunks;
+        completed_drive_read_fuel = Ghost.hide fuel;
       })
     }
     BS.DriveReject network error fuel_left -> {
@@ -2195,6 +2202,7 @@ fn drive_traced
         completed_drive_pending_len = pending_len;
         completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
         completed_drive_read_chunks = Ghost.hide chunks;
+        completed_drive_read_fuel = Ghost.hide fuel;
       })
     }
     BS.DriveBufferFull network fuel_left -> {
@@ -2229,6 +2237,7 @@ fn drive_traced
         completed_drive_pending_len = pending_len;
         completed_drive_read_start = Ghost.hide (Ghost.reveal 'received);
         completed_drive_read_chunks = Ghost.hide chunks;
+        completed_drive_read_fuel = Ghost.hide fuel;
       })
     }
   }
@@ -2253,6 +2262,7 @@ fn drive
       buffered_after result.completed_drive_pending_len **
     pts_to network_out network_out_bytes ** pts_to app_out app_out_bytes **
     pure (
+      Ghost.reveal result.completed_drive_read_fuel == fuel /\
       List.length (Ghost.reveal result.completed_drive_read_chunks) +
         SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
       B.length buffered_after == SZ.v result.completed_drive_pending_len /\

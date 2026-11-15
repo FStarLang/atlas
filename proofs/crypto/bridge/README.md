@@ -686,6 +686,13 @@ when that entry state is not failed. Thus the mixed journals retain a
 received-input correspondence, not merely functional behavior on an unrelated
 result-carried byte string. This does not yet construct the total public
 controller or its probability law.
+The receipts also retain the actual supplied read fuel and prove that the
+number of read calls plus remaining fuel equals it. `reads_authorized` records
+that every read followed processing of an incomplete pending TLS record,
+including empty reads and runs that exhaust their budget. This property uses
+only the pending wire bytes in the TLS adapters and is included in the same
+received-input witness carried by both mixed journals. No endpoint fuel
+argument or process-before-read behavior is changed.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or
