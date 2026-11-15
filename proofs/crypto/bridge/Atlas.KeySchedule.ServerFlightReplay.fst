@@ -553,6 +553,10 @@ private let rec prefix_gates (chain:F.chain) (identity secret:B.bytes)
         LT.follows identity secret before after steps /\ LT.ordered steps /\
         prefix_inputs sample steps /\ position + L.length steps <= 5)
       (ensures Write.server_gates (ready_at gates (E.from_bytes hello) base) (base+position) steps /\
+        LT.draws steps ==
+          (if position <= 2 && 2 < position + L.length steps then
+             [{TLS13.Crypto.RandomTrace.width=32; TLS13.Crypto.RandomTrace.value=sample}]
+           else []) /\
         (LT.successful steps /\ position + L.length steps < 5 ==>
           phase_state chain signer sample epoch alg sequence traffic hello config
             (position + L.length steps) after))
@@ -562,6 +566,8 @@ private let rec prefix_gates (chain:F.chain) (identity secret:B.bytes)
   match steps with
   | [] -> ()
   | step::rest ->
+    next_kind position identity step;
+    assert (Server.local_event_draws step.LT.kind step.LT.response step.LT.entropy);
     recorded_gate position identity secret step;
     phase_readiness chain signer sample epoch alg sequence traffic hello config position before;
     assert (ready_at gates (E.from_bytes hello) base (base+position));

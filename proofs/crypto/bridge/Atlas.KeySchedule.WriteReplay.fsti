@@ -111,6 +111,36 @@ val checked_bound (fuel:nat) (ready:gate) (write:writer) (index:nat)
        (run_checked fuel ready write index initial commands).attempted <= L.length commands)
       (decreases fuel)
 
+let split_checked (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (left right:list command) : result =
+  let first = run_checked fuel ready write index initial left in
+  checked_bound fuel ready write index initial left;
+  if first.status <> Finished then first
+  else
+    let rest = run_checked (fuel-first.attempted) ready write
+      (index+first.attempted) first.sent right in
+    {rest with attempted=first.attempted+rest.attempted}
+
+val checked_split (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (left right:list command)
+  : Lemma (run_checked fuel ready write index initial (L.append left right) ==
+      split_checked fuel ready write index initial left right)
+      (decreases left)
+
+val checked_finished (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command)
+  : Lemma ((run_checked fuel ready write index initial commands).status == Finished ==>
+      (run_checked fuel ready write index initial commands).attempted == L.length commands)
+      (decreases commands)
+
+val checked_gates (fuel:nat) (left right:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command)
+  : Lemma
+      (requires forall i. index <= i /\ i < index + L.length commands ==> left i == right i)
+      (ensures run_checked fuel left write index initial commands ==
+        run_checked fuel right write index initial commands)
+      (decreases commands)
+
 let server_command (command:command) (step:LT.step) : prop =
   SZ.v step.response.ST.network_out_len <= B.length step.network /\
   E.to_bytes command.wire ==

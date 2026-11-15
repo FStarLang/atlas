@@ -221,6 +221,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerFlight` | Builds the actual empty EncryptedExtensions, single-entry Certificate, and P-256 CertificateVerify flight from the public hello prefix and a signing sample. Retains failure as `None`; connects successful suffixes to actual producer state equations and recorded signing nonces. |
 | `Atlas.KeySchedule.WriteReplay` | A bounded public write controller checks readiness before each action and distinguishes completion, exhausted fuel, non-readiness, partial writes, and protocol failure. Local receipts imply exact server-journal bytes, action count, and terminal status. |
 | `Atlas.KeySchedule.ServerFlightReplay` | Constructs the server's protected EE/Certificate/sign/CV/Finished command sequence from public hellos, a separate signing sample, and the current traffic output. Every replacement key gets its own Finished and record encryption; replay attempts at most five local actions. |
+| `Atlas.KeySchedule.ServerFlightSampling` | Delays the signing RNG call until the two unsigned sends complete with fuel remaining. Proves exact flight output and entropy-journal correspondence, and normalized conditional sampling under the explicit per-call law. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1025,6 +1026,21 @@ than excluded by a theorem premise.
 complete drain or endpoint; the drain may continue to application-key
 installation. Exact correspondence of the returned `drain_exhausted` flag and
 complete endpoint/probability correspondence remain to be connected.
+`ServerFlightSampling` now stages the public flight before sampling the signing
+nonce. `prepare` runs only the two unsigned sends and checks remaining fuel and
+readiness; a short write, earlier non-readiness, or exhausted budget returns
+without an RNG call. `finish` resumes from the accumulated physical output and
+action index, without replaying the unsigned writes. The total sample-indexed
+callback family is constructed by finite tabulation. `prepared` proves that
+staging preserves checked replay for every sample, including `None`.
+`journal` relates both the staged physical output and the exact zero-or-one
+entropy-event suffix to the actual local execution journal. The suffix records
+the failed draw as an event too; it is empty only if signing was not reached.
+`run_refines` transports the explicit conditional per-call sampling law through
+this delayed call, and `run_normalized` retains probability mass one across all
+fuel, readiness, signing, and transport outcomes. These are local conditional
+sampling results, not an assertion that the OS RNG obeys that law or that the
+whole endpoint observation distribution has been coupled.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

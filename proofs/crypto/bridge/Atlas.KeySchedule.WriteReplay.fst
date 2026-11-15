@@ -42,6 +42,39 @@ let rec checked_bound fuel ready write index initial commands =
         checked_bound (fuel-1) ready write (index+1) (extend initial observed.R.sent) rest
     )
 
+let rec checked_split fuel ready write index initial left right =
+  match left with
+  | [] -> ()
+  | command::tail ->
+    if fuel > 0 && ready index then (
+      let observed = R.observe_write command.wire (write index initial command.wire) in
+      if observed.R.complete && command.successful then (
+        let next = extend initial observed.R.sent in
+        checked_bound (fuel-1) ready write (index+1) next tail;
+        checked_split (fuel-1) ready write (index+1) next tail right
+      )
+    )
+
+let rec checked_finished fuel ready write index initial commands =
+  match commands with
+  | [] -> ()
+  | command::tail ->
+    if fuel > 0 && ready index then (
+      let observed = R.observe_write command.wire (write index initial command.wire) in
+      if observed.R.complete && command.successful then
+        checked_finished (fuel-1) ready write (index+1) (extend initial observed.R.sent) tail
+    )
+
+let rec checked_gates fuel left right write index initial commands =
+  match commands with
+  | [] -> ()
+  | command::tail ->
+    if fuel > 0 && left index then (
+      let observed = R.observe_write command.wire (write index initial command.wire) in
+      if observed.R.complete && command.successful then
+        checked_gates (fuel-1) left right write (index+1) (extend initial observed.R.sent) tail
+    )
+
 let packets_cons head step commands steps = ()
 
 let rec packets_length commands steps =

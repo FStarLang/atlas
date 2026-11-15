@@ -399,6 +399,7 @@ val flight_prefix_readiness (chain:F.chain) (identity secret:B.bytes)
           Some (CS.traffic_key_material_for_secret alg traffic) /\
         before.cs_model.model_handshake.hs_transcript == hello)
       (ensures Write.server_gates (ready_at gates (E.from_bytes hello) base) base steps /\
+        LT.draws steps == (if L.length steps <= 2 then [] else [{RT.width=32; RT.value=sample}]) /\
         (LT.successful steps /\ L.length steps < 5 ==>
           (Schedule.flight_available after <==>
             ready_at gates (E.from_bytes hello) base (base + L.length steps)) /\
@@ -486,6 +487,7 @@ val checked_prefix_journal (chain:F.chain) (identity secret:B.bytes)
         (let result = run_checked f gates fuel write index initial (E.from_bytes hello) (E.encode traffic) in
         E.to_bytes result.Write.sent == LT.sent (E.to_bytes initial) steps /\
         result.Write.attempted == L.length steps /\
+        LT.draws steps == (if result.Write.attempted <= 2 then [] else [{RT.width=32; RT.value=sample}]) /\
         result.Write.status == prefix_status fuel
           (L.length (commands chain signer 4096 sample alg sequence hello traffic)) steps /\
         (result.Write.status == Write.TransportFailed <==> not (LT.complete steps)) /\
