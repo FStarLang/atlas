@@ -296,3 +296,94 @@ let flight_packets chain identity secret signer hello sample epoch alg sequence 
     Write.packets_cons cert certificate [sign;cv;fin] [signing;verify;finished];
     Write.packets_cons ee extensions [cert;sign;cv;fin] [certificate;signing;verify;finished]
   | _, _ -> ()
+
+private let last_step (head:LT.step) (tail:list LT.step)
+  : Lemma (requires L.length (head::tail) <= 1) (ensures tail == []) =
+  match tail with
+  | [] -> ()
+  | _::_ -> ()
+
+let flight_prefix_packets chain identity secret signer hello sample epoch alg sequence traffic config
+    before after steps =
+  assert (Write.server_packets [] [])
+  by (FStar.Tactics.norm [delta_only [`%Write.server_packets]; iota; zeta];
+      FStar.Tactics.smt ());
+  let cmds = commands chain signer 4096 sample alg sequence hello traffic in
+  let ee = Write.packet_command alg sequence traffic (M.EncryptedExtensions []) in
+  let cert = Write.packet_command alg (sequence+1) traffic (M.Certificate (Send.mk_cert_witness chain)) in
+  let signed_commands = L.tl (L.tl cmds) in
+  assert (cmds == ee::cert::signed_commands);
+  match steps with
+  | [] -> ()
+  | extensions::certificate_tail ->
+    assert (L.length certificate_tail <= 4);
+    assert (LT.follows identity secret extensions.LT.after after certificate_tail);
+    assert (LT.ordered certificate_tail /\ prefix_inputs sample certificate_tail);
+    next_kind 0 identity extensions;
+    extensions_step identity secret epoch alg sequence traffic extensions;
+    (match certificate_tail with
+     | [] -> ()
+     | certificate::signing_tail ->
+       assert (L.length signing_tail <= 3);
+       assert (LT.follows identity secret certificate.LT.after after signing_tail);
+       assert (LT.ordered signing_tail /\ prefix_inputs sample signing_tail);
+       advance_phase 0 identity secret extensions;
+       next_kind 1 identity certificate;
+       certificate_step chain identity secret epoch alg (sequence+1) traffic config certificate;
+       (match signing_tail with
+        | [] -> ()
+        | signing::verify_tail ->
+          assert (L.length verify_tail <= 2);
+          assert (LT.follows identity secret signing.LT.after after verify_tail);
+          assert (LT.ordered verify_tail /\ prefix_inputs sample verify_tail);
+          advance_phase 1 identity secret certificate;
+          next_kind 2 identity signing;
+          Seq.append_assoc hello (W.serialize_handshake (M.EncryptedExtensions []))
+            (W.serialize_handshake (M.Certificate (Send.mk_cert_witness chain)));
+          signing_step chain identity secret signer hello sample signing;
+          (match F.signing_result chain signer 4096 sample hello with
+           | None ->
+             assert (verify_tail == []);
+             Write.prefix_packets_cons {Write.wire=[]; Write.successful=false} signing [] []
+           | Some signature ->
+             let sign = {Write.wire=[]; Write.successful=true} in
+             let cv = Write.packet_command alg (sequence+2) traffic
+               (M.CertificateVerify (F.certificate_verify signature)) in
+             let fin = Write.packet_command alg (sequence+3) traffic
+               (M.Finished (K.finished_verify_data traffic
+                 (C.sha256 (B.append hello (F.suffix chain signature))))) in
+             (match verify_tail with
+              | [] -> ()
+              | verify::finished_tail ->
+                assert (L.length finished_tail <= 1);
+                assert (LT.follows identity secret verify.LT.after after finished_tail);
+                assert (LT.ordered finished_tail /\ prefix_inputs sample finished_tail);
+                advance_phase 2 identity secret signing;
+                next_kind 3 identity verify;
+                verify_step signature identity secret epoch alg (sequence+2) traffic verify;
+                (match finished_tail with
+                 | [] -> ()
+                 | finished::rest ->
+                   last_step finished rest;
+                   advance_phase 3 identity secret verify;
+                   next_kind 4 identity finished;
+                   Seq.append_assoc hello (F.unsigned chain)
+                     (W.serialize_handshake (M.CertificateVerify (F.certificate_verify signature)));
+                   assert (finished.LT.before.CS.cs_model.CS.model_handshake.CS.hs_transcript ==
+                     B.append hello (F.suffix chain signature));
+                   finished_step identity secret epoch alg (sequence+3) traffic finished;
+                   Write.prefix_packets_cons fin finished [] []);
+                Write.prefix_packets_cons cv verify [fin] finished_tail);
+             Write.prefix_packets_cons sign signing [cv;fin] verify_tail));
+       Write.prefix_packets_cons cert certificate signed_commands signing_tail);
+    Write.prefix_packets_cons ee extensions (cert::signed_commands) certificate_tail
+
+let prefix_journal chain identity secret signer hello sample epoch alg sequence traffic
+    config before after steps f fuel write index initial =
+  flight_prefix_packets chain identity secret signer hello sample epoch alg sequence traffic
+    config before after steps;
+  let cmds = commands chain signer 4096 sample alg sequence hello traffic in
+  Write.couple_prefix fuel write index initial cmds steps;
+  Write.server_bounded_journal fuel write index initial cmds steps;
+  E.bytes_inverse hello;
+  E.decode_encode traffic

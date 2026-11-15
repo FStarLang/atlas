@@ -63,6 +63,10 @@ let run (f:builder) (write:Write.writer) (index:nat)
   (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret) : Write.result =
   Write.run write index initial (f hello traffic)
 
+let run_bounded (f:builder) (fuel:nat) (write:Write.writer) (index:nat)
+  (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret) : Write.result =
+  Write.run_bounded fuel write index initial (f hello traffic)
+
 val bounded (f:builder) (write:Write.writer) (index:nat)
   (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret)
   : Lemma ((run f write index initial hello traffic).Write.attempted <= 5)
@@ -260,3 +264,68 @@ val flight_packets (chain:F.chain) (identity secret:B.bytes)
          | _, _ -> False))
       (ensures Write.server_packets (commands chain signer 4096 sample alg sequence hello traffic)
         (extensions::certificate::signing::rest))
+
+let rec prefix_inputs (sample:option S.nonce) (steps:list LT.step) : Tot prop =
+  match steps with
+  | [] -> True
+  | step::rest ->
+    (if step.kind = ST.LocalSignCertificateVerify
+     then step.entropy == [{RT.width=32; RT.value=sample}]
+     else step.response.ST.status == ST.StepOk) /\
+    prefix_inputs sample rest
+
+val flight_prefix_packets (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config)
+  (before after:CS.connection_state) (steps:list LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.follows identity secret before after steps /\ LT.ordered steps /\
+        L.length steps <= 5 /\ prefix_inputs sample steps /\ at_phase 0 before /\
+        before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == chain /\
+        before.cs_model.model_record.record_write ==
+          Records.traffic_state epoch alg sequence traffic /\
+        before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+          Some (CS.traffic_key_material_for_secret alg traffic) /\
+        before.cs_model.model_handshake.hs_transcript == hello)
+      (ensures Write.server_packets
+        (Write.prefix (L.length steps) (commands chain signer 4096 sample alg sequence hello traffic))
+        steps)
+
+val prefix_journal (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (sample:option S.nonce) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret{B.length traffic == 32})
+  (config:CS.server_config) (before after:CS.connection_state) (steps:list LT.step)
+  (f:builder{realizes chain signer 4096 sample alg sequence f})
+  (fuel:nat{fuel <= 5}) (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.follows identity secret before after steps /\ LT.ordered steps /\
+        L.length steps <= fuel /\ prefix_inputs sample steps /\ at_phase 0 before /\
+        before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == chain /\
+        before.cs_model.model_record.record_write ==
+          Records.traffic_state epoch alg sequence traffic /\
+        before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+          Some (CS.traffic_key_material_for_secret alg traffic) /\
+        before.cs_model.model_handshake.hs_transcript == hello /\
+        Write.server_policy write index initial steps /\
+        (L.length steps == fuel \/
+         L.length steps == L.length (commands chain signer 4096 sample alg sequence hello traffic) \/
+         not (LT.successful steps)))
+      (ensures
+        (let result = run_bounded f fuel write index initial (E.from_bytes hello) (E.encode traffic) in
+        E.to_bytes result.Write.sent == LT.sent (E.to_bytes initial) steps /\
+        result.Write.attempted == L.length steps /\
+        (result.Write.status == Write.TransportFailed <==> not (LT.complete steps)) /\
+        (result.Write.status == Write.ProtocolFailed <==>
+          LT.complete steps /\ not (LT.successful steps)) /\
+        (result.Write.status == Write.Finished <==>
+          LT.successful steps /\
+          L.length (commands chain signer 4096 sample alg sequence hello traffic) <= fuel) /\
+        (result.Write.status == Write.FuelExhausted <==>
+          LT.successful steps /\
+          fuel < L.length (commands chain signer 4096 sample alg sequence hello traffic))))

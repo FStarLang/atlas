@@ -26,7 +26,7 @@ type command = {
 type writer = nat -> TLS.Types.bytes -> wire:TLS.Types.bytes ->
   Tot (written:nat{written <= L.length wire})
 
-type status = | Finished | ProtocolFailed | TransportFailed
+type status = | Finished | ProtocolFailed | TransportFailed | FuelExhausted
 
 type result = {
   sent:TLS.Types.bytes;
@@ -53,8 +53,36 @@ let rec run (write:writer) (index:nat) (initial:TLS.Types.bytes)
       {result with attempted=result.attempted+1}
 
 val bounded (write:writer) (index:nat) (initial:TLS.Types.bytes) (commands:list command)
-  : Lemma ((run write index initial commands).attempted <= L.length commands)
+  : Lemma ((run write index initial commands).attempted <= L.length commands /\
+      (run write index initial commands).status <> FuelExhausted)
       (decreases commands)
+
+let prefix (fuel:nat) (commands:list command) : list command =
+  fst (L.splitAt fuel commands)
+
+val prefix_length (fuel:nat) (commands:list command)
+  : Lemma
+      (L.length (prefix fuel commands) == (if fuel < L.length commands then fuel else L.length commands) /\
+       (L.length commands <= fuel ==> prefix fuel commands == commands))
+      (decreases commands)
+
+val prefix_cons (fuel:pos) (head:command) (tail:list command)
+  : Lemma (prefix fuel (head::tail) == head :: prefix (fuel-1) tail)
+
+let run_bounded (fuel:nat) (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) : result =
+  let result = run write index initial (prefix fuel commands) in
+  if result.status = Finished && fuel < L.length commands
+  then {result with status=FuelExhausted}
+  else result
+
+val fuel_bound (fuel:nat) (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command)
+  : Lemma
+      ((run_bounded fuel write index initial commands).attempted <= fuel /\
+       (run_bounded fuel write index initial commands).attempted <= L.length commands /\
+       (L.length commands <= fuel ==>
+         run_bounded fuel write index initial commands == run write index initial commands))
 
 let server_command (command:command) (step:LT.step) : prop =
   SZ.v step.response.ST.network_out_len <= B.length step.network /\
@@ -73,6 +101,11 @@ val packets_cons (head:command) (step:LT.step) (commands:list command) (steps:li
   : Lemma
       (requires server_command head step /\ server_packets commands steps)
       (ensures server_packets (head::commands) (step::steps))
+
+val prefix_packets_cons (head:command) (step:LT.step) (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_command head step /\ server_packets (prefix (L.length steps) commands) steps)
+      (ensures server_packets (prefix (L.length (step::steps)) (head::commands)) (step::steps))
 
 let rec server_policy (write:writer) (index:nat) (initial:TLS.Types.bytes) (steps:list LT.step)
   : Tot prop (decreases steps) =
@@ -109,6 +142,16 @@ val couple (write:writer) (index:nat) (initial:TLS.Types.bytes)
       (ensures server_commands write index initial commands steps)
       (decreases steps)
 
+val couple_prefix (fuel:nat) (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_packets (prefix (L.length steps) commands) steps /\
+        server_policy write index initial steps /\ LT.ordered steps /\
+        L.length steps <= fuel /\
+        (L.length steps == fuel \/ L.length steps == L.length commands \/ not (LT.successful steps)))
+      (ensures server_commands write index initial (prefix fuel commands) steps)
+      (decreases steps)
+
 val server_journal (write:writer) (index:nat) (initial:TLS.Types.bytes)
   (commands:list command) (steps:list LT.step)
   : Lemma
@@ -119,9 +162,29 @@ val server_journal (write:writer) (index:nat) (initial:TLS.Types.bytes)
         (run write index initial commands).attempted == L.length steps /\
         ((run write index initial commands).status == TransportFailed <==>
           not (LT.complete steps)) /\
+        ((run write index initial commands).status == ProtocolFailed <==>
+          LT.complete steps /\ not (LT.successful steps)) /\
         ((run write index initial commands).status == Finished <==>
           LT.successful steps))
       (decreases steps)
+
+val server_bounded_journal (fuel:nat) (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_commands write index initial (prefix fuel commands) steps)
+      (ensures
+        E.to_bytes (run_bounded fuel write index initial commands).sent ==
+          LT.sent (E.to_bytes initial) steps /\
+        (run_bounded fuel write index initial commands).attempted == L.length steps /\
+        L.length steps <= fuel /\
+        ((run_bounded fuel write index initial commands).status == TransportFailed <==>
+          not (LT.complete steps)) /\
+        ((run_bounded fuel write index initial commands).status == ProtocolFailed <==>
+          LT.complete steps /\ not (LT.successful steps)) /\
+        ((run_bounded fuel write index initial commands).status == Finished <==>
+          LT.successful steps /\ L.length commands <= fuel) /\
+        ((run_bounded fuel write index initial commands).status == FuelExhausted <==>
+          LT.successful steps /\ fuel < L.length commands))
 
 val protected_command (limit:nat) (f:R.encoder) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)

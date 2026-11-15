@@ -903,6 +903,14 @@ obligations; it does not assume equality of complete runs. `protected_command`
 and `packet_matches` discharge the packet obligation using actual legal send
 responses and the installed traffic state. `empty_matches` handles the
 zero-output signing/local operations.
+`run_bounded` limits the command prefix by an explicit public fuel budget.
+It distinguishes exhausted fuel from a completed command list and preserves
+protocol/short-write failures even on the last allowed action. `fuel_bound`
+proves the action bound and equality with unbounded replay when fuel suffices.
+`couple_prefix` accepts a shorter actual journal when it exhausts the budget,
+finishes the commands, or terminates on protocol/transport failure.
+`server_bounded_journal` proves the exact physical output, action count, and
+all four outcome classifications from those local obligations.
 `ServerFlightReplay.concrete` builds the corresponding bounded command list:
 EncryptedExtensions, Certificate, the zero-output signing result, and, only
 on signing success, CertificateVerify and Finished. Record sequence numbers
@@ -948,6 +956,17 @@ five action kinds from entry-phase metadata rather than assuming them.
 It still takes the three-/five-entry trace shape and successful send responses
 as premises; phase uniqueness for a recorded action does not establish that
 an action occurs, or account for every earlier fuel/readiness exit.
+`flight_prefix_packets` removes the fixed trace-shape requirement for prefixes
+of up to five recorded actions, including an empty prefix, early short writes,
+and either signing outcome. It uses the actual linked journal and derives
+each reached phase; its `prefix_inputs` premise still requires successful send
+responses and identifies the nonce only if signing is reached.
+`prefix_journal` composes this with the public callback realization and
+per-operation transport policy to prove exact fuel-bounded flight replay.
+Its stopping premise requires budget exhaustion, completion of the command
+list, or an actual failure. Arbitrary zero-step readiness/unsupported exits,
+the dispatcher's send-success/capacity guarantees, client processing, and
+the complete joint sampling law remain outside this theorem.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

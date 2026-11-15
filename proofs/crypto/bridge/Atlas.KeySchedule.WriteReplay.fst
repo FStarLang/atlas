@@ -21,7 +21,22 @@ let rec bounded write index initial commands =
     if observed.R.complete && command.successful then
       bounded write (index+1) (extend initial observed.R.sent) rest
 
+let rec prefix_length fuel commands =
+  match commands with
+  | [] -> ()
+  | _::rest -> if fuel > 0 then prefix_length (fuel-1) rest
+
+let prefix_cons fuel head tail = ()
+
+let fuel_bound fuel write index initial commands =
+  prefix_length fuel commands;
+  bounded write index initial (prefix fuel commands)
+
 let packets_cons head step commands steps = ()
+
+let prefix_packets_cons head step commands steps =
+  prefix_cons (L.length steps+1) head commands;
+  packets_cons head step (prefix (L.length steps) commands) steps
 
 let rec couple write index initial commands steps =
   match commands, steps with
@@ -32,6 +47,21 @@ let rec couple write index initial commands steps =
     if step.LT.response.ST.status = ST.StepOk &&
         SZ.eq step.LT.written step.LT.response.ST.network_out_len then
       couple write (index+1)
+        (E.from_bytes (B.append (E.to_bytes initial)
+          (CPI.output_prefix step.LT.network step.LT.written))) tail rest
+  | _, _ -> ()
+
+let rec couple_prefix fuel write index initial commands steps =
+  match commands, steps with
+  | _, [] -> ()
+  | command::tail, step::rest ->
+    prefix_cons fuel command tail;
+    prefix_cons (L.length steps) command tail;
+    E.bytes_roundtrip command.wire;
+    assert (E.from_bytes (ST.response_network_out step.LT.response step.LT.network) == command.wire);
+    if step.LT.response.ST.status = ST.StepOk &&
+        SZ.eq step.LT.written step.LT.response.ST.network_out_len then
+      couple_prefix (fuel-1) write (index+1)
         (E.from_bytes (B.append (E.to_bytes initial)
           (CPI.output_prefix step.LT.network step.LT.written))) tail rest
   | _, _ -> ()
@@ -52,6 +82,11 @@ let rec server_journal write index initial commands steps =
       server_journal write (index+1) next tail rest
     else assert (rest == [])
   | _, _ -> ()
+
+let server_bounded_journal fuel write index initial commands steps =
+  server_journal write index initial (prefix fuel commands) steps;
+  bounded write index initial (prefix fuel commands);
+  fuel_bound fuel write index initial commands
 
 let protected_command limit f epoch alg sequence traffic step msg raw_sent raw_received =
   R.server_response limit f epoch alg sequence traffic
