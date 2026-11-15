@@ -639,6 +639,14 @@ helpers. Its erased `io_resume` witness also fixes the suffix's initial receive
 history in `io_join`, jointly with the exact sent projection and entropy
 endpoints. These client helpers verify, but the actual client Core scheduler
 and connection cleanup do not yet use them.
+Core's control snapshots, pending-handshake query, certificate/verification
+readers, trust-store/configuration queries, and full certificate-validation
+implementation now also have indexed entrypoints. They retain the exact
+physical pending buffer, received and committed input, and sent history;
+the original APIs delegate before forgetting those indices. The shared
+connection-frame helpers preserve the same indices, and the strengthened
+certificate-validation implementation verifies with its proof limit reduced
+from 100 to 10. The local-action scheduler still needs to use these entrypoints.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

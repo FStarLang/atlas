@@ -63,13 +63,14 @@ module SnapshotOutput = TLS13.Impl.Client.HandshakeTrace.Output
 open TLS13.Impl.Client.Driver.State
 
 noextract
-let driver_connection_frame
+let driver_connection_frame_indexed
   (d:driver)
   (st:CS.connection_state)
   (buffered:B.bytes)
   (pending_len:SZ.t)
+  (model:BT.phys_buffer)
+  (received committed sent:B.bytes)
   : slprop =
-  exists* model received committed sent.
     buffered_driver_canonical_progress (driver_as_buffered d) st **
     BT.is_buffered d.driver_channel model received committed sent **
     MR.pts_to d.driver_tcp_history #1.0R (wire_history received sent) **
@@ -80,6 +81,38 @@ let driver_connection_frame
         st received sent committed buffered pending_len /\
       Seq.equal buffered (BT.pending model) /\
       SZ.v pending_len == B.length (BT.pending model))
+
+noextract
+let driver_connection_frame
+  (d:driver) (st:CS.connection_state) (buffered:B.bytes) (pending_len:SZ.t) : slprop =
+  exists* model received committed sent.
+    driver_connection_frame_indexed d st buffered pending_len model received committed sent
+
+ghost
+fn open_driver_connection_indexed
+  (d:driver)
+  requires buffered_driver_indexed (driver_as_buffered d)
+    'st 'buffered 'pending_len 'model 'received 'committed 'sent
+  ensures C.connection_exactly d.driver_client 'st **
+    driver_connection_frame_indexed d 'st 'buffered 'pending_len 'model 'received 'committed 'sent
+{
+  unfold (buffered_driver_indexed (driver_as_buffered d)
+    'st 'buffered 'pending_len 'model 'received 'committed 'sent);
+  fold (driver_connection_frame_indexed d 'st 'buffered 'pending_len 'model 'received 'committed 'sent)
+}
+
+ghost
+fn close_driver_connection_indexed
+  (d:driver)
+  requires C.connection_exactly d.driver_client 'st **
+    driver_connection_frame_indexed d 'st 'buffered 'pending_len 'model 'received 'committed 'sent
+  ensures buffered_driver_indexed (driver_as_buffered d)
+    'st 'buffered 'pending_len 'model 'received 'committed 'sent
+{
+  unfold (driver_connection_frame_indexed d 'st 'buffered 'pending_len 'model 'received 'committed 'sent);
+  fold (buffered_driver_indexed (driver_as_buffered d)
+    'st 'buffered 'pending_len 'model 'received 'committed 'sent)
+}
 
 ghost
 fn open_driver_connection
@@ -92,25 +125,8 @@ fn open_driver_connection
   unfold (driver_exactly d 'st 'buffered 'pending_len);
   unfold (buffered_driver_exactly
     (driver_as_buffered d) 'st 'buffered 'pending_len);
-  with model received committed sent.
-    assert (buffered_driver_indexed
-      (driver_as_buffered d)
-      'st
-      'buffered
-      'pending_len
-      model
-      received
-      committed
-      sent);
-  unfold (buffered_driver_indexed
-    (driver_as_buffered d)
-    'st
-    'buffered
-    'pending_len
-    model
-    received
-    committed
-    sent);
+  with model received committed sent. _;
+  open_driver_connection_indexed d;
   fold (driver_connection_frame d 'st 'buffered 'pending_len);
 }
 
@@ -123,20 +139,8 @@ fn close_driver_connection
   ensures driver_exactly d 'st 'buffered 'pending_len
 {
   unfold (driver_connection_frame d 'st 'buffered 'pending_len);
-  with model received committed sent.
-    assert (
-      buffered_driver_canonical_progress (driver_as_buffered d) 'st **
-      BT.is_buffered d.driver_channel model received committed sent **
-      MR.pts_to d.driver_tcp_history #1.0R (wire_history received sent));
-  fold (buffered_driver_indexed
-    (driver_as_buffered d)
-    'st
-    'buffered
-    'pending_len
-    model
-    received
-    committed
-    sent);
+  with model received committed sent. _;
+  close_driver_connection_indexed d;
   fold (buffered_driver_exactly
     (driver_as_buffered d) 'st 'buffered 'pending_len);
   fold (driver_exactly d 'st 'buffered 'pending_len);
@@ -201,6 +205,25 @@ let lemma_client_buffered_network_io_step_correct_intro
           input' old_network_out' network_out old_app_out' app_out)
     st0
 
+fn driver_control_snapshot_indexed
+  (d:driver)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent
+  returns snapshot:CR.control_snapshot
+  ensures buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pure (CR.control_snapshot_matches snapshot 'st0)
+{
+  open_driver_connection_indexed d;
+  rewrite (C.connection_exactly d.driver_client 'st0)
+    as (CR.connection_exactly d.driver_client 'st0);
+  let snapshot = C.control_snapshot d.driver_client;
+  rewrite (CR.connection_exactly d.driver_client 'st0)
+    as (C.connection_exactly d.driver_client 'st0);
+  close_driver_connection_indexed d;
+  snapshot
+}
+
 fn driver_control_snapshot
   (d:driver)
   requires driver_exactly d 'st0 'buffered 'pending_len
@@ -208,18 +231,37 @@ fn driver_control_snapshot
   ensures driver_exactly d 'st0 'buffered 'pending_len **
           pure (CR.control_snapshot_matches snapshot 'st0)
 {
-  open_driver_connection d;
-  rewrite (C.connection_exactly d.driver_client 'st0)
-    as (CR.connection_exactly d.driver_client 'st0);
-  let snapshot = C.control_snapshot d.driver_client;
-  rewrite (CR.connection_exactly d.driver_client 'st0)
-    as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  snapshot
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_control_snapshot_indexed d;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
 }
 
 (** Is the pending protected-handshake buffer drained?  See
     [TLS13.Impl.Client.protected_handshake_buffer_empty]. *)
+fn driver_protected_handshake_buffer_empty_indexed
+  (d:driver)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent
+  returns empty:bool
+  ensures buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pure (empty ==>
+            CS.protected_handshake_buffer_empty 'st0.CS.cs_model)
+{
+  open_driver_connection_indexed d;
+  rewrite (C.connection_exactly d.driver_client 'st0)
+    as (CR.connection_exactly d.driver_client 'st0);
+  let empty = C.protected_handshake_buffer_empty d.driver_client;
+  rewrite (CR.connection_exactly d.driver_client 'st0)
+    as (C.connection_exactly d.driver_client 'st0);
+  close_driver_connection_indexed d;
+  empty
+}
+
 fn driver_protected_handshake_buffer_empty
   (d:driver)
   requires driver_exactly d 'st0 'buffered 'pending_len
@@ -228,14 +270,54 @@ fn driver_protected_handshake_buffer_empty
           pure (empty ==>
             CS.protected_handshake_buffer_empty 'st0.CS.cs_model)
 {
-  open_driver_connection d;
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_protected_handshake_buffer_empty_indexed d;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
+
+fn driver_copy_certificate_leaf_der_indexed
+  (d:driver)
+  (out:array U8.t)
+  (out_len:SZ.t)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+           pts_to out 'old_out **
+           pure (B.length 'old_out == SZ.v out_len /\
+                 Bounds.max_handshake_flight_len <= SZ.v out_len /\
+                 Some?
+                   'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_leaf_der)
+  returns copied_len:SZ.t
+  ensures exists* out_bytes.
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pts_to out out_bytes **
+          pure (B.length out_bytes == SZ.v out_len /\
+                SZ.v copied_len <= B.length out_bytes /\
+                (match 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_leaf_der with
+                 | Some leaf ->
+                   SZ.v copied_len == B.length leaf /\
+                   Seq.equal (Seq.slice out_bytes 0 (SZ.v copied_len)) leaf
+                 | None -> False))
+{
+  open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
     as (CR.connection_exactly d.driver_client 'st0);
-  let empty = C.protected_handshake_buffer_empty d.driver_client;
+  let copied_len =
+    C.copy_certificate_leaf_der
+      d.driver_client
+      out
+      out_len;
+  with out_bytes.
+    assert (CR.connection_exactly d.driver_client 'st0 **
+            pts_to out out_bytes);
   rewrite (CR.connection_exactly d.driver_client 'st0)
     as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  empty
+  close_driver_connection_indexed d;
+  copied_len
 }
 
 fn driver_copy_certificate_leaf_der
@@ -260,27 +342,87 @@ fn driver_copy_certificate_leaf_der
                    Seq.equal (Seq.slice out_bytes 0 (SZ.v copied_len)) leaf
                  | None -> False))
 {
-  open_driver_connection d;
-  rewrite (C.connection_exactly d.driver_client 'st0)
-    as (CR.connection_exactly d.driver_client 'st0);
-  let copied_len =
-    C.copy_certificate_leaf_der
-      d.driver_client
-      out
-      out_len;
-  with out_bytes.
-    assert (CR.connection_exactly d.driver_client 'st0 **
-            pts_to out out_bytes);
-  rewrite (CR.connection_exactly d.driver_client 'st0)
-    as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  copied_len
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_copy_certificate_leaf_der_indexed d out out_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
 }
 
 (** Copy the peer's certificate chain out of the connection for the
     certificate validator.  The chain layout (entry [i] at
     [chain_out[offsets[i] .. offsets[i] + lens[i])], entry 0 the leaf) is the
     one [C.copy_certificate_chain] establishes. *)
+fn driver_copy_certificate_chain_indexed
+  (d:driver)
+  (chain_out:array U8.t)
+  (chain_out_len:SZ.t)
+  (offsets_out:array SZ.t)
+  (offsets_out_len:SZ.t)
+  (lens_out:array SZ.t)
+  (lens_out_len:SZ.t)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+           pts_to chain_out 'old_chain_out **
+           pts_to offsets_out 'old_offsets_out **
+           pts_to lens_out 'old_lens_out **
+           pure (B.length 'old_chain_out == SZ.v chain_out_len /\
+                 Seq.length 'old_offsets_out == SZ.v offsets_out_len /\
+                 Seq.length 'old_lens_out == SZ.v lens_out_len /\
+                 SZ.v chain_out_len == L.max_certificate_chain_bytes /\
+                 SZ.v offsets_out_len == L.max_certificate_chain_entries /\
+                 SZ.v lens_out_len == L.max_certificate_chain_entries /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate)
+  returns snapshot:CR.certificate_chain_snapshot
+  ensures exists* chain_bytes offsets lens.
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pts_to chain_out chain_bytes **
+          pts_to offsets_out offsets **
+          pts_to lens_out lens **
+          pure (B.length chain_bytes == SZ.v chain_out_len /\
+                Seq.length offsets == SZ.v offsets_out_len /\
+                Seq.length lens == SZ.v lens_out_len /\
+                SZ.v snapshot.CR.certificate_chain_bytes_len <=
+                  B.length chain_bytes /\
+                SZ.v snapshot.CR.certificate_chain_cert_count <=
+                  Seq.length offsets /\
+                (match 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate with
+                 | Some cert ->
+                   L.certificate_chain_matches
+                     chain_bytes
+                     (SZ.v snapshot.CR.certificate_chain_bytes_len)
+                     offsets
+                     lens
+                     (SZ.v snapshot.CR.certificate_chain_cert_count)
+                     (Sem.certificate_entries cert)
+                 | None -> False))
+{
+  open_driver_connection_indexed d;
+  rewrite (C.connection_exactly d.driver_client 'st0)
+    as (CR.connection_exactly d.driver_client 'st0);
+  let snapshot =
+    C.copy_certificate_chain
+      d.driver_client
+      chain_out
+      chain_out_len
+      offsets_out
+      offsets_out_len
+      lens_out
+      lens_out_len;
+  with chain_bytes offsets lens.
+    assert (CR.connection_exactly d.driver_client 'st0 **
+            pts_to chain_out chain_bytes **
+            pts_to offsets_out offsets **
+            pts_to lens_out lens);
+  rewrite (CR.connection_exactly d.driver_client 'st0)
+    as (C.connection_exactly d.driver_client 'st0);
+  close_driver_connection_indexed d;
+  snapshot
+}
+
 fn driver_copy_certificate_chain
   (d:driver)
   (chain_out:array U8.t)
@@ -324,27 +466,33 @@ fn driver_copy_certificate_chain
                      (Sem.certificate_entries cert)
                  | None -> False))
 {
-  open_driver_connection d;
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_copy_certificate_chain_indexed d chain_out chain_out_len offsets_out offsets_out_len lens_out lens_out_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
+
+fn driver_trust_anchors_capacity_indexed
+  (d:driver)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent
+  returns n:SZ.t
+  ensures buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pure (SZ.v n == CR.trust_anchors_cap
+                  'st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors)
+{
+  open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
     as (CR.connection_exactly d.driver_client 'st0);
-  let snapshot =
-    C.copy_certificate_chain
-      d.driver_client
-      chain_out
-      chain_out_len
-      offsets_out
-      offsets_out_len
-      lens_out
-      lens_out_len;
-  with chain_bytes offsets lens.
-    assert (CR.connection_exactly d.driver_client 'st0 **
-            pts_to chain_out chain_bytes **
-            pts_to offsets_out offsets **
-            pts_to lens_out lens);
+  let n = CQ.trust_anchors_capacity d.driver_client;
   rewrite (CR.connection_exactly d.driver_client 'st0)
     as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  snapshot
+  close_driver_connection_indexed d;
+  n
 }
 
 fn driver_trust_anchors_capacity
@@ -355,14 +503,59 @@ fn driver_trust_anchors_capacity
           pure (SZ.v n == CR.trust_anchors_cap
                   'st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors)
 {
-  open_driver_connection d;
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_trust_anchors_capacity_indexed d;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
+
+fn driver_copy_validation_config_indexed
+  (d:driver)
+  (name_out:array U8.t)
+  (name_out_len:SZ.t)
+  (anchors_out:array U8.t)
+  (anchors_out_len:SZ.t)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+           pts_to name_out 'old_name_out **
+           pts_to anchors_out 'old_anchors_out **
+           pure (B.length 'old_name_out == SZ.v name_out_len /\
+                 Bounds.max_hostname_len <= SZ.v name_out_len /\
+                 B.length 'old_anchors_out == SZ.v anchors_out_len /\
+                 CR.trust_anchors_cap
+                   'st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors
+                   <= SZ.v anchors_out_len)
+  returns cfg:CQ.validation_config
+  ensures exists* name_bytes anchors_bytes.
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pts_to name_out name_bytes **
+          pts_to anchors_out anchors_bytes **
+          pure (B.length name_bytes == SZ.v name_out_len /\
+                B.length anchors_bytes == SZ.v anchors_out_len /\
+                SZ.v cfg.CQ.validation_name_len <= B.length name_bytes /\
+                SZ.v cfg.CQ.validation_anchors_len <= B.length anchors_bytes /\
+                Seq.equal (Seq.slice name_bytes 0 (SZ.v cfg.CQ.validation_name_len))
+                  'st0.CS.cs_model.CS.model_config.CS.config_server_name /\
+                Seq.equal (Seq.slice anchors_bytes 0 (SZ.v cfg.CQ.validation_anchors_len))
+                  'st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors /\
+                SZ.v cfg.CQ.validation_time_seconds ==
+                  'st0.CS.cs_model.CS.model_config.CS.config_validation_time.X.seconds_since_epoch /\
+                (cfg.CQ.validation_is_client ==>
+                  'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint))
+{
+  open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
     as (CR.connection_exactly d.driver_client 'st0);
-  let n = CQ.trust_anchors_capacity d.driver_client;
+  let cfg =
+    CQ.copy_validation_config d.driver_client name_out name_out_len anchors_out anchors_out_len;
   rewrite (CR.connection_exactly d.driver_client 'st0)
     as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  n
+  close_driver_connection_indexed d;
+  cfg
 }
 
 fn driver_copy_validation_config
@@ -398,15 +591,13 @@ fn driver_copy_validation_config
                 (cfg.CQ.validation_is_client ==>
                   'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint))
 {
-  open_driver_connection d;
-  rewrite (C.connection_exactly d.driver_client 'st0)
-    as (CR.connection_exactly d.driver_client 'st0);
-  let cfg =
-    CQ.copy_validation_config d.driver_client name_out name_out_len anchors_out anchors_out_len;
-  rewrite (CR.connection_exactly d.driver_client 'st0)
-    as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  cfg
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_copy_validation_config_indexed d name_out name_out_len anchors_out anchors_out_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
 }
 
 let validation_accepted
@@ -432,18 +623,20 @@ let validation_accepted
     anchors, server name and validation time -- with the verified validator
     [TLS13.Impl.X509.Validate] -- and on success copy the leaf, the validated
     peer's public key, into [payload]. *)
-#push-options "--z3rlimit 100"
-fn driver_validate_certificate
+#push-options "--z3rlimit 10"
+fn driver_validate_certificate_indexed
   (d:driver)
   (payload:array U8.t)
   (payload_len:SZ.t)
-  requires driver_exactly d 'st0 'buffered 'pending_len **
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
            pts_to payload 'old_payload **
            pure (B.length 'old_payload == SZ.v payload_len /\
                  Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate)
   returns ok:bool
   ensures exists* payload_bytes.
-          driver_exactly d 'st0 'buffered 'pending_len **
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
           pts_to payload payload_bytes **
           pure (B.length payload_bytes == SZ.v payload_len /\
                 (ok ==> CT.local_input_wf 'st0 CT.LocalValidateCertificate payload_bytes))
@@ -454,7 +647,7 @@ fn driver_validate_certificate
   let offsets_scratch = V.alloc 0sz L.max_certificate_chain_entries_sz;
   let lens_scratch = V.alloc 0sz L.max_certificate_chain_entries_sz;
   let name_scratch = V.alloc 0uy Bounds.max_hostname_len_sz;
-  let anchors_cap = driver_trust_anchors_capacity d;
+  let anchors_cap = driver_trust_anchors_capacity_indexed d;
   let anchors_scratch = V.alloc 0uy anchors_cap;
   V.to_array_pts_to chain_scratch;
   V.to_array_pts_to offsets_scratch;
@@ -462,7 +655,7 @@ fn driver_validate_certificate
   V.to_array_pts_to name_scratch;
   V.to_array_pts_to anchors_scratch;
   let snap =
-    driver_copy_certificate_chain
+    driver_copy_certificate_chain_indexed
       d
       (V.vec_to_array chain_scratch)
       L.max_certificate_chain_bytes_sz
@@ -475,7 +668,7 @@ fn driver_validate_certificate
             pts_to (V.vec_to_array offsets_scratch) offsets **
             pts_to (V.vec_to_array lens_scratch) lens);
   let cfg =
-    driver_copy_validation_config
+    driver_copy_validation_config_indexed
       d
       (V.vec_to_array name_scratch)
       Bounds.max_hostname_len_sz
@@ -521,7 +714,72 @@ fn driver_validate_certificate
   V.free anchors_scratch;
   ok
 }
+
+fn driver_validate_certificate
+  (d:driver)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  requires driver_exactly d 'st0 'buffered 'pending_len **
+           pts_to payload 'old_payload **
+           pure (B.length 'old_payload == SZ.v payload_len /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate)
+  returns ok:bool
+  ensures exists* payload_bytes.
+          driver_exactly d 'st0 'buffered 'pending_len **
+          pts_to payload payload_bytes **
+          pure (B.length payload_bytes == SZ.v payload_len /\
+                (ok ==> CT.local_input_wf 'st0 CT.LocalValidateCertificate payload_bytes))
+{
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_validate_certificate_indexed d payload payload_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
 #pop-options
+
+fn driver_copy_certificate_verify_input_indexed
+  (d:driver)
+  (out:array U8.t)
+  (out_len:SZ.t)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+           pts_to out 'old_out **
+           pure (B.length 'old_out == SZ.v out_len /\
+                 Bounds.max_certificate_verify_input_len <= SZ.v out_len /\
+                 Some?
+                   'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input)
+  returns copied_len:SZ.t
+  ensures exists* out_bytes.
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pts_to out out_bytes **
+          pure (B.length out_bytes == SZ.v out_len /\
+                SZ.v copied_len <= B.length out_bytes /\
+                (match 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input with
+                 | Some input ->
+                   SZ.v copied_len == B.length input /\
+                   Seq.equal (Seq.slice out_bytes 0 (SZ.v copied_len)) input
+                 | None -> False))
+{
+  open_driver_connection_indexed d;
+  rewrite (C.connection_exactly d.driver_client 'st0)
+    as (CR.connection_exactly d.driver_client 'st0);
+  let copied_len =
+    C.copy_certificate_verify_input
+      d.driver_client
+      out
+      out_len;
+  with out_bytes.
+    assert (CR.connection_exactly d.driver_client 'st0 **
+            pts_to out out_bytes);
+  rewrite (CR.connection_exactly d.driver_client 'st0)
+    as (C.connection_exactly d.driver_client 'st0);
+  close_driver_connection_indexed d;
+  copied_len
+}
 
 fn driver_copy_certificate_verify_input
   (d:driver)
@@ -545,11 +803,47 @@ fn driver_copy_certificate_verify_input
                    Seq.equal (Seq.slice out_bytes 0 (SZ.v copied_len)) input
                  | None -> False))
 {
-  open_driver_connection d;
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_copy_certificate_verify_input_indexed d out out_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
+
+fn driver_copy_certificate_verify_signature_indexed
+  (d:driver)
+  (out:array U8.t)
+  (out_len:SZ.t)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+           pts_to out 'old_out **
+           pure (B.length 'old_out == SZ.v out_len /\
+                 L.max_signature_len <= SZ.v out_len /\
+                 Some?
+                   'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify)
+  returns snapshot:CR.certificate_verify_signature_snapshot
+  ensures exists* out_bytes.
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pts_to out out_bytes **
+          pure (B.length out_bytes == SZ.v out_len /\
+                SZ.v snapshot.CR.cv_signature_len <= B.length out_bytes /\
+                (match 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify with
+                 | Some cv ->
+                   L.signature_scheme_matches snapshot.CR.cv_signature_scheme (Sem.certificateVerify_scheme cv) /\
+                   SZ.v snapshot.CR.cv_signature_len == B.length (Sem.certificateVerify_signature_bytes cv) /\
+                   Seq.equal
+                     (Seq.slice out_bytes 0 (SZ.v snapshot.CR.cv_signature_len))
+                     (Sem.certificateVerify_signature_bytes cv)
+                 | None -> False))
+{
+  open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
     as (CR.connection_exactly d.driver_client 'st0);
-  let copied_len =
-    C.copy_certificate_verify_input
+  let snapshot =
+    C.copy_certificate_verify_signature
       d.driver_client
       out
       out_len;
@@ -558,8 +852,8 @@ fn driver_copy_certificate_verify_input
             pts_to out out_bytes);
   rewrite (CR.connection_exactly d.driver_client 'st0)
     as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  copied_len
+  close_driver_connection_indexed d;
+  snapshot
 }
 
 fn driver_copy_certificate_verify_signature
@@ -587,21 +881,38 @@ fn driver_copy_certificate_verify_signature
                      (Sem.certificateVerify_signature_bytes cv)
                  | None -> False))
 {
-  open_driver_connection d;
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_copy_certificate_verify_signature_indexed d out out_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
+
+fn driver_can_verify_certificate_signature_indexed
+  (d:driver)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent
+  returns ok:bool
+  ensures buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pure (ok ==>
+            'st0.CS.cs_model.CS.model_control ==
+              CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
+            'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer /\
+            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify /\
+            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input)
+{
+  open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
     as (CR.connection_exactly d.driver_client 'st0);
-  let snapshot =
-    C.copy_certificate_verify_signature
-      d.driver_client
-      out
-      out_len;
-  with out_bytes.
-    assert (CR.connection_exactly d.driver_client 'st0 **
-            pts_to out out_bytes);
+  let ok = C.can_verify_certificate_signature d.driver_client;
   rewrite (CR.connection_exactly d.driver_client 'st0)
     as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  snapshot
+  close_driver_connection_indexed d;
+  ok
 }
 
 fn driver_can_verify_certificate_signature
@@ -617,14 +928,49 @@ fn driver_can_verify_certificate_signature
             Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify /\
             Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input)
 {
-  open_driver_connection d;
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_can_verify_certificate_signature_indexed d;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
+}
+
+fn driver_copy_validated_peer_public_key_indexed
+  (d:driver)
+  (out:array U8.t)
+  (out_len:SZ.t)
+  requires buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+           pts_to out 'old_out **
+           pure (B.length 'old_out == SZ.v out_len /\
+                 Bounds.max_public_key_len <= SZ.v out_len /\
+                 Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer)
+  returns copied_len:SZ.t
+  ensures exists* out_bytes.
+          buffered_driver_indexed (driver_as_buffered d)
+            'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
+          pts_to out out_bytes **
+          pure (B.length out_bytes == SZ.v out_len /\
+                SZ.v copied_len <= B.length out_bytes /\
+                (match 'st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer with
+                 | Some peer ->
+                   SZ.v copied_len == B.length peer.X.leaf_public_key /\
+                   Seq.equal (Seq.slice out_bytes 0 (SZ.v copied_len)) peer.X.leaf_public_key
+                 | None -> False))
+{
+  open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
     as (CR.connection_exactly d.driver_client 'st0);
-  let ok = C.can_verify_certificate_signature d.driver_client;
+  let copied_len = C.copy_validated_peer_public_key d.driver_client out out_len;
+  with out_bytes.
+    assert (CR.connection_exactly d.driver_client 'st0 **
+            pts_to out out_bytes);
   rewrite (CR.connection_exactly d.driver_client 'st0)
     as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  ok
+  close_driver_connection_indexed d;
+  copied_len
 }
 
 fn driver_copy_validated_peer_public_key
@@ -648,17 +994,13 @@ fn driver_copy_validated_peer_public_key
                    Seq.equal (Seq.slice out_bytes 0 (SZ.v copied_len)) peer.X.leaf_public_key
                  | None -> False))
 {
-  open_driver_connection d;
-  rewrite (C.connection_exactly d.driver_client 'st0)
-    as (CR.connection_exactly d.driver_client 'st0);
-  let copied_len = C.copy_validated_peer_public_key d.driver_client out out_len;
-  with out_bytes.
-    assert (CR.connection_exactly d.driver_client 'st0 **
-            pts_to out out_bytes);
-  rewrite (CR.connection_exactly d.driver_client 'st0)
-    as (C.connection_exactly d.driver_client 'st0);
-  close_driver_connection d;
-  copied_len
+  unfold (driver_exactly d 'st0 'buffered 'pending_len);
+  unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  with model received committed sent. _;
+  let result = driver_copy_validated_peer_public_key_indexed d out out_len;
+  fold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);
+  fold (driver_exactly d 'st0 'buffered 'pending_len);
+  result
 }
 
 #push-options "--z3rlimit 10"
