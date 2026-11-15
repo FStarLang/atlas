@@ -216,6 +216,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ClientHello` | Reconstructs the actual canonical ClientHello from public auxiliary fields and a supplied X25519 share, without retaining selected private material. Proves producer equality, the selected share, the wire-size bound, and unconditional parseback of the constructed message. |
 | `Atlas.KeySchedule.Hellos` | Constructs a total adaptive-game hello callback from explicit public inputs and the two DH handles. Proves exact serialization, a uniform size bound, and checked mode/share compatibility through arbitrary bounded suffixes. |
 | `Atlas.KeySchedule.AdaptiveFrontend` | Combines the concrete hello callback, a bounded public flight callback, and the exact Finished builder. Proves checked compatibility for every replacement handshake output, discharging the independent-seed model's callback-compatibility premise. |
+| `Atlas.KeySchedule.ServerFlight` | Builds the actual empty EncryptedExtensions, single-entry Certificate, and P-256 CertificateVerify flight from the public hello prefix and a signing sample. Retains failure as `None`; connects successful suffixes to actual producer state equations and recorded signing nonces. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -842,6 +843,18 @@ and final observer are still supplied: their construction from the actual
 bounded endpoints, including signing, networking, failures, and all dependent
 record observations, remains unfinished. The supported public-input guards
 also do not condition away exceptional RNG outcomes in a whole-run theorem.
+`ServerFlight.concrete` supplies a bounded, failure-aware flight-content
+builder: it hashes the supplied hello prefix and actual unsigned messages,
+constructs the actual 130-byte signing input, invokes the specified signer,
+and serializes the resulting CertificateVerify. It does not copy a signature
+or transcript from a completed real execution. The builder keeps RNG/signing
+failure and insufficient signature capacity as `None`; the successful suffix
+has exact length `27 + |chain| + |signature|` and respects the actual
+16610-byte certificate-chain capacity. `unsigned_state`, `signed_state`, and
+`recorded` connect these bytes to the actual constructor equations and a nonce
+in the actual signing journal. Composing this optional result with failure
+observations and the network controller, and proving the joint sampling law,
+is still required.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
