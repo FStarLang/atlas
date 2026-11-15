@@ -27,6 +27,7 @@ module H = TLS13.Handshake.Spec
 module Sem = TLS13.Wire.Semantics
 module Seq = FStar.Seq
 module W = TLS13.Wire.Spec
+module Local = TLS13.Impl.Server.Driver.BufferedLocal
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -573,12 +574,31 @@ private let rec prefix_gates (chain:F.chain) (identity secret:B.bytes)
       assert (rest == [])
     )
 
+private let phase_supported (position:phase) (state:CS.connection_state)
+  : Lemma (requires at_phase position state) (ensures not (Local.unsupported state))
+=
+  if Local.unsupported state then (
+    let action = ID.indefinite_description_ghost ST.next_local_action
+      (fun action -> ST.next_local_action_sound state action /\
+        TLS13.Impl.Server.Schedule.flight_decision state action /\
+        action.ST.next_local_ready /\ not (Local.supported_kind action.ST.next_local_kind)) in
+    scheduled position state action;
+    match position with
+    | 0 -> ()
+    | 1 -> ()
+    | 2 -> ()
+    | 3 -> ()
+    | _ -> ()
+  )
+
 let flight_prefix_readiness chain identity secret signer hello sample epoch alg sequence traffic config
     before after steps gates base =
   prefix_gates chain identity secret signer sample epoch alg sequence traffic hello config
     0 before after steps gates base;
-  if LT.successful steps && L.length steps < 5 then
+  if LT.successful steps && L.length steps < 5 then (
     phase_readiness chain signer sample epoch alg sequence traffic hello config (L.length steps) after;
+    phase_supported (L.length steps) after
+  );
   E.bytes_inverse hello
 
 let prefix_journal chain identity secret signer hello sample epoch alg sequence traffic

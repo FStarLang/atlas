@@ -132,7 +132,7 @@ val append (identity secret:B.bytes) (before middle after:CS.connection_state)
         ordered (L.append left right) /\
         draws (L.append left right) == L.append (draws left) (draws right) /\
         L.length (L.append left right) == L.length left + L.length right /\
-        (successful right ==> successful (L.append left right)) /\
+        (successful right <==> successful (L.append left right)) /\
         (complete (L.append left right) <==> complete left /\ complete right))
       (decreases left)
 

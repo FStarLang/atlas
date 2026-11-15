@@ -160,6 +160,8 @@ ghost fn close_empty_execution
     DS.buffered_driver_indexed d st 'certificate_chain identity 'buffered 'buffered_len
       'model 'received 'committed 'sent **
     pure (last <> LocalTransportFailed /\ last <> LocalProcessed /\
+      (last == LocalStepFailed ==> certificate_guard_failed st) /\
+      (last == LocalUnsupported ==> unsupported st) /\
       (last == LocalNotReady /\ fuel > 0 ==>
         not (TLS13.Impl.Server.Schedule.flight_available st)))
   ensures current_execution_indexed d 'model 'received 'committed log 'history st st 'certificate_chain identity secret
@@ -315,7 +317,7 @@ fn certificate_chain_length
       match result with
       | Some written ->
         SZ.v written == B.length (Ghost.reveal 'certificate_chain)
-      | None -> True)
+      | None -> B.length (Ghost.reveal 'certificate_chain) > 32768)
 {
   unfold (DS.buffered_driver_indexed
     d 'st0 'certificate_chain 'credential_identity

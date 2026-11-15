@@ -401,7 +401,8 @@ val flight_prefix_readiness (chain:F.chain) (identity secret:B.bytes)
       (ensures Write.server_gates (ready_at gates (E.from_bytes hello) base) base steps /\
         (LT.successful steps /\ L.length steps < 5 ==>
           (Schedule.flight_available after <==>
-            ready_at gates (E.from_bytes hello) base (base + L.length steps))))
+            ready_at gates (E.from_bytes hello) base (base + L.length steps)) /\
+          not (Local.certificate_guard_failed after) /\ not (Local.unsupported after)))
 
 val prefix_journal (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
@@ -472,7 +473,6 @@ val checked_prefix_journal (chain:F.chain) (identity secret:B.bytes)
   : Lemma
       (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
         Local.execution before after identity secret fuel last steps /\
-        (last == Local.LocalNotReady \/ last == Local.LocalProcessed \/ not (LT.successful steps)) /\
         prefix_inputs sample steps /\ at_phase 0 before /\
         before.cs_model.model_config.config_server == Some config /\
         config.server_certificate_chain == chain /\

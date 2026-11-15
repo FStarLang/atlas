@@ -58,6 +58,24 @@ let traced_actions
     GR.pts_to log (List.append history draws) **
     pure (bounded_draws fuel last draws)
 
+let certificate_guard_failed (st:CS.connection_state) : prop =
+  match st.cs_model.model_config.config_server with
+  | Some cfg -> B.length cfg.server_certificate_chain == 0
+  | None -> False
+
+let supported_kind (kind:ST.local_event_kind) : bool =
+  match kind with
+  | ST.LocalInstallServerHandshakeTrafficKeys | ST.LocalInstallClientHandshakeTrafficKeys
+  | ST.LocalInstallServerApplicationTrafficKeys | ST.LocalInstallClientApplicationTrafficKeys
+  | ST.LocalSendEncryptedExtensions | ST.LocalSendServerFinished | ST.LocalSendCertificate
+  | ST.LocalSignCertificateVerify | ST.LocalSendCertificateVerify | ST.LocalVerifyClientFinished -> true
+  | _ -> false
+
+let unsupported (st:CS.connection_state) : prop =
+  exists (action:ST.next_local_action).
+    ST.next_local_action_sound st action /\ Schedule.flight_decision st action /\
+    action.next_local_ready /\ not (supported_kind action.next_local_kind)
+
 let execution
   (before after:CS.connection_state) (identity secret:B.bytes)
   (fuel:nat) (last:local_status) (steps:list LT.step) : prop =
@@ -67,6 +85,8 @@ let execution
   (last == LocalNotReady ==>
     LT.successful steps /\
     (List.length steps == fuel \/ not (Schedule.flight_available after))) /\
+  (last == LocalStepFailed ==> not (LT.successful steps) \/ certificate_guard_failed after) /\
+  (last == LocalUnsupported ==> unsupported after) /\
   List.length steps <= fuel /\ bounded_draws fuel last (LT.draws steps)
 
 let traced_execution

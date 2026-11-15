@@ -1010,16 +1010,21 @@ signing sample. It contains no private DH seed or hidden KDF parent.
 `flight_prefix_readiness` derives every reached positive decision and the final
 gate of a successful incomplete flight using exact transcript/counter continuity.
 `checked_prefix_journal` then proves readiness-aware replay from the actual
-local execution relation: its stop case is `LocalNotReady`, `LocalProcessed`,
-or a failed recorded action. It no longer assumes the public positive gates or
-negative readiness decision. The per-operation transport-policy relation and
-the reached signing nonce remain explicit premises.
-This theorem excludes successful-prefix credential/unsupported exits. Its
+local execution relation without a stopping-status premise. It no longer assumes
+the public positive gates or negative readiness decision. The per-operation
+transport-policy relation and the reached signing nonce remain explicit premises.
+The local execution relation now retains the actual guard exits too:
+`LocalStepFailed` means a failed recorded action or an empty configured
+certificate chain; `LocalUnsupported` retains the exact unsupported scheduler
+decision. The certificate-length wrapper preserves the existing copy API's
+failure bound, ruling out copy failure for the scheduler's bounded chain.
+Successful-prefix guard failures and unsupported actions are then ruled out
+from the nonempty configured-chain and reached flight-phase invariants, rather
+than excluded by a theorem premise.
 `Finished` marks the modeled five-action flight boundary, not the return of the
 complete drain or endpoint; the drain may continue to application-key
-installation. Exact correspondence of the returned `drain_exhausted` flag,
-the remaining guard exits, and complete endpoint/probability correspondence
-remain to be connected.
+installation. Exact correspondence of the returned `drain_exhausted` flag and
+complete endpoint/probability correspondence remain to be connected.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by
