@@ -21,6 +21,7 @@ module O = TLS13.Impl.ServerCredentials
 module CI = Common.ChannelImplementation
 module MR = Pulse.Lib.MonotonicGhostRef
 module HTO = TLS13.Impl.Server.HandshakeTrace.Output
+module HC = TLS13.Impl.Server.HandshakeTrace.Current
 
 type handshake_status =
   | HandshakeOk
@@ -69,6 +70,27 @@ let traced_handshake
     pure (bounded_draws fuel last draws /\ selection_source before after draws /\
       SigTrace.source identity secret before after draws)
 
+let current_handshake
+  (d:DS.buffered_driver) (log:GR.ref RT.trace) (identity secret:B.bytes)
+  (history:RT.trace) (fuel:nat) (last:handshake_status)
+  (before after:CS.connection_state) (certificate_chain buffered:B.bytes) (buffered_len:SZ.t)
+  : slprop =
+  exists* draws.
+    GR.pts_to log (List.append history draws) **
+    HC.outputs d before after certificate_chain identity secret buffered buffered_len
+      (2 * fuel) (last = HandshakeTransportFailed) (last = HandshakeOk) draws **
+    pure (bounded_draws fuel last draws /\ selection_source before after draws /\
+      SigTrace.source identity secret before after draws)
+
+ghost fn observe_handshake
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:handshake_status)
+  requires current_handshake d log 'identity 'secret 'history fuel last 'before 'after
+    'certificate_chain 'buffered 'buffered_len
+  ensures traced_handshake d.DS.buffered_driver_tcp_history log 'identity 'secret
+      'history fuel last 'before 'after **
+    Interrupted.after_write (last <> HandshakeTransportFailed)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+
 fn run_traced
   (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
@@ -101,11 +123,9 @@ fn run_traced
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      traced_handshake d.DS.buffered_driver_tcp_history log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
-        'history (SZ.v fuel) result.handshake_status 'st0 st1 **
-      Interrupted.after_write (result.handshake_status <> HandshakeTransportFailed)
-        d st1 'certificate_chain 'credential_identity
-        buffered_after result.handshake_pending_len **
+      current_handshake d log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+        'history (SZ.v fuel) result.handshake_status 'st0 st1
+        'certificate_chain buffered_after result.handshake_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to material_payload material_after **
       pts_to network_out network_out_bytes **

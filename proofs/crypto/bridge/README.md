@@ -79,9 +79,9 @@ indexed ownership; it never treats an older snapshot as current equality.
 `BufferedLocal.current_execution` now retains one step list jointly with the
 actual RNG log and current physical sent history through local dispatch and
 recursive draining. Complete prefixes resume live ownership; a partial write
-is terminal and retains its original recorded count. Legacy local APIs and
-the outer workflow currently use the fresh-snapshot observation adapter;
-propagating the joint index through the server workflow remains open.
+is terminal and retains its original recorded count. The actual outer
+workflow now composes these current-owned journals directly. Legacy local
+APIs still use the fresh-snapshot observation adapter.
 Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
@@ -145,9 +145,8 @@ and readiness failures record zero output. Selection and derivation explicitly
 preserve sent history. Both combined flights now return `current_flight`,
 sharing the actual output-buffer/write-count witness with current physical
 ownership. Derivation and readiness failures retain a zero-output witness.
-The outer workflow currently converts this to a fresh snapshot before
-composing its mixed journal; joint current ownership through that workflow
-remains open. These operational facts do not extend the cryptographic
+The outer workflow composes this current-owned flight directly into its
+mixed journal. These operational facts do not extend the cryptographic
 reduction's selected-X25519 scope.
 
 `BufferedLocal` and `BufferedWorkflow` also stop after incomplete writes, with
@@ -340,7 +339,8 @@ indexes both its execution and the connected or closed result's current sent
 history. Indexed cleanup preserves the exact history reference after freeing
 transport resources, including partial writes and failed post-handshake checks.
 The original connection API explicitly forgets the extra index.
-Propagation through the corresponding server workflow remains open.
+The server workflow now retains the corresponding joint index; its connected
+wrapper and cleanup still need that stronger result propagated.
 `Client.ActionTrace` now supplies the shared action/entropy relations and a
 functional transition witness, retained by all three traced dispatchers.
 The authentication cases expose their actual payload witness rather than
@@ -534,8 +534,15 @@ ServerHello flight observations are retained rather than discarded. The
 connected traced entrypoint exports the same journal using the driver's stable
 TCP-history reference. Its entropy projection is exactly the suffix in the
 existing RNG log, and transport failure is equivalent to an incomplete write.
-Snapshots witness physical histories at the recorded operations; they do not
-assert equality with an arbitrary later current channel history. Relating the
+`BufferedWorkflow.current_handshake` now strengthens the actual recursive
+workflow result: the same journal also indexes live/interrupted current
+physical ownership. It composes local actions, both flights, completed reads,
+startup, and stopped refreshes without first forgetting their sent indices.
+The entropy bounds, selection and signature provenance share that same
+execution. Complete prefixes resume live ownership before further I/O;
+incomplete writes remain terminal. The legacy workflow API and the connected
+wrapper currently convert this result using a fresh snapshot. Snapshots
+alone do not assert equality with an arbitrary later channel history. Relating the
 complete endpoint's returned observations to a total public controller remains
 necessary before applying the probabilistic security theorem.
 `Server.Driver.BufferedWorkflow.run_traced` carries one log through the actual

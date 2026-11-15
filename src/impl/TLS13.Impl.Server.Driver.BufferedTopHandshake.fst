@@ -166,6 +166,8 @@ fn run_connected_traced
       concrete_buffered_len
       local_fuel
       network_fuel;
+  BW.observe_handshake #log (DS.top_server_as_buffered d concrete_channel)
+    (SZ.v network_fuel) result.BW.handshake_status;
   with st1 buffered_after material_after network_out_after app_out_after.
     assert (
       Interrupted.after_write (result.BW.handshake_status <> BW.HandshakeTransportFailed)
