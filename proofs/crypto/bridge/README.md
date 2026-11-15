@@ -1041,6 +1041,13 @@ this delayed call, and `run_normalized` retains probability mass one across all
 fuel, readiness, signing, and transport outcomes. These are local conditional
 sampling results, not an assertion that the OS RNG obeys that law or that the
 whole endpoint observation distribution has been coupled.
+`ServerFlightReplay.recorded_sample` constructs the optional nonce witness from
+the actual ordered flight journal. A reached P-256 signing action has exactly
+one 32-byte event at the actual 4096-byte capacity; later flight phases cannot
+sign again. `ServerFlightSampling.recorded_journal` uses that witness to
+construct a staged observation with the actual bytes, count, and entropy suffix,
+without a supplied nonce or `prefix_inputs` premise. This is a pathwise receipt,
+not a proof that the recovered sample has an independent distribution.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

@@ -413,6 +413,64 @@ private let signed_tail_packets (signature:F.signature) (identity secret:B.bytes
        Write.prefix_packets_cons fin finished [] []);
     Write.prefix_packets_cons cv verify [fin] tail
 
+private let signing_nonce (identity secret:B.bytes)
+  (step:LT.step{C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+    LT.valid identity secret step /\ step.kind == ST.LocalSignCertificateVerify})
+  : GTot (sample:option S.nonce{
+      step.entropy == [{TLS13.Crypto.RandomTrace.width=32; TLS13.Crypto.RandomTrace.value=sample}]})
+=
+  let result = ID.indefinite_description_ghost (option SZ.t)
+    (fun result -> exists (output:B.bytes).
+      O.signing_execution identity secret (Auth.signing_input step.LT.before)
+        4096 output result step.LT.entropy) in
+  let output = ID.indefinite_description_ghost B.bytes
+    (fun output -> O.signing_execution identity secret (Auth.signing_input step.LT.before)
+      4096 output result step.LT.entropy) in
+  assert (P.execution identity secret (Auth.signing_input step.LT.before) 4096
+    (O.observed_signature output result) step.LT.entropy);
+  match step.LT.entropy with
+  | [event] -> event.TLS13.Crypto.RandomTrace.value
+  | _ -> None
+
+private let rec after_signing_inputs (position:phase{3 <= position}) (identity secret:B.bytes)
+  (before after:CS.connection_state) (steps:list LT.step) (sample:option S.nonce)
+  : Lemma
+      (requires at_phase position before /\ LT.follows identity secret before after steps /\
+        LT.ordered steps /\ position + L.length steps <= 5)
+      (ensures prefix_inputs sample steps)
+      (decreases steps)
+=
+  match steps with
+  | [] -> ()
+  | step::rest ->
+    next_kind position identity step;
+    match rest with
+    | [] -> ()
+    | _::_ ->
+      advance_phase position identity secret step;
+      after_signing_inputs (position+1) identity secret step.LT.after after rest sample
+
+let rec recorded_sample position identity secret before after steps =
+  match steps with
+  | [] -> None
+  | step::rest ->
+    next_kind position identity step;
+    if position = 2 then (
+      let sample = signing_nonce identity secret step in
+      (match rest with
+       | [] -> ()
+       | _::_ ->
+         advance_phase position identity secret step;
+         after_signing_inputs 3 identity secret step.LT.after after rest sample);
+      sample
+    ) else (
+      match rest with
+      | [] -> None
+      | _::_ ->
+        advance_phase position identity secret step;
+        recorded_sample (position+1) identity secret step.LT.after after rest
+    )
+
 let flight_prefix_packets chain identity secret signer hello sample epoch alg sequence traffic config
     before after steps =
   assert (Write.server_packets [] [])

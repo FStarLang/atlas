@@ -361,6 +361,15 @@ let rec prefix_inputs (sample:option S.nonce) (steps:list LT.step) : Tot prop =
       step.entropy == [{RT.width=32; RT.value=sample}]) /\
     prefix_inputs sample rest
 
+val recorded_sample (position:phase) (identity secret:B.bytes)
+  (before after:CS.connection_state)
+  (steps:list LT.step{
+        C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        at_phase position before /\ LT.follows identity secret before after steps /\
+        LT.ordered steps /\ position + L.length steps <= 5})
+  : GTot (sample:option S.nonce{prefix_inputs sample steps})
+      (decreases steps)
+
 val flight_prefix_packets (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
   (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)

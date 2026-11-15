@@ -128,6 +128,13 @@ let journal chain identity secret signer hello sample epoch alg sequence traffic
   | Stopped _ -> ()
   | Signing _ -> ()
 
+let recorded_journal chain identity secret signer hello epoch alg sequence traffic
+    config before after f fuel last write index initial steps =
+  let sample = Replay.recorded_sample 0 identity secret before after steps in
+  journal chain identity secret signer hello sample epoch alg sequence traffic
+    config before after steps f fuel last write index initial;
+  observed f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample
+
 let run_refines rng policy history f fuel write index initial hello traffic =
   match prepare f fuel write index initial hello traffic with
   | Stopped _ -> ()

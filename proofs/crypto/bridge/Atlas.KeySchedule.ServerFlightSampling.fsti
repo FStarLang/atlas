@@ -134,6 +134,31 @@ val journal (chain:Flight.chain) (identity secret:B.bytes)
          result.output.status == Replay.prefix_status fuel
            (L.length (Replay.commands chain signer 4096 sample alg sequence hello traffic)) steps))
 
+val recorded_journal (chain:Flight.chain) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config)
+  (before after:CS.connection_state)
+  (f:family{realizes chain signer alg sequence f})
+  (fuel:nat{fuel <= 5}) (last:Local.local_status)
+  (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
+  (steps:list LT.step{
+    C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+    Local.execution before after identity secret fuel last steps /\ Replay.at_phase 0 before /\
+    before.cs_model.model_config.config_server == Some config /\
+    config.server_certificate_chain == chain /\
+    before.cs_model.model_record.record_write == Records.traffic_state epoch alg sequence traffic /\
+    before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+      Some (CS.traffic_key_material_for_secret alg traffic) /\
+    before.cs_model.model_handshake.hs_transcript == hello /\
+    Write.server_policy write index initial steps})
+  : GTot (result:outcome{
+      E.to_bytes result.output.sent == LT.sent (E.to_bytes initial) steps /\
+      result.output.attempted == L.length steps /\
+      result.draws == LT.draws steps /\
+      (exists sample. result ==
+        observed f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample)})
+
 val run_refines (rng:Random.source) (policy:Random.failure_policy) (history:RT.trace)
   (f:family) (fuel:nat) (write:Write.writer) (index:nat)
   (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret)
