@@ -953,20 +953,29 @@ gate to derive the unique action at each flight phase; `advance_phase` proves
 progression after successful protocol actions, including the final
 `HsServerFinishedSent` control state. The composed packet proof derives all
 five action kinds from entry-phase metadata rather than assuming them.
-It still takes the three-/five-entry trace shape and successful send responses
-as premises; phase uniqueness for a recorded action does not establish that
+It still takes the three-/five-entry trace shape as a premise; phase
+uniqueness for a recorded action does not establish that
 an action occurs, or account for every earlier fuel/readiness exit.
 `flight_prefix_packets` removes the fixed trace-shape requirement for prefixes
 of up to five recorded actions, including an empty prefix, early short writes,
 and either signing outcome. It uses the actual linked journal and derives
-each reached phase; its `prefix_inputs` premise still requires successful send
-responses and identifies the nonce only if signing is reached.
+each reached phase; its `prefix_inputs` premise identifies the nonce only if
+signing is reached.
 `prefix_journal` composes this with the public callback realization and
 per-operation transport policy to prove exact fuel-bounded flight replay.
 Its stopping premise requires budget exhaustion, completion of the command
 list, or an actual failure. Arbitrary zero-step readiness/unsupported exits,
-the dispatcher's send-success/capacity guarantees, client processing, and
-the complete joint sampling law remain outside this theorem.
+client processing, and the complete joint sampling law remain outside this
+theorem.
+The actual dispatchers now prove `flight_send_result`: each ready flight send
+with its exact output capacity returns protocol success. This follows from
+the checked send implementations, not an assumed response. Buffered network
+calls retain the result; the automatic local helpers retain their actual
+exact-sized allocation in `LocalTrace.sized`. Consequently `flight_sent`
+derives send success from an actual valid journal entry, and the packet and
+prefix proofs no longer assume successful send responses. This says nothing
+about transport success: a short write still terminates the journal with its
+actual physical prefix. Signing RNG and signer failure remain separate.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

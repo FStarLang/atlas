@@ -138,6 +138,7 @@ private let response_for_event
   (sent,received)
 
 let extensions_step identity secret epoch alg sequence traffic step =
+  LT.flight_sent identity secret step;
   assert (Server.encrypted_extensions_produced step.LT.before step.LT.after
     step.LT.kind step.LT.response);
   let wire = ID.indefinite_description_ghost B.bytes
@@ -148,6 +149,7 @@ let extensions_step identity secret epoch alg sequence traffic step =
   Write.packet_matches epoch alg sequence traffic step (M.EncryptedExtensions []) sent received
 
 let certificate_step chain identity secret epoch alg sequence traffic config step =
+  LT.flight_sent identity secret step;
   assert (Server.certificate_produced step.LT.before step.LT.after step.LT.kind step.LT.response);
   let cert = Send.mk_cert_witness chain in
   let wire = ID.indefinite_description_ghost B.bytes
@@ -177,6 +179,7 @@ private let protected_continuity (before after:CS.connection_state) (message:M.h
       FStar.Tactics.smt ())
 
 let verify_step signature identity secret epoch alg sequence traffic step =
+  LT.flight_sent identity secret step;
   let (ev,sent,received) = local_response step in
   match ev with
   | CS.ConnNetworkEvent network ->
@@ -191,6 +194,7 @@ let verify_step signature identity secret epoch alg sequence traffic step =
   | _ -> ()
 
 let finished_step identity secret epoch alg sequence traffic step =
+  LT.flight_sent identity secret step;
   let (ev,sent,received) = local_response step in
   match ev with
   | CS.ConnNetworkEvent network ->

@@ -1920,6 +1920,25 @@ let certificate_produced (before after:CS.connection_state)
         after == CM.sent_certificate_state before
           (SS.mk_cert_witness config.CS.server_certificate_chain) wire)
 
+let exact_flight_capacity (before:CS.connection_state)
+  (kind:ST.local_event_kind) (capacity:nat) : prop =
+  match kind with
+  | ST.LocalSendEncryptedExtensions -> capacity == 28
+  | ST.LocalSendCertificate ->
+    (match before.CS.cs_model.CS.model_config.CS.config_server with
+     | None -> False
+     | Some config -> capacity == 35 + B.length config.CS.server_certificate_chain)
+  | ST.LocalSendCertificateVerify ->
+    (match before.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify with
+     | None -> False
+     | Some cv -> capacity == 30 + B.length (Sem.certificateVerify_signature_bytes cv))
+  | ST.LocalSendServerFinished -> capacity == 58
+  | _ -> False
+
+let flight_send_result (before:CS.connection_state) (kind:ST.local_event_kind)
+  (capacity:nat) (resp:ST.server_response) : prop =
+  exact_flight_capacity before kind capacity ==> resp.ST.status == ST.StepOk
+
 fn process_local_event
   (s:server)
   (kind:ST.local_event_kind)
@@ -1992,6 +2011,8 @@ fn process_local_event
                B.length app_out_bytes == SZ.v app_out_len /\
                encrypted_extensions_produced 'st0 st1 kind resp /\
                certificate_produced 'st0 st1 kind resp /\
+               (kind <> ST.LocalSendCertificate ==>
+                 flight_send_result 'st0 kind (SZ.v network_out_len) resp) /\
                ST.server_local_event_end_to_end_correct
                  'st0
                  st1
@@ -2121,6 +2142,7 @@ fn process_local_event_with_credentials_traced
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                flight_send_result 'st0 kind (SZ.v network_out_len) resp /\
                 (kind == ST.LocalSignCertificateVerify ==>
                   network_out_bytes == Ghost.reveal 'old_network_out /\
                   app_out_bytes == Ghost.reveal 'old_app_out) /\

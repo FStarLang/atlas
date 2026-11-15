@@ -208,6 +208,8 @@ ghost fn record_dispatch
       (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written)) **
     pure (ST.server_local_event_input_ready_with_credentials
       'before kind B.empty 'certificate_chain 'identity /\
+      S.flight_send_result 'before kind (B.length network) resp /\
+      (LT.flight_send kind ==> S.exact_flight_capacity 'before kind (B.length network)) /\
       ST.server_local_event_end_to_end_correct
       'before 'after resp kind B.empty network application /\
       SZ.v written <= SZ.v resp.ST.network_out_len /\
@@ -359,6 +361,7 @@ fn process_empty_local_event_exact_once
       B.length 'old_network_out == SZ.v network_out_len /\
       B.length 'old_app_out == SZ.v app_out_len /\
       SZ.v exact_network_out_len <= SZ.v network_out_len /\
+      S.exact_flight_capacity 'st0 kind (SZ.v exact_network_out_len) /\
       BN.local_event_ready
         'st0
         kind
@@ -506,6 +509,7 @@ fn process_empty_local_event_once
       B.length 'empty_payload_bytes == 0 /\
       B.length 'old_network_out == SZ.v network_out_len /\
       B.length 'old_app_out == SZ.v app_out_len /\
+      not (LT.flight_send kind) /\
       BN.local_event_ready
         'st0
         kind

@@ -2744,6 +2744,8 @@ fn process_local_event
                 B.length app_out_bytes == SZ.v app_out_len /\
                 encrypted_extensions_produced 'st0 st1 kind resp /\
                 certificate_produced 'st0 st1 kind resp /\
+                (kind <> ST.LocalSendCertificate ==>
+                  flight_send_result 'st0 kind (SZ.v network_out_len) resp) /\
                 ST.server_local_event_end_to_end_correct
                   'st0
                   st1
@@ -3373,6 +3375,7 @@ fn process_local_event_with_credentials_traced
         pts_to app_out app_out_bytes **
         pure (B.length network_out_bytes == SZ.v network_out_len /\
               B.length app_out_bytes == SZ.v app_out_len /\
+              flight_send_result 'st0 kind (SZ.v network_out_len) resp /\
               (kind == ST.LocalSignCertificateVerify ==>
                 network_out_bytes == Ghost.reveal 'old_network_out /\
                 app_out_bytes == Ghost.reveal 'old_app_out) /\

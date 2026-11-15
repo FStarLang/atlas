@@ -132,7 +132,7 @@ val extensions_step (identity secret:B.bytes) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\
-        step.kind == ST.LocalSendEncryptedExtensions /\ step.response.ST.status == ST.StepOk /\
+        step.kind == ST.LocalSendEncryptedExtensions /\
         step.before.cs_model.model_record.record_write ==
           Records.traffic_state epoch alg sequence traffic)
       (ensures Write.server_command
@@ -144,7 +144,7 @@ val certificate_step (chain:F.chain) (identity secret:B.bytes) (epoch:Record.epo
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\
-        step.kind == ST.LocalSendCertificate /\ step.response.ST.status == ST.StepOk /\
+        step.kind == ST.LocalSendCertificate /\
         step.before.cs_model.model_config.config_server == Some config /\
         config.server_certificate_chain == chain /\
         step.before.cs_model.model_record.record_write ==
@@ -158,7 +158,7 @@ val verify_step (signature:F.signature) (identity secret:B.bytes) (epoch:Record.
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\
-        step.kind == ST.LocalSendCertificateVerify /\ step.response.ST.status == ST.StepOk /\
+        step.kind == ST.LocalSendCertificateVerify /\
         step.before.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
         step.before.cs_model.model_handshake.hs_certificate_verify ==
           Some (F.certificate_verify signature) /\
@@ -174,7 +174,7 @@ val finished_step (identity secret:B.bytes) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\
-        step.kind == ST.LocalSendServerFinished /\ step.response.ST.status == ST.StepOk /\
+        step.kind == ST.LocalSendServerFinished /\
         step.before.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
         step.before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
           Some (CS.traffic_key_material_for_secret alg traffic) /\
@@ -259,8 +259,7 @@ val flight_packets (chain:F.chain) (identity secret:B.bytes)
          | None, [] -> True
          | Some _, [verify;finished] ->
            LT.valid identity secret verify /\ LT.valid identity secret finished /\
-           verify.LT.before == signing.after /\ finished.LT.before == verify.LT.after /\
-           verify.LT.response.ST.status == ST.StepOk /\ finished.LT.response.ST.status == ST.StepOk
+           verify.LT.before == signing.after /\ finished.LT.before == verify.LT.after
          | _, _ -> False))
       (ensures Write.server_packets (commands chain signer 4096 sample alg sequence hello traffic)
         (extensions::certificate::signing::rest))
@@ -269,9 +268,8 @@ let rec prefix_inputs (sample:option S.nonce) (steps:list LT.step) : Tot prop =
   match steps with
   | [] -> True
   | step::rest ->
-    (if step.kind = ST.LocalSignCertificateVerify
-     then step.entropy == [{RT.width=32; RT.value=sample}]
-     else step.response.ST.status == ST.StepOk) /\
+    (step.kind == ST.LocalSignCertificateVerify ==>
+      step.entropy == [{RT.width=32; RT.value=sample}]) /\
     prefix_inputs sample rest
 
 val flight_prefix_packets (chain:F.chain) (identity secret:B.bytes)

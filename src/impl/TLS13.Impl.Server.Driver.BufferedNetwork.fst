@@ -1110,6 +1110,7 @@ fn read
           pure (
             B.length network_out_bytes == SZ.v network_out_len /\
             B.length app_out_bytes == SZ.v app_out_len /\
+            S.flight_send_result 'st0 kind (SZ.v network_out_len) resp /\
             (kind == ST.LocalSignCertificateVerify ==>
               network_out_bytes == Ghost.reveal 'old_network_out /\
               app_out_bytes == Ghost.reveal 'old_app_out) /\
@@ -1274,6 +1275,7 @@ fn read
           pure (
             B.length network_out_bytes == SZ.v network_out_len /\
             B.length app_out_bytes == SZ.v app_out_len /\
+            S.flight_send_result 'st0 kind (SZ.v network_out_len) result.local_write_resp /\
             (kind == ST.LocalSignCertificateVerify ==>
               network_out_bytes == Ghost.reveal 'old_network_out /\
               app_out_bytes == Ghost.reveal 'old_app_out) /\
@@ -1572,6 +1574,7 @@ fn process_local_event_traced
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        S.flight_send_result 'st0 kind (SZ.v network_out_len) result.local_write_resp /\
         (kind == ST.LocalSignCertificateVerify ==>
           network_out_bytes == Ghost.reveal 'old_network_out /\
           app_out_bytes == Ghost.reveal 'old_app_out) /\

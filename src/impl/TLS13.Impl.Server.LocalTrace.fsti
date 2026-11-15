@@ -22,13 +22,23 @@ noeq type step = {
   written: SZ.t;
 }
 
+let flight_send (kind:ST.local_event_kind) : bool =
+  match kind with
+  | ST.LocalSendEncryptedExtensions | ST.LocalSendCertificate
+  | ST.LocalSendCertificateVerify | ST.LocalSendServerFinished -> true
+  | _ -> false
+
+let sized (s:step) : prop =
+  flight_send s.kind ==> S.exact_flight_capacity s.before s.kind (B.length s.network)
+
 let ready (identity:B.bytes) (s:step) : prop =
   exists (certificate_chain:B.bytes).
     ST.server_local_event_input_ready_with_credentials
       s.before s.kind B.empty certificate_chain identity
 
 let valid (identity secret:B.bytes) (s:step) : prop =
-  ready identity s /\
+  ready identity s /\ sized s /\
+  S.flight_send_result s.before s.kind (B.length s.network) s.response /\
   S.local_transition_draws s.before s.after identity secret s.kind s.response s.entropy /\
   ST.server_local_event_end_to_end_correct
     s.before s.after s.response s.kind B.empty s.network s.application /\
@@ -79,6 +89,11 @@ val single (identity secret:B.bytes) (s:step)
         (s.response.ST.status == ST.StepOk /\
          SZ.eq s.written s.response.ST.network_out_len ==> successful [s]) /\
         (complete [s] <==> SZ.eq s.written s.response.ST.network_out_len))
+
+val flight_sent (identity secret:B.bytes) (s:step)
+  : Lemma
+      (requires valid identity secret s /\ flight_send s.kind)
+      (ensures s.response.ST.status == ST.StepOk)
 
 val unsigned_step (identity secret:B.bytes) (s:step)
   : Lemma

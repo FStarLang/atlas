@@ -21,6 +21,8 @@ module Seq = FStar.Seq
 let single identity secret s =
   LP.append_l_nil s.entropy
 
+let flight_sent identity secret s = ()
+
 let unsigned_step identity secret s =
   SP.local s.before s.after s.response s.kind B.empty s.network s.application
 
