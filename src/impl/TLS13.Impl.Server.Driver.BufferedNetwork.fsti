@@ -8,6 +8,7 @@ open Pulse.Lib.Array.PtsTo
 module B = TLS13.Bytes
 module Bounds = TLS13.Impl.ConnectionState.Bounds
 module BS = Common.BufferedStream
+module BT = Common.BufferedTCP
 module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module CM = TLS13.Impl.ConnectionState.Model
 module CS = TLS13.Spec.StateMachine
@@ -120,6 +121,65 @@ let local_event_success_correct
          CryptoSpec.kex_shared g payload client_public == Some shared
        | None -> False)
     | None -> False)
+
+fn process_local_event_indexed
+  (#log:GR.ref RT.trace)
+  (#model:Ghost.erased BT.phys_buffer)
+  (#received:Ghost.erased B.bytes) (#committed:Ghost.erased B.bytes) (#sent:Ghost.erased B.bytes)
+  (d:DS.buffered_driver)
+  (kind:ST.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_indexed
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      local_event_ready 'st0 kind (Ghost.reveal 'payload_bytes)
+        (Ghost.reveal 'certificate_chain) (Ghost.reveal 'credential_identity))
+  returns result:local_write_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      S.traced_local_transition log 'history 'st0 st1 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) kind result.local_write_resp **
+      Interrupted.settled_indexed
+        (SZ.eq result.local_write_written result.local_write_resp.ST.network_out_len)
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+        (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed)
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.local_write_written)) **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      MR.snapshot d.DS.buffered_driver_tcp_history
+        (DS.server_driver_history (Ghost.reveal received)
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes result.local_write_written))) **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        (kind == ST.LocalSignCertificateVerify ==>
+          network_out_bytes == Ghost.reveal 'old_network_out /\
+          app_out_bytes == Ghost.reveal 'old_app_out) /\
+        ST.server_local_event_end_to_end_correct
+          'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes)
+          network_out_bytes app_out_bytes /\
+        local_event_success_correct
+          'st0 st1 result.local_write_resp kind (Ghost.reveal 'payload_bytes) /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+        SZ.v result.local_write_written <= SZ.v result.local_write_resp.ST.network_out_len)
 
 fn process_local_event_traced
   (#log:GR.ref RT.trace)

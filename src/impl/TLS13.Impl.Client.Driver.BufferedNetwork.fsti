@@ -7,6 +7,7 @@ open Pulse.Lib.Array.PtsTo
 
 module B = TLS13.Bytes
 module BS = Common.BufferedStream
+module BT = Common.BufferedTCP
 module CS = TLS13.Spec.StateMachine
 module CT = TLS13.Impl.Client.Types
 module D = TLS13.Impl.Client.Drain
@@ -30,6 +31,20 @@ let received_indexed (d:DS.top_buffered_driver) (st:CS.connection_state)
     DS.buffered_driver_indexed d.DS.top_buffered_driver_core st buffered buffered_len
       model received committed sent
 
+fn drain_pending_internal_indexed
+  (#model:Ghost.erased BT.phys_buffer)
+  (#received:Ghost.erased B.bytes) (#committed:Ghost.erased B.bytes) (#sent:Ghost.erased B.bytes)
+  (d:DS.top_buffered_driver)
+  requires
+    DS.buffered_driver_indexed d.DS.top_buffered_driver_core
+      'st0 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent)
+  returns _:unit
+  ensures
+    exists* st1.
+      DS.buffered_driver_indexed d.DS.top_buffered_driver_core
+        st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
+      pure (D.drained (Ghost.reveal 'st0) st1)
+
 fn drain_pending_internal
   (d:DS.top_buffered_driver)
   requires
@@ -39,6 +54,54 @@ fn drain_pending_internal
     exists* st1.
       DS.top_buffered_driver_exactly d st1 'buffered 'buffered_len **
       pure (D.drained (Ghost.reveal 'st0) st1)
+
+fn process_local_event_indexed
+  (#log:GR.ref RT.trace)
+  (#model:Ghost.erased BT.phys_buffer)
+  (#received:Ghost.erased B.bytes) (#committed:Ghost.erased B.bytes) (#sent:Ghost.erased B.bytes)
+  (d:DS.top_buffered_driver)
+  (kind:CT.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    DS.buffered_driver_indexed d.DS.top_buffered_driver_core
+      'st0 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
+    GR.pts_to log 'history **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
+  returns result:DS.local_write_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      Interrupted.settled_indexed
+        (SZ.eq result.DS.local_write_written result.DS.local_write_resp.CT.network_out_len)
+        d.DS.top_buffered_driver_core st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed)
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.DS.local_write_written)) **
+      HLocal.traced_local_event log 'history 'st0 st1 kind result.DS.local_write_resp **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      MR.snapshot d.DS.top_buffered_driver_core.DS.buffered_driver_tcp_history
+        (DS.wire_history (Ghost.reveal received)
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes result.DS.local_write_written))) **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        CT.local_event_end_to_end_correct 'st0 st1 result.DS.local_write_resp kind
+          (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
+        SZ.v result.DS.local_write_written <=
+          SZ.v result.DS.local_write_resp.CT.network_out_len)
 
 fn process_local_event_traced
   (#log:GR.ref RT.trace)

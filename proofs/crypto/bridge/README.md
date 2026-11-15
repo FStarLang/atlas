@@ -572,6 +572,15 @@ handshake journals store these completed-drive records unchanged. This retains
 the actual receipts, but does not yet prove that successive starting histories
 chain through the whole handshake or equal its final current receive history.
 Higher-level handshake calls still forget that ownership index.
+Both concrete `BufferedNetwork.process_local_event_indexed` implementations now
+preserve the caller's exact received history, physical pending buffer, and
+committed input while retaining the exact sent prefix, including short writes
+and protocol failures. Their existing traced APIs delegate to these indexed
+implementations before explicitly forgetting the extra indices. The client's
+`drain_pending_internal_indexed` likewise preserves all physical I/O indices
+while processing already-buffered handshake messages. These local preservation
+contracts are building blocks for chaining the read receipts, not a completed
+whole-handshake receive-continuity theorem.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

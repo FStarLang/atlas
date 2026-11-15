@@ -1079,45 +1079,29 @@ fn read
     Draining is application-invisible -- it neither reads nor writes the wire --
     so the buffered bytes, the TCP history and the wire-log witness all carry
     over unchanged. *)
-fn drain_pending_internal
+fn drain_pending_internal_indexed
+  (#model:Ghost.erased BT.phys_buffer)
+  (#received:Ghost.erased B.bytes) (#committed:Ghost.erased B.bytes) (#sent:Ghost.erased B.bytes)
   (d:top_buffered_driver)
   requires
-    top_buffered_driver_exactly d 'st0 'buffered 'buffered_len
+    buffered_driver_indexed d.top_buffered_driver_core
+      'st0 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent)
   returns _:unit
   ensures
     exists* st1.
-      top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+      buffered_driver_indexed d.top_buffered_driver_core
+        st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
       pure (D.drained (Ghost.reveal 'st0) st1)
 {
-  unfold (top_buffered_driver_exactly
-    d
-    'st0
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
-  unfold (buffered_driver_exactly
-    d.top_buffered_driver_core
-    'st0
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
-  with model received committed sent.
-    assert (buffered_driver_indexed
-      d.top_buffered_driver_core
-      'st0
-      (Ghost.reveal 'buffered)
-      (Ghost.reveal 'buffered_len)
-      model
-      received
-      committed
-      sent);
   unfold (buffered_driver_indexed
     d.top_buffered_driver_core
     'st0
     (Ghost.reveal 'buffered)
     (Ghost.reveal 'buffered_len)
-    model
-    received
-    committed
-    sent);
+    (Ghost.reveal model)
+    (Ghost.reveal received)
+    (Ghost.reveal committed)
+    (Ghost.reveal sent));
   unfold (buffered_driver_canonical_progress
     d.top_buffered_driver_core
     'st0);
@@ -1172,27 +1156,39 @@ fn drain_pending_internal
     st1
     (Ghost.reveal 'buffered)
     (Ghost.reveal 'buffered_len)
-    model
-    received
-    committed
-    sent);
-  fold (buffered_driver_exactly
-    d.top_buffered_driver_core
-    st1
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
-  fold (top_buffered_driver_exactly
-    d
-    st1
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
+    (Ghost.reveal model)
+    (Ghost.reveal received)
+    (Ghost.reveal committed)
+    (Ghost.reveal sent));
   ()
+}
+
+fn drain_pending_internal
+  (d:top_buffered_driver)
+  requires top_buffered_driver_exactly d 'st0 'buffered 'buffered_len
+  returns _:unit
+  ensures exists* st1.
+    top_buffered_driver_exactly d st1 'buffered 'buffered_len **
+    pure (D.drained (Ghost.reveal 'st0) st1)
+{
+  unfold (top_buffered_driver_exactly d 'st0 'buffered 'buffered_len);
+  unfold (buffered_driver_exactly
+    d.top_buffered_driver_core 'st0 'buffered 'buffered_len);
+  with model received committed sent. _;
+  drain_pending_internal_indexed
+    #(Ghost.hide model) #(Ghost.hide received) #(Ghost.hide committed) #(Ghost.hide sent) d;
+  with st1. _;
+  fold (buffered_driver_exactly
+    d.top_buffered_driver_core st1 'buffered 'buffered_len);
+  fold (top_buffered_driver_exactly d st1 'buffered 'buffered_len)
 }
 
 #push-options "--z3rlimit 10"
 
-fn process_local_event_traced
+fn process_local_event_indexed
   (#log:GR.ref RT.trace)
+  (#model:Ghost.erased BT.phys_buffer)
+  (#received:Ghost.erased B.bytes) (#committed:Ghost.erased B.bytes) (#sent:Ghost.erased B.bytes)
   (d:top_buffered_driver)
   (kind:CT.local_event_kind)
   (payload:array U8.t)
@@ -1202,7 +1198,8 @@ fn process_local_event_traced
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires
-    top_buffered_driver_exactly d 'st0 'buffered 'buffered_len **
+    buffered_driver_indexed d.top_buffered_driver_core
+      'st0 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
     GR.pts_to log 'history **
     pts_to payload 'payload_bytes **
     pts_to network_out 'old_network_out **
@@ -1214,10 +1211,10 @@ fn process_local_event_traced
       CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
   returns result:local_write_result
   ensures
-    exists* st1 network_out_bytes app_out_bytes received.
-      Interrupted.after_write_sent
+    exists* st1 network_out_bytes app_out_bytes.
+      Interrupted.settled_indexed
         (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len)
-        d st1 'buffered 'buffered_len
+        d.top_buffered_driver_core st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed)
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes result.DS.local_write_written)) **
       HLocal.traced_local_event log 'history 'st0 st1 kind result.local_write_resp **
@@ -1225,7 +1222,7 @@ fn process_local_event_traced
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
       MR.snapshot d.DS.top_buffered_driver_core.DS.buffered_driver_tcp_history
-        (DS.wire_history received
+        (DS.wire_history (Ghost.reveal received)
           (B.append 'st0.CS.cs_wire_log.CL.raw_sent
             (CPI.output_prefix network_out_bytes result.DS.local_write_written))) **
       pure (
@@ -1242,35 +1239,15 @@ fn process_local_event_traced
         SZ.v result.local_write_written <=
           SZ.v result.local_write_resp.CT.network_out_len)
 {
-  unfold (top_buffered_driver_exactly
-    d
-    'st0
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
-  unfold (buffered_driver_exactly
-    d.top_buffered_driver_core
-    'st0
-    (Ghost.reveal 'buffered)
-    (Ghost.reveal 'buffered_len));
-  with model received committed sent.
-    assert (buffered_driver_indexed
-      d.top_buffered_driver_core
-      'st0
-      (Ghost.reveal 'buffered)
-      (Ghost.reveal 'buffered_len)
-      model
-      received
-      committed
-      sent);
   unfold (buffered_driver_indexed
     d.top_buffered_driver_core
     'st0
     (Ghost.reveal 'buffered)
     (Ghost.reveal 'buffered_len)
-    model
-    received
-    committed
-    sent);
+    (Ghost.reveal model)
+    (Ghost.reveal received)
+    (Ghost.reveal committed)
+    (Ghost.reveal sent));
   unfold (buffered_driver_canonical_progress
     d.top_buffered_driver_core
     'st0);
@@ -1342,17 +1319,17 @@ fn process_local_event_traced
       resp.CT.network_out_len;
   tcp_history_note_write
     d.top_buffered_driver_core.buffered_driver_tcp_history
-    (Ghost.hide received)
-    (Ghost.hide sent)
+    received
+    sent
     (Ghost.hide
       (if SZ.v written <= B.length network_out_bytes
        then Seq.slice network_out_bytes 0 (SZ.v written)
        else B.empty));
   assert (pure (SZ.v written <= B.length network_out_bytes));
-  Seq.lemma_len_append sent (Seq.slice network_out_bytes 0 (SZ.v written));
+  Seq.lemma_len_append (Ghost.reveal sent) (Seq.slice network_out_bytes 0 (SZ.v written));
   Seq.lemma_len_slice network_out_bytes 0 (SZ.v written);
-  assert (pure (Seq.equal sent 'st0.CS.cs_wire_log.CL.raw_sent));
-  Seq.lemma_eq_elim sent 'st0.CS.cs_wire_log.CL.raw_sent;
+  assert (pure (Seq.equal (Ghost.reveal sent) 'st0.CS.cs_wire_log.CL.raw_sent));
+  Seq.lemma_eq_elim (Ghost.reveal sent) 'st0.CS.cs_wire_log.CL.raw_sent;
   assert (pure (Seq.equal
     st1.CS.cs_wire_log.CL.raw_sent
     (B.append
@@ -1372,16 +1349,16 @@ fn process_local_event_traced
     (Ghost.reveal 'payload_bytes)
     network_out_bytes
     app_out_bytes
-    received
-    sent
-    committed
+    (Ghost.reveal received)
+    (Ghost.reveal sent)
+    (Ghost.reveal committed)
     (Ghost.reveal 'buffered)
     (Ghost.reveal 'buffered_len);
   assert (pure (client_driver_wire_logs_match_witness
     st1
-    received
+    (Ghost.reveal received)
     st1.CS.cs_wire_log.CL.raw_sent
-    committed
+    (Ghost.reveal committed)
     (Ghost.reveal 'buffered)
     (Ghost.reveal 'buffered_len)));
   CP.lemma_client_local_progress
@@ -1402,40 +1379,98 @@ fn process_local_event_traced
     d.top_buffered_driver_core
     st1);
   rewrite (BT.is_buffered d.top_buffered_driver_core.buffered_driver_channel
-    model received committed
-    (B.append sent
+    (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed)
+    (B.append (Ghost.reveal sent)
       (if SZ.v written <= B.length network_out_bytes
        then Seq.slice network_out_bytes 0 (SZ.v written)
        else B.empty)))
     as (BT.is_buffered d.top_buffered_driver_core.buffered_driver_channel
-      model received committed (Seq.append sent (CPI.output_prefix network_out_bytes written)));
+      (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Seq.append (Ghost.reveal sent) (CPI.output_prefix network_out_bytes written)));
   rewrite (MR.pts_to d.top_buffered_driver_core.buffered_driver_tcp_history #1.0R
-    (wire_history received (B.append sent
+    (wire_history (Ghost.reveal received) (B.append (Ghost.reveal sent)
       (if SZ.v written <= B.length network_out_bytes
        then Seq.slice network_out_bytes 0 (SZ.v written)
        else B.empty))))
     as (MR.pts_to d.top_buffered_driver_core.buffered_driver_tcp_history #1.0R
-      (wire_history received (Seq.append sent (CPI.output_prefix network_out_bytes written))));
+      (wire_history (Ghost.reveal received) (Seq.append (Ghost.reveal sent) (CPI.output_prefix network_out_bytes written))));
   MR.take_snapshot d.top_buffered_driver_core.buffered_driver_tcp_history
-    (wire_history received (Seq.append sent (CPI.output_prefix network_out_bytes written)));
+    (wire_history (Ghost.reveal received) (Seq.append (Ghost.reveal sent) (CPI.output_prefix network_out_bytes written)));
   rewrite (MR.snapshot d.top_buffered_driver_core.buffered_driver_tcp_history
-    (wire_history received (Seq.append sent (CPI.output_prefix network_out_bytes written))))
+    (wire_history (Ghost.reveal received) (Seq.append (Ghost.reveal sent) (CPI.output_prefix network_out_bytes written))))
     as (MR.snapshot d.top_buffered_driver_core.buffered_driver_tcp_history
-      (wire_history received
+      (wire_history (Ghost.reveal received)
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes written))));
   Interrupted.finish_write d.top_buffered_driver_core written resp.CT.network_out_len
     'buffered 'buffered_len;
-  Interrupted.package_write_sent d (SZ.eq written resp.CT.network_out_len);
-  rewrite (Interrupted.after_write_sent (SZ.eq written resp.CT.network_out_len)
-    d st1 'buffered 'buffered_len (Seq.append sent (CPI.output_prefix network_out_bytes written)))
-    as (Interrupted.after_write_sent (SZ.eq written resp.CT.network_out_len)
-      d st1 'buffered 'buffered_len
+  rewrite (Interrupted.settled_indexed (SZ.eq written resp.CT.network_out_len)
+    d.top_buffered_driver_core st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed)
+    (Seq.append (Ghost.reveal sent) (CPI.output_prefix network_out_bytes written)))
+    as (Interrupted.settled_indexed (SZ.eq written resp.CT.network_out_len)
+      d.top_buffered_driver_core st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed)
       (B.append 'st0.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network_out_bytes written)));
   ({
     local_write_resp = resp;
     local_write_written = written;
   })
+}
+
+fn process_local_event_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.top_buffered_driver)
+  (kind:CT.local_event_kind)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    DS.top_buffered_driver_exactly d 'st0 'buffered 'buffered_len **
+    GR.pts_to log 'history **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      CT.local_input_wf 'st0 kind (Ghost.reveal 'payload_bytes))
+  returns result:DS.local_write_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes received.
+      Interrupted.after_write_sent
+        (SZ.eq result.DS.local_write_written result.DS.local_write_resp.CT.network_out_len)
+        d st1 'buffered 'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.DS.local_write_written)) **
+      HLocal.traced_local_event log 'history 'st0 st1 kind result.DS.local_write_resp **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      MR.snapshot d.DS.top_buffered_driver_core.DS.buffered_driver_tcp_history
+        (DS.wire_history received
+          (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix network_out_bytes result.DS.local_write_written))) **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        CT.local_event_end_to_end_correct 'st0 st1 result.DS.local_write_resp kind
+          (Ghost.reveal 'payload_bytes) network_out_bytes app_out_bytes /\
+        SZ.v result.DS.local_write_written <=
+          SZ.v result.DS.local_write_resp.CT.network_out_len)
+{
+  unfold (DS.top_buffered_driver_exactly d 'st0 'buffered 'buffered_len);
+  unfold (DS.buffered_driver_exactly
+    d.top_buffered_driver_core 'st0 'buffered 'buffered_len);
+  with model received committed sent. _;
+  let result = process_local_event_indexed #log
+    #(Ghost.hide model) #(Ghost.hide received) #(Ghost.hide committed) #(Ghost.hide sent)
+    d kind payload payload_len network_out network_out_len app_out app_out_len;
+  with st1 network_out_bytes app_out_bytes. _;
+  Interrupted.package_write_sent d
+    (SZ.eq result.local_write_written result.local_write_resp.CT.network_out_len);
+  result
 }
 
 fn process_local_event
