@@ -65,6 +65,15 @@ val lemma_kex_shared_call_success
                C.kex_shared g sk pk == Some (Some?.v (C.kex_shared g sk pk)) /\
                Some?.v (C.kex_shared g sk pk) == shared)
 
+noextract
+val lemma_kex_shared_call_x25519 (sk pk shared:B.bytes) (ok:bool)
+  : Lemma
+      (requires kex_shared_call C.KexX25519 sk pk shared ok)
+      (ensures B.length shared == 32 /\
+        (match C.x25519_shared sk pk with
+         | None -> not ok
+         | Some value -> ok /\ value == shared))
+
 (** ECDH against a peer share held in the uniform 65-byte buffer.  The logical
     share is the group's [kex_public_len]-byte prefix, recovered through the
     explicit group tag. *)

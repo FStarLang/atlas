@@ -6,6 +6,8 @@ module Reach = TLS13.Spec.StateMachine.Reachability
 module CH = TLS13.Wire.Generated.ClientHello
 module SH = TLS13.Wire.Generated.ServerHello
 module X = Atlas.KeySchedule.X25519
+module KEX = TLS13.KEX
+module B = TLS13.Bytes
 
 let client_snapshot (st:CS.connection_state) (start:CS.handshake_start)
   (ch:CH.clientHello) (sh:SH.serverHello) (sk:C.x25519_private) (shared:C.secret) : prop =
@@ -63,3 +65,12 @@ val matched (f:X.functions{X.realizes f}) (client server:CS.connection_state)
         (X.evaluate f (client_seed,server_seed)).client_shared == Some client_shared /\
         (X.evaluate f (client_seed,server_seed)).server_shared == Some server_shared /\
         client_shared == server_shared)
+
+val honest_call (f:X.functions{X.realizes f}) (own peer:C.x25519_private)
+  (output:B.bytes) (ok:bool)
+  : Lemma
+      (requires KEX.kex_shared_call C.KexX25519 own (f.public peer) output ok)
+      (ensures ok /\ B.length output == 32 /\
+        (match f.shared own (f.public peer) with
+         | None -> False
+         | Some shared -> shared == output))

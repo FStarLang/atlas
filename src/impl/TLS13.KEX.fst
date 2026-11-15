@@ -36,6 +36,9 @@ let lemma_kex_shared_call_success g sk pk shared ok =
   | C.KexX25519 -> Crypto.lemma_x25519_shared_call_success sk pk shared ok
   | C.KexP256 -> Crypto.lemma_p256_shared_call_success sk pk shared ok
 
+let lemma_kex_shared_call_x25519 sk pk shared ok =
+  Crypto.lemma_x25519_shared_call_result sk pk shared ok
+
 (** At the full buffer width the padding is empty, so a P-256 share is stored
     verbatim and can be handed to the binding as-is. *)
 let lemma_unpad_share_p256 (pk:B.bytes)

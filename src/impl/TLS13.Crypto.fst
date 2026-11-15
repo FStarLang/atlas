@@ -479,6 +479,8 @@ let x25519_shared_call sk pk shared ok =
 
 let lemma_x25519_shared_call_success sk pk shared ok = ()
 
+let lemma_x25519_shared_call_result sk pk shared ok = ()
+
 fn x25519_shared_runtime (sk: array U8.t) (pk: array U8.t) (out: array U8.t)
   requires pts_to sk 'sk_bytes **
            pts_to pk 'pk_bytes **

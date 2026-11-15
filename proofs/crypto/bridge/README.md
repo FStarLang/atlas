@@ -259,6 +259,15 @@ succeed, without conditioning the seed distribution. Arbitrary peer inputs
 can still reject. The finite realization is proof-only, like the primitive
 realization.
 
+`SelectedX25519.honest_call` also connects honest-peer acceptance to the
+actual runtime KEX receipt: its returned flag is true and its output is the
+same shared secret as the exchange evaluator. The new Crypto/KEX result
+lemmas expose both outcomes of the existing binding contract, rather than
+requiring a successful flag up front. This holds for every pair of 32-byte
+private seeds, including all-zero raw seeds; it adds no seed-rejection bad
+event or conditioning. It does not eliminate RNG, readiness, transport, or
+public ServerHello-sentinel failures in the surrounding endpoint.
+
 `EntropyPartition.server_material` factors a uniform 128-byte draw into the
 server random `[0,32)`, selected private seed `[32,64)`, and remaining material
 `[64,128)`, preserving arbitrary joint observations of all three. Its

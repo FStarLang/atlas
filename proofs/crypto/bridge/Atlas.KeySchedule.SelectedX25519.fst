@@ -6,6 +6,7 @@ module Corr = TLS13.Spec.StateMachine.Correspondence
 module Lem = TLS13.ConnectionState.Lemmas
 module Seq = FStar.Seq
 module X = Atlas.KeySchedule.X25519
+module KEX = TLS13.KEX
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -31,3 +32,7 @@ let matched f client_state server_state start selection ch sh client_seed server
   server server_state selection ch sh server_seed server_public
     (C.x25519_public_from_private client_seed) server_shared;
   X.agrees f client_seed server_seed
+
+let honest_call f own peer output ok =
+  X.accepts f own peer;
+  KEX.lemma_kex_shared_call_x25519 own (f.X.public peer) output ok

@@ -164,6 +164,15 @@ val lemma_x25519_shared_call_success:
              C.x25519_shared sk pk == Some (Some?.v (C.x25519_shared sk pk)) /\
              Some?.v (C.x25519_shared sk pk) == shared)
 
+noextract
+val lemma_x25519_shared_call_result (sk pk shared:B.bytes) (ok:bool)
+  : Lemma
+      (requires x25519_shared_call sk pk shared ok)
+      (ensures B.length shared == 32 /\
+        (match C.x25519_shared sk pk with
+         | None -> not ok
+         | Some value -> ok /\ value == shared))
+
 fn x25519_shared_runtime (sk: array U8.t) (pk: array U8.t) (out: array U8.t)
   requires pts_to sk 'sk_bytes **
            pts_to pk 'pk_bytes **
