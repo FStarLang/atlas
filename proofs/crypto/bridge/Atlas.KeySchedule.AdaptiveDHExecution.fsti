@@ -39,6 +39,15 @@ let evaluate (p:P.primitives) (f:X.functions) (d:A.driver)
   (d.observe x y hello fin m.client_handshake m.server_handshake m.client_application m.server_application,
    Plan.finish p (DHExecution.combined f client server) (Schedule.witnesses r m))
 
+val generate (p:P.primitives) (parse:Check.transcript) (f:X.functions) (s:B.state)
+  (continue:nat -> A.code) (test:E.result (bool & B.state) -> Tot real)
+  : Lemma
+      (D.expect (E.run (O.Call (Core.Generate DH.group_id) continue)
+        (Plan.checked_handler p parse (DH.completion f)) s) test ==
+       D.expect (Entropy.sample 32) (fun seed ->
+         D.expect (E.run (continue (DH.encode (f.public seed)))
+           (Plan.checked_handler p parse (DH.completion f)) (DHExecution.written f seed s)) test))
+
 val run (p:P.primitives) (parse:Check.transcript) (f:X.functions{X.realizes f}) (d:A.driver)
   (test:E.result (bool & B.state) -> Tot FStar.Real.real)
   : Lemma

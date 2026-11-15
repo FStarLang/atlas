@@ -875,6 +875,13 @@ store, and `constructed` proves frontend compatibility in both cases.
 The program has at most 16 queries and inherits the existing conditional
 cryptographic bound. This is still an oracle-program theorem: the supplied
 observers have not yet been connected to all actual network/failure paths.
+`AdaptiveFlightExecution.run` now includes the two actual model DH-generation
+steps and collision-safe combination. Its independent-seed distribution
+retains both signing outcomes, and `security` transfers the bound to that
+distribution. `pair_constructed` discharges compatibility for the concrete
+hello/Finished frontend for every generated pair. This extends the earlier
+independent-seed theorem to failed signing; it does not identify that
+distribution with the actual endpoints' joint entropy and I/O law.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
