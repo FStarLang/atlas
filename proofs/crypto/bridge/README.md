@@ -215,6 +215,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerHello` | Atlas's actual send-path witness and resulting stored ServerHello have the no-PSK/SHA-256/X25519 profile and parse back correctly, under the existing sentinel/size/suite guards. |
 | `Atlas.KeySchedule.ClientHello` | Reconstructs the actual canonical ClientHello from public auxiliary fields and a supplied X25519 share, without retaining selected private material. Proves producer equality, the selected share, the wire-size bound, and unconditional parseback of the constructed message. |
 | `Atlas.KeySchedule.Hellos` | Constructs a total adaptive-game hello callback from explicit public inputs and the two DH handles. Proves exact serialization, a uniform size bound, and checked mode/share compatibility through arbitrary bounded suffixes. |
+| `Atlas.KeySchedule.AdaptiveFrontend` | Combines the concrete hello callback, a bounded public flight callback, and the exact Finished builder. Proves checked compatibility for every replacement handshake output, discharging the independent-seed model's callback-compatibility premise. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -831,6 +832,16 @@ prefix. `Hellos.compatible` discharges the checked frontend's mode/share
 conditions through any suffix within the parser's bound. These are callback
 and serialization theorems, not yet a whole-endpoint controller or probability
 correspondence.
+`AdaptiveFrontend.driver` composes the hello callback with a bounded flight
+callback and the total Finished realization. `compatible_output` proves the
+checked transcript conditions for every 256-bit server-handshake output,
+including ideal replacements, with a parser bound of `16798 + flight_limit`.
+`compatible` then establishes `AdaptiveDHExecution.compatible` rather than
+leaving that condition as an assumption for this frontend. The flight callback
+and final observer are still supplied: their construction from the actual
+bounded endpoints, including signing, networking, failures, and all dependent
+record observations, remains unfinished. The supported public-input guards
+also do not condition away exceptional RNG outcomes in a whole-run theorem.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
