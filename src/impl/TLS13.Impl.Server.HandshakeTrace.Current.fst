@@ -152,3 +152,25 @@ ghost fn widen
   with steps. _;
   close d #steps #before #after #identity #secret #draws large transport new_continuing;
 }
+
+ghost fn observe
+  (d:DS.buffered_driver) (#before:CS.connection_state) (#after:CS.connection_state)
+  (#identity:B.bytes) (#secret:B.bytes) (#draws:RT.trace)
+  (budget:nat) (transport all_continuing:bool)
+  requires outputs d before after 'certificate_chain identity secret 'buffered 'buffered_len
+    budget transport all_continuing draws
+  ensures I.after_write (not transport) d after 'certificate_chain identity 'buffered 'buffered_len **
+    O.outputs d.DS.buffered_driver_tcp_history before after identity secret
+      budget transport all_continuing draws
+{
+  unfold (outputs d before after 'certificate_chain identity secret 'buffered 'buffered_len
+    budget transport all_continuing draws);
+  with steps. _;
+  I.observe_sent d (not transport);
+  FStar.Classical.exists_intro
+    (fun (events:list HT.step) ->
+      O.execution before after identity secret budget transport all_continuing draws events /\
+      HT.sent before.CS.cs_wire_log.CL.raw_sent steps == HT.sent before.CS.cs_wire_log.CL.raw_sent events) steps;
+  fold (O.outputs d.DS.buffered_driver_tcp_history before after identity secret
+    budget transport all_continuing draws);
+}

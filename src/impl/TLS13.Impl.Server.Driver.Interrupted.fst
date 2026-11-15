@@ -138,6 +138,72 @@ ensures after_write complete d 'st 'certificate_chain 'credential_identity
 }
 
 ghost
+fn snapshot_indexed (d:DS.buffered_driver) (complete:bool)
+  (#model:BT.phys_buffer) (#received:B.bytes) (#committed:B.bytes)
+requires settled_indexed complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len model received committed 'sent
+ensures settled_indexed complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len model received committed 'sent **
+  MR.snapshot d.DS.buffered_driver_tcp_history (DS.server_driver_history received 'sent)
+{
+  if complete {
+    rewrite (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent)
+      as (settled_indexed true d 'st 'certificate_chain 'credential_identity
+        'buffered 'buffered_len model received committed 'sent);
+    unfold (settled_indexed true d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    unfold (DS.buffered_driver_indexed d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    MR.take_snapshot d.DS.buffered_driver_tcp_history
+      (DS.server_driver_history received 'sent);
+    fold (DS.buffered_driver_indexed d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    fold (settled_indexed true d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    rewrite (settled_indexed true d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent)
+      as (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+        'buffered 'buffered_len model received committed 'sent);
+  } else {
+    rewrite (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent)
+      as (settled_indexed false d 'st 'certificate_chain 'credential_identity
+        'buffered 'buffered_len model received committed 'sent);
+    unfold (settled_indexed false d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    unfold (indexed d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    MR.take_snapshot d.DS.buffered_driver_tcp_history
+      (DS.server_driver_history received 'sent);
+    fold (indexed d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    fold (settled_indexed false d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent);
+    rewrite (settled_indexed false d 'st 'certificate_chain 'credential_identity
+      'buffered 'buffered_len model received committed 'sent)
+      as (settled_indexed complete d 'st 'certificate_chain 'credential_identity
+        'buffered 'buffered_len model received committed 'sent);
+  }
+}
+
+ghost
+fn observe_sent (d:DS.buffered_driver) (complete:bool)
+requires after_write_sent complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'sent
+ensures after_write complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len **
+  (exists* received. MR.snapshot d.DS.buffered_driver_tcp_history
+    (DS.server_driver_history received 'sent))
+{
+  unfold (after_write_sent complete d 'st 'certificate_chain 'credential_identity
+    'buffered 'buffered_len 'sent);
+  with model received committed. _;
+  snapshot_indexed d complete #model #received #committed;
+  package_write d complete;
+}
+
+ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
   (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires

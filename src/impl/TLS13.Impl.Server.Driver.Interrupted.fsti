@@ -156,6 +156,15 @@ ensures after_write complete d 'st 'certificate_chain 'credential_identity
   'buffered 'buffered_len
 
 ghost
+fn observe_sent (d:DS.buffered_driver) (complete:bool)
+requires after_write_sent complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len 'sent
+ensures after_write complete d 'st 'certificate_chain 'credential_identity
+  'buffered 'buffered_len **
+  (exists* received. MR.snapshot d.DS.buffered_driver_tcp_history
+    (DS.server_driver_history received 'sent))
+
+ghost
 fn finish_write (d:DS.buffered_driver) (written requested:SZ.t)
   (buffered:Ghost.erased B.bytes) (buffered_len:Ghost.erased SZ.t)
 requires

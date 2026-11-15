@@ -74,7 +74,9 @@ current history reference by that exact returned-count prefix.
 `Server.HandshakeTrace.Current` provides joint execution/ownership journals,
 with verified empty, single-step, complete-prefix resume, concatenation, and
 widening operations. They retain credential ownership and the same entropy
-suffix. The server local-action callers currently use an explicit forgetful
+suffix. Conversion to the snapshot API takes a fresh snapshot from current
+indexed ownership; it never treats an older snapshot as current equality.
+The server local-action callers currently use an explicit forgetful
 adapter; propagating this joint index through the server workflow remains open.
 Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection

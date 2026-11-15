@@ -81,3 +81,13 @@ ghost fn widen
     pure (small <= large /\ (new_continuing ==> old_continuing))
   ensures outputs d before after 'certificate_chain identity secret 'buffered 'buffered_len
     large transport new_continuing draws
+
+ghost fn observe
+  (d:DS.buffered_driver) (#before:CS.connection_state) (#after:CS.connection_state)
+  (#identity:B.bytes) (#secret:B.bytes) (#draws:RT.trace)
+  (budget:nat) (transport all_continuing:bool)
+  requires outputs d before after 'certificate_chain identity secret 'buffered 'buffered_len
+    budget transport all_continuing draws
+  ensures I.after_write (not transport) d after 'certificate_chain identity 'buffered 'buffered_len **
+    O.outputs d.DS.buffered_driver_tcp_history before after identity secret
+      budget transport all_continuing draws
