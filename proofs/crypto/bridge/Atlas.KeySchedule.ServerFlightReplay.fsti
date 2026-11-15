@@ -17,6 +17,7 @@ module T = TLS13.Types
 module Record = TLS13.Record.Spec
 module Records = Atlas.KeySchedule.Records
 module CS = TLS13.Spec.StateMachine
+module W = TLS13.Wire.Spec
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -66,6 +67,16 @@ val bounded (f:builder) (write:Write.writer) (index:nat)
   (initial hello:TLS.Types.bytes) (traffic:TLS.Secrets.secret)
   : Lemma ((run f write index initial hello traffic).Write.attempted <= 5)
 
+let retained (before after:CS.connection_state) : prop =
+  after.cs_model.model_config == before.cs_model.model_config /\
+  after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys
+
+let transferred (before after:CS.connection_state) (message:M.handshake_msg) : GTot prop =
+  retained before after /\
+  after.cs_model.model_record.record_write == Record.next_seq before.cs_model.model_record.record_write /\
+  after.cs_model.model_handshake.hs_transcript ==
+    B.append before.cs_model.model_handshake.hs_transcript (W.serialize_handshake message)
+
 val signing_step (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
   (hello:B.bytes) (sample:option S.nonce) (step:LT.step)
@@ -77,11 +88,15 @@ val signing_step (chain:F.chain) (identity secret:B.bytes)
       (ensures Write.server_command
         {Write.wire=[]; Write.successful=Some? (F.signing_result chain signer 4096 sample hello)}
         step /\
+        retained step.before step.after /\
+        step.after.cs_model.model_record.record_write == step.before.cs_model.model_record.record_write /\
+        step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
         (match F.signing_result chain signer 4096 sample hello with
          | None -> True
          | Some signature ->
            step.after.cs_model.model_handshake.hs_certificate_verify ==
-             Some (F.certificate_verify signature)))
+             Some (F.certificate_verify signature) /\
+           step.after.cs_model.model_control == step.before.cs_model.model_control))
 
 val extensions_step (identity secret:B.bytes) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (step:LT.step)
@@ -91,7 +106,9 @@ val extensions_step (identity secret:B.bytes) (epoch:Record.epoch)
         step.before.cs_model.model_record.record_write ==
           Records.traffic_state epoch alg sequence traffic)
       (ensures Write.server_command
-        (Write.packet_command alg sequence traffic (M.EncryptedExtensions [])) step)
+        (Write.packet_command alg sequence traffic (M.EncryptedExtensions [])) step /\
+        transferred step.before step.after (M.EncryptedExtensions []) /\
+        step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent)
 
 val certificate_step (chain:F.chain) (identity secret:B.bytes) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config) (step:LT.step)
@@ -103,7 +120,9 @@ val certificate_step (chain:F.chain) (identity secret:B.bytes) (epoch:Record.epo
         step.before.cs_model.model_record.record_write ==
           Records.traffic_state epoch alg sequence traffic)
       (ensures Write.server_command
-        (Write.packet_command alg sequence traffic (M.Certificate (Send.mk_cert_witness chain))) step)
+        (Write.packet_command alg sequence traffic (M.Certificate (Send.mk_cert_witness chain))) step /\
+        transferred step.before step.after (M.Certificate (Send.mk_cert_witness chain)) /\
+        step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent)
 
 val verify_step (signature:F.signature) (identity secret:B.bytes) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (step:LT.step)
@@ -117,7 +136,9 @@ val verify_step (signature:F.signature) (identity secret:B.bytes) (epoch:Record.
           Records.traffic_state epoch alg sequence traffic)
       (ensures Write.server_command
         (Write.packet_command alg sequence traffic
-          (M.CertificateVerify (F.certificate_verify signature))) step)
+          (M.CertificateVerify (F.certificate_verify signature))) step /\
+        transferred step.before step.after (M.CertificateVerify (F.certificate_verify signature)) /\
+        step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent)
 
 val finished_step (identity secret:B.bytes) (epoch:Record.epoch)
   (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (step:LT.step)
@@ -132,4 +153,78 @@ val finished_step (identity secret:B.bytes) (epoch:Record.epoch)
       (ensures Write.server_command
         (Write.packet_command alg sequence traffic
           (M.Finished (K.finished_verify_data traffic
-            (C.sha256 step.before.cs_model.model_handshake.hs_transcript)))) step)
+            (C.sha256 step.before.cs_model.model_handshake.hs_transcript)))) step /\
+        transferred step.before step.after
+          (M.Finished (K.finished_verify_data traffic
+            (C.sha256 step.before.cs_model.model_handshake.hs_transcript))) /\
+        step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent)
+
+val signing_prefix (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config)
+  (extensions certificate signing:LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.valid identity secret extensions /\ LT.valid identity secret certificate /\
+        LT.valid identity secret signing /\ LT.ordered [extensions;certificate;signing] /\
+        extensions.kind == ST.LocalSendEncryptedExtensions /\
+        certificate.kind == ST.LocalSendCertificate /\ signing.kind == ST.LocalSignCertificateVerify /\
+        certificate.before == extensions.after /\ signing.before == certificate.after /\
+        extensions.before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == chain /\
+        extensions.before.cs_model.model_record.record_write ==
+          Records.traffic_state epoch alg sequence traffic /\
+        extensions.before.cs_model.model_handshake.hs_transcript == hello /\
+        signing.entropy == [{RT.width=32; RT.value=sample}])
+      (ensures
+        Write.server_command (Write.packet_command alg sequence traffic (M.EncryptedExtensions []))
+          extensions /\
+        Write.server_command
+          (Write.packet_command alg (sequence+1) traffic (M.Certificate (Send.mk_cert_witness chain)))
+          certificate /\
+        Write.server_command
+          {Write.wire=[]; Write.successful=Some? (F.signing_result chain signer 4096 sample hello)}
+          signing /\
+        retained extensions.before signing.after /\
+        signing.after.cs_model.model_record.record_write ==
+          Records.traffic_state epoch alg (sequence+2) traffic /\
+        signing.after.cs_model.model_handshake.hs_transcript == B.append hello (F.unsigned chain) /\
+        (match F.signing_result chain signer 4096 sample hello with
+         | None -> True
+         | Some signature ->
+           signing.after.cs_model.model_handshake.hs_certificate_verify ==
+             Some (F.certificate_verify signature) /\
+           signing.after.cs_model.model_control ==
+             CS.ControlHandshaking CS.HsServerEncryptedFlightSent))
+
+val flight_packets (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config)
+  (extensions certificate signing:LT.step) (rest:list LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.valid identity secret extensions /\ LT.valid identity secret certificate /\
+        LT.valid identity secret signing /\ LT.ordered [extensions;certificate;signing] /\
+        extensions.kind == ST.LocalSendEncryptedExtensions /\
+        certificate.kind == ST.LocalSendCertificate /\ signing.kind == ST.LocalSignCertificateVerify /\
+        certificate.before == extensions.after /\ signing.before == certificate.after /\
+        extensions.before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == chain /\
+        extensions.before.cs_model.model_record.record_write ==
+          Records.traffic_state epoch alg sequence traffic /\
+        extensions.before.cs_model.model_handshake.hs_transcript == hello /\
+        extensions.before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+          Some (CS.traffic_key_material_for_secret alg traffic) /\
+        signing.entropy == [{RT.width=32; RT.value=sample}] /\
+        (match F.signing_result chain signer 4096 sample hello, rest with
+         | None, [] -> True
+         | Some _, [verify;finished] ->
+           LT.valid identity secret verify /\ LT.valid identity secret finished /\
+           verify.LT.before == signing.after /\ finished.LT.before == verify.LT.after /\
+           verify.LT.kind == ST.LocalSendCertificateVerify /\ finished.LT.kind == ST.LocalSendServerFinished /\
+           verify.LT.response.ST.status == ST.StepOk /\ finished.LT.response.ST.status == ST.StepOk
+         | _, _ -> False))
+      (ensures Write.server_packets (commands chain signer 4096 sample alg sequence hello traffic)
+        (extensions::certificate::signing::rest))

@@ -62,6 +62,29 @@ let server_command (command:command) (step:LT.step) : prop =
     S.slice step.network 0 (SZ.v step.response.ST.network_out_len) /\
   command.successful == (step.response.ST.status = ST.StepOk)
 
+let rec server_packets (commands:list command) (steps:list LT.step)
+  : Tot prop (decreases steps) =
+  match commands, steps with
+  | [], [] -> True
+  | command::tail, step::rest -> server_command command step /\ server_packets tail rest
+  | _, _ -> False
+
+val packets_cons (head:command) (step:LT.step) (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_command head step /\ server_packets commands steps)
+      (ensures server_packets (head::commands) (step::steps))
+
+let rec server_policy (write:writer) (index:nat) (initial:TLS.Types.bytes) (steps:list LT.step)
+  : Tot prop (decreases steps) =
+  match steps with
+  | [] -> True
+  | step::rest ->
+    SZ.v step.LT.written ==
+      write index initial (E.from_bytes (ST.response_network_out step.LT.response step.LT.network)) /\
+    server_policy write (index+1)
+      (E.from_bytes (B.append (E.to_bytes initial)
+        (CPI.output_prefix step.LT.network step.LT.written))) rest
+
 // Local obligations, not a hypothesis equating whole executions.
 let rec server_commands (write:writer) (index:nat) (initial:TLS.Types.bytes)
   (commands:list command) (steps:list LT.step) : Tot prop (decreases steps) =
@@ -77,6 +100,14 @@ let rec server_commands (write:writer) (index:nat) (initial:TLS.Types.bytes)
          (CPI.output_prefix step.LT.network step.LT.written))) tail rest
      else rest == [])
   | _, _ -> False
+
+val couple (write:writer) (index:nat) (initial:TLS.Types.bytes)
+  (commands:list command) (steps:list LT.step)
+  : Lemma
+      (requires server_packets commands steps /\ server_policy write index initial steps /\
+        LT.ordered steps)
+      (ensures server_commands write index initial commands steps)
+      (decreases steps)
 
 val server_journal (write:writer) (index:nat) (initial:TLS.Types.bytes)
   (commands:list command) (steps:list LT.step)

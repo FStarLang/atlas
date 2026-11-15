@@ -21,6 +21,21 @@ let rec bounded write index initial commands =
     if observed.R.complete && command.successful then
       bounded write (index+1) (extend initial observed.R.sent) rest
 
+let packets_cons head step commands steps = ()
+
+let rec couple write index initial commands steps =
+  match commands, steps with
+  | [], [] -> ()
+  | command::tail, step::rest ->
+    E.bytes_roundtrip command.wire;
+    assert (E.from_bytes (ST.response_network_out step.LT.response step.LT.network) == command.wire);
+    if step.LT.response.ST.status = ST.StepOk &&
+        SZ.eq step.LT.written step.LT.response.ST.network_out_len then
+      couple write (index+1)
+        (E.from_bytes (B.append (E.to_bytes initial)
+          (CPI.output_prefix step.LT.network step.LT.written))) tail rest
+  | _, _ -> ()
+
 let rec server_journal write index initial commands steps =
   match steps, commands with
   | [], [] -> ()

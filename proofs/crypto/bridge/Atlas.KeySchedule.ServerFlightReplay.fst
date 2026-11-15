@@ -26,6 +26,7 @@ module K = TLS13.Keys
 module H = TLS13.Handshake.Spec
 module Sem = TLS13.Wire.Semantics
 module Seq = FStar.Seq
+module W = TLS13.Wire.Spec
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -141,6 +142,25 @@ let certificate_step chain identity secret epoch alg sequence traffic config ste
   let (sent,received) = response_for_event step expected in
   Write.packet_matches epoch alg sequence traffic step (M.Certificate cert) sent received
 
+private let protected_continuity (before after:CS.connection_state) (message:M.handshake_msg)
+  : Lemma
+      (requires (M.CertificateVerify? message \/ M.Finished? message) /\
+        before.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
+        CS.step_handshake_message before.cs_model CL.Sent message == Some after.cs_model)
+      (ensures transferred before after message /\
+        after.cs_model.model_control ==
+          CS.ControlHandshaking
+            (if M.Finished? message then CS.HsServerFinishedSent else CS.HsServerEncryptedFlightSent))
+=
+  assert (transferred before after message /\
+    after.cs_model.model_control ==
+      CS.ControlHandshaking
+        (if M.Finished? message then CS.HsServerFinishedSent else CS.HsServerEncryptedFlightSent))
+  by (FStar.Tactics.norm [delta_only [
+        `%transferred; `%retained; `%CS.step_handshake_message; `%CS.with_handshake_stage;
+        `%CS.append_handshake_to_transcript; `%TLS13.Transcript.append]; iota; zeta];
+      FStar.Tactics.smt ())
+
 let verify_step signature identity secret epoch alg sequence traffic step =
   let (ev,sent,received) = local_response step in
   match ev with
@@ -150,6 +170,7 @@ let verify_step signature identity secret epoch alg sequence traffic step =
        assert (CS.legal_handshake_message step.LT.before.CS.cs_model CL.Sent
          (M.CertificateVerify actual));
        assert (actual == F.certificate_verify signature);
+       protected_continuity step.LT.before step.LT.after (M.CertificateVerify actual);
        Write.packet_matches epoch alg sequence traffic step (M.CertificateVerify actual) sent received
      | _ -> ())
   | _ -> ()
@@ -164,6 +185,47 @@ let finished_step identity secret epoch alg sequence traffic step =
        let digest = C.sha256 step.LT.before.CS.cs_model.CS.model_handshake.CS.hs_transcript in
        assert (H.verify_finished traffic digest actual);
        Seq.lemma_eq_elim (Sem.finished_verify_data actual) (K.finished_verify_data traffic digest);
+       protected_continuity step.LT.before step.LT.after (M.Finished actual);
        Write.packet_matches epoch alg sequence traffic step (M.Finished actual) sent received
      | _ -> ())
   | _ -> ()
+
+let signing_prefix chain identity secret signer hello sample epoch alg sequence traffic config
+    extensions certificate signing =
+  assert (LT.ordered [certificate;signing]);
+  extensions_step identity secret epoch alg sequence traffic extensions;
+  certificate_step chain identity secret epoch alg (sequence+1) traffic config certificate;
+  Seq.append_assoc hello (W.serialize_handshake (M.EncryptedExtensions []))
+    (W.serialize_handshake (M.Certificate (Send.mk_cert_witness chain)));
+  signing_step chain identity secret signer hello sample signing
+
+let flight_packets chain identity secret signer hello sample epoch alg sequence traffic config
+    extensions certificate signing rest =
+  signing_prefix chain identity secret signer hello sample epoch alg sequence traffic config
+    extensions certificate signing;
+  let ee = Write.packet_command alg sequence traffic (M.EncryptedExtensions []) in
+  let cert = Write.packet_command alg (sequence+1) traffic (M.Certificate (Send.mk_cert_witness chain)) in
+  match F.signing_result chain signer 4096 sample hello, rest with
+  | None, [] ->
+    let sign = {Write.wire=[]; Write.successful=false} in
+    Write.packets_cons sign signing [] [];
+    Write.packets_cons cert certificate [sign] [signing];
+    Write.packets_cons ee extensions [cert;sign] [certificate;signing]
+  | Some signature, [verify;finished] ->
+    verify_step signature identity secret epoch alg (sequence+2) traffic verify;
+    Seq.append_assoc hello (F.unsigned chain)
+      (W.serialize_handshake (M.CertificateVerify (F.certificate_verify signature)));
+    assert (finished.LT.before.CS.cs_model.CS.model_handshake.CS.hs_transcript ==
+      B.append hello (F.suffix chain signature));
+    finished_step identity secret epoch alg (sequence+3) traffic finished;
+    let sign = {Write.wire=[]; Write.successful=true} in
+    let cv = Write.packet_command alg (sequence+2) traffic
+      (M.CertificateVerify (F.certificate_verify signature)) in
+    let fin = Write.packet_command alg (sequence+3) traffic
+      (M.Finished (K.finished_verify_data traffic (C.sha256 (B.append hello (F.suffix chain signature))))) in
+    Write.packets_cons fin finished [] [];
+    Write.packets_cons cv verify [fin] [finished];
+    Write.packets_cons sign signing [cv;fin] [verify;finished];
+    Write.packets_cons cert certificate [sign;cv;fin] [signing;verify;finished];
+    Write.packets_cons ee extensions [cert;sign;cv;fin] [certificate;signing;verify;finished]
+  | _, _ -> ()

@@ -933,6 +933,20 @@ and installed handshake secret. Thus all five command kinds have adapters
 from actual local receipts, not assumptions about their serialized outputs.
 The remaining composition must establish the phase ordering, evolving traffic
 state, and causal transport policy across the complete endpoints.
+The step adapters now preserve the configuration and handshake-key slots,
+advance the write sequence only for record sends, and establish the exact
+transcript append. Signing preserves the sequence and transcript on either
+outcome. `signing_prefix` composes the two unsigned sends with the actual
+signing receipt from a single entry state; `flight_packets` additionally
+composes the three-action signing-failure case or the five-action signed
+flight. It still takes the corresponding action shape and successful send
+responses as premises; it does not derive automatic phase selection or
+handle every earlier fuel/readiness exit.
+`WriteReplay.server_packets` separates these content proofs from the
+per-operation public transport-policy relation. `couple` combines both with
+the actual journal's ordering to establish the replay obligations used by
+`server_journal`; bounded counts alone do not prove that transport-policy
+relation.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
