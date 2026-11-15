@@ -214,6 +214,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.Checkpoints` | Accepted ClientHello parsing and supported ServerHello mode/share give serialization parseback; both actual `TH_SH`/`TH_SF` checkpoints preserve that hello prefix. The bounded parser then satisfies the checked schedule's mode/share compatibility conditions. |
 | `Atlas.KeySchedule.ServerHello` | Atlas's actual send-path witness and resulting stored ServerHello have the no-PSK/SHA-256/X25519 profile and parse back correctly, under the existing sentinel/size/suite guards. |
 | `Atlas.KeySchedule.ClientHello` | Reconstructs the actual canonical ClientHello from public auxiliary fields and a supplied X25519 share, without retaining selected private material. Proves producer equality, the selected share, the wire-size bound, and unconditional parseback of the constructed message. |
+| `Atlas.KeySchedule.Hellos` | Constructs a total adaptive-game hello callback from explicit public inputs and the two DH handles. Proves exact serialization, a uniform size bound, and checked mode/share compatibility through arbitrary bounded suffixes. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -821,6 +822,15 @@ the client random, selected X25519 seed, and P-256 seed come from three distinct
 32-byte RNG calls; the optional hybrid seed comes from a subsequent call.
 These source facts do not themselves establish independence: that still
 depends on the explicit per-call law and its composition.
+`Hellos.concrete` turns these two actual constructors into a total mathematical
+callback using the existing finite realization machinery. Its only selected
+exchange inputs are the two public share handles; it echoes the client's
+actual session ID. `ServerHello.length` proves the exact `90 + |session_id|`
+serialized size, giving a uniform 16762-byte bound for the complete hello
+prefix. `Hellos.compatible` discharges the checked frontend's mode/share
+conditions through any suffix within the parser's bound. These are callback
+and serialization theorems, not yet a whole-endpoint controller or probability
+correspondence.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.

@@ -61,6 +61,7 @@ let profile (ch:CH.clientHello) (key:C.x25519_public) : GTot prop =
 val constructed (input:public_inputs) (key:C.x25519_public)
   : Lemma
       (ensures CS.client_hello_matches_start (skeleton input key) (message input key) /\
+        (message input key).CH.legacy_session_id == input.random /\
         profile (message input key) key)
 
 val actual (start:CS.handshake_start{CM.valid_start start})

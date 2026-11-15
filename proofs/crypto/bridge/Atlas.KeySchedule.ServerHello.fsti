@@ -33,6 +33,12 @@ val constructed (random:C.secret) (key:C.x25519_public) (session:B.bytes) (suite
       (requires inputs random session suite)
       (ensures profile (message random key session suite) key)
 
+val length (random:C.secret) (key:C.x25519_public) (session:B.bytes) (suite:Suite.cipherSuite)
+  : Lemma
+      (requires inputs random session suite)
+      (ensures B.length (TLS13.Wire.Spec.serialize_handshake
+        (M.ServerHello (message random key session suite))) == 90 + B.length session)
+
 val sent_state (before after:CS.connection_state)
   (random:C.secret) (key:C.x25519_public) (session:B.bytes) (suite:Suite.cipherSuite) (raw:B.bytes)
   : Lemma
