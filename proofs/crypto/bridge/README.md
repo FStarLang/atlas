@@ -558,8 +558,15 @@ live/terminal ownership's received history; the journal length plus unused
 read fuel equals the supplied fuel. Processing rejection now preserves the
 input received history, just like the live processing cases. The original
 scheduler delegates to this implementation and explicitly forgets the read
-journal. Retaining these read journals in the TLS `completed_drive` results
-and composing them through the endpoint handshakes remains to be done.
+journal. Both concrete `Client.Driver.BufferedNetwork.drive_traced` and
+`Server.Driver.BufferedNetwork.drive_traced` now retain this journal alongside
+their actual `completed_drive` result and `received_indexed` ownership, including
+rejection and exhaustion. Their compatibility wrappers share the actual
+implementation and explicitly discard only the extra ghost indices and logs.
+The client also reuses the scheduler's public `forget_read_journal` adapter for
+its older opaque intermediate result. Higher-level handshake calls still use
+the compatibility APIs; composing the exact read journals through those
+handshakes remains to be done.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

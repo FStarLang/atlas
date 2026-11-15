@@ -21,6 +21,14 @@ module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 module CL = TLS13.ConnectionLog
 module CPI = Common.ProtocolImplementation
 module MR = Pulse.Lib.MonotonicGhostRef
+module List = FStar.List.Tot
+
+noextract
+let received_indexed (d:DS.top_buffered_driver) (st:CS.connection_state)
+  (buffered:B.bytes) (buffered_len:SZ.t) (received:B.bytes) : slprop =
+  exists* model committed sent.
+    DS.buffered_driver_indexed d.DS.top_buffered_driver_core st buffered buffered_len
+      model received committed sent
 
 fn drain_pending_internal
   (d:DS.top_buffered_driver)
@@ -240,6 +248,35 @@ let lemma_completed_drive_reject_app_out_zero
   match result.completed_drive_outcome with
   | BS.DriveReject _ _ _ -> ()
   | _ -> ()
+
+inline_for_extraction
+fn drive_traced
+  (#read_log:GR.ref (list B.bytes))
+  (d:DS.top_buffered_driver)
+  (network_out:array U8.t) (network_out_capacity:SZ.t)
+  (app_out:array U8.t) (app_out_capacity:SZ.t)
+  (buffered_len fuel:SZ.t)
+  requires
+    GR.pts_to read_log 'read_history **
+    received_indexed d 'st0 'buffered buffered_len 'received **
+    pts_to network_out 'old_network_out ** pts_to app_out 'old_app_out **
+    pure (B.length 'old_network_out == SZ.v network_out_capacity /\
+      B.length 'old_app_out == SZ.v app_out_capacity /\
+      TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
+  returns result:completed_drive
+  ensures exists* (chunks:list B.bytes) st1 buffered_after network_out_bytes app_out_bytes.
+    GR.pts_to read_log (List.append 'read_history chunks) **
+    received_indexed d st1 buffered_after result.completed_drive_pending_len
+      (BS.received_after 'received chunks) **
+    pts_to network_out network_out_bytes ** pts_to app_out app_out_bytes **
+    pure (
+      List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
+      B.length buffered_after == SZ.v result.completed_drive_pending_len /\
+      B.length network_out_bytes == SZ.v network_out_capacity /\
+      B.length app_out_bytes == SZ.v app_out_capacity /\
+      st1.CS.cs_model.CS.model_config == 'st0.CS.cs_model.CS.model_config /\
+      (CT.client_end_to_end_invariant 'st0 ==> CT.client_end_to_end_invariant st1) /\
+      completed_drive_correct 'st0 st1 'old_network_out network_out_bytes 'old_app_out app_out_bytes result)
 
 inline_for_extraction
 fn drive

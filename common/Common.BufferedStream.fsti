@@ -395,6 +395,17 @@ fn drive_until_conclusive_traced
   ensures traced_drive_post ep e (Ghost.reveal st) (Ghost.reveal received)
     log 'history (SZ.v fuel) outcome
 
+ghost fn forget_read_journal
+  (#log:GR.ref (list TCP.bytes))
+  (#endpoint #state #output #error #result:Type0)
+  (ep:buffered_stream_endpoint endpoint state output error result)
+  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#history:list TCP.bytes)
+  (fuel:nat) (outcome:drive_outcome output error result)
+  requires traced_drive_post ep e st initial log history fuel outcome
+  ensures drive_post ep e st outcome **
+    (exists* chunks. GR.pts_to log (L.append history chunks)) **
+    pure (SZ.v (drive_fuel_left outcome) <= fuel)
+
 inline_for_extraction noextract
 fn drive_until_conclusive
   (#endpoint #state #output #error #result:Type0)

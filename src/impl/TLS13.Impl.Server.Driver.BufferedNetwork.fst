@@ -1659,6 +1659,34 @@ let make_endpoint_state
     endpoint_app_out = app_out;
   }
 
+ghost fn index_received (d:DS.buffered_driver)
+  requires DS.buffered_driver_exactly d 'st 'certificate_chain 'identity 'buffered 'buffered_len
+  ensures exists* received.
+    received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len received
+{
+  unfold (DS.buffered_driver_exactly d 'st 'certificate_chain 'identity 'buffered 'buffered_len);
+  with model received committed sent. _;
+  fold (received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len received);
+}
+
+ghost fn forget_received (d:DS.buffered_driver)
+  requires received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len 'received
+  ensures DS.buffered_driver_exactly d 'st 'certificate_chain 'identity 'buffered 'buffered_len
+{
+  unfold (received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len 'received);
+  with model committed sent. _;
+  fold (DS.buffered_driver_exactly d 'st 'certificate_chain 'identity 'buffered 'buffered_len);
+}
+
+ghost fn reindex_received (d:DS.buffered_driver) (#received:B.bytes)
+  requires received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len 'old **
+    pure ('old == received)
+  ensures received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len received
+{
+  rewrite (received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len 'old)
+    as (received_indexed d 'st 'certificate_chain 'identity 'buffered 'buffered_len received);
+}
+
 inline_for_extraction
 fn finish_owns
   (e:endpoint)
@@ -1686,13 +1714,14 @@ fn finish_owns
       e.endpoint_app_out_buffer == app_out)
   returns pending_len:SZ.t
   ensures
-    DS.buffered_driver_exactly
+    received_indexed
       d
       (Ghost.reveal st).endpoint_connection
       (Ghost.reveal certificate_chain)
       (Ghost.reveal credential_identity)
       (BT.pending (Ghost.reveal model))
-      pending_len **
+      pending_len
+      (Ghost.reveal received) **
     pts_to
       network_out
       (Ghost.reveal st).endpoint_network_out **
@@ -1755,29 +1784,32 @@ fn finish_owns
     (Ghost.reveal received)
     (Ghost.reveal committed)
     sent);
-  fold (DS.buffered_driver_exactly
+  fold (received_indexed
     e.endpoint_driver
     (Ghost.reveal st).endpoint_connection
     (Ghost.reveal e.endpoint_certificate_chain)
     (Ghost.reveal e.endpoint_credential_identity)
     (BT.pending (Ghost.reveal model))
-    pending_len);
+    pending_len
+    (Ghost.reveal received));
   rewrite
-    (DS.buffered_driver_exactly
+    (received_indexed
       e.endpoint_driver
       (Ghost.reveal st).endpoint_connection
       (Ghost.reveal e.endpoint_certificate_chain)
       (Ghost.reveal e.endpoint_credential_identity)
       (BT.pending (Ghost.reveal model))
-      pending_len)
+      pending_len
+      (Ghost.reveal received))
     as
-    (DS.buffered_driver_exactly
+    (received_indexed
       d
       (Ghost.reveal st).endpoint_connection
       (Ghost.reveal certificate_chain)
       (Ghost.reveal credential_identity)
       (BT.pending (Ghost.reveal model))
-      pending_len);
+      pending_len
+      (Ghost.reveal received));
   rewrite
     (pts_to
       e.endpoint_network_out_buffer
@@ -1793,9 +1825,10 @@ fn finish_owns
   pending_len
 }
 
-#push-options "--z3rlimit 400"
+#push-options "--z3rlimit 10"
 inline_for_extraction
-fn drive
+fn drive_traced
+  (#read_log:GR.ref (list B.bytes))
   (d:DS.buffered_driver)
   (network_out:array U8.t)
   (network_out_capacity:SZ.t)
@@ -1804,13 +1837,14 @@ fn drive
   (buffered_len:SZ.t)
   (fuel:SZ.t)
   requires
-    DS.buffered_driver_exactly
+    GR.pts_to read_log 'read_history **
+    received_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      buffered_len **
+      buffered_len 'received **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
     pure (
@@ -1819,17 +1853,19 @@ fn drive
       TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
   returns result:completed_drive
   ensures
-    exists* st1 buffered_after network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+    exists* (chunks:list B.bytes) st1 buffered_after network_out_bytes app_out_bytes.
+      GR.pts_to read_log (List.append 'read_history chunks) **
+      received_indexed
         d
         st1
         'certificate_chain
         'credential_identity
         buffered_after
-        result.completed_drive_pending_len **
+        result.completed_drive_pending_len (BS.received_after 'received chunks) **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
       pure (
+        List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\
         B.length network_out_bytes == SZ.v network_out_capacity /\
         B.length app_out_bytes == SZ.v app_out_capacity /\
@@ -1859,14 +1895,14 @@ fn drive
       app_out_capacity;
   let st : Ghost.erased endpoint_state =
     Ghost.hide (make_endpoint_state 'st0 'old_network_out 'old_app_out);
-  unfold (DS.buffered_driver_exactly
+  unfold (received_indexed
     d
     'st0
     'certificate_chain
     'credential_identity
     'buffered
-    buffered_len);
-  with model received committed sent.
+    buffered_len 'received);
+  with model committed sent.
     assert (DS.buffered_driver_indexed
       d
       'st0
@@ -1875,7 +1911,7 @@ fn drive
       'buffered
       buffered_len
       model
-      received
+      'received
       committed
       sent);
   unfold (DS.buffered_driver_indexed
@@ -1886,7 +1922,7 @@ fn drive
     'buffered
     buffered_len
     model
-    received
+    'received
     committed
     sent);
   assert (pure ((Ghost.reveal st).endpoint_connection == 'st0));
@@ -1899,7 +1935,7 @@ fn drive
     (BT.pending model)
     buffered_len
     model
-    received
+    'received
     committed
     sent);
   assert (pure (e.endpoint_driver == d));
@@ -1918,7 +1954,7 @@ fn drive
       (BT.pending model)
       buffered_len
       model
-      received
+      'received
       committed
       sent)
     as
@@ -1930,7 +1966,7 @@ fn drive
       (BT.pending model)
       buffered_len
       model
-      received
+      'received
       committed
       sent);
   rewrite
@@ -1945,33 +1981,41 @@ fn drive
     (pts_to
       e.endpoint_app_out_buffer
       (Ghost.reveal st).endpoint_app_out);
-  fold (owns e (Ghost.reveal st) received committed model);
+  fold (owns e (Ghost.reveal st) 'received committed model);
   rewrite
-    (owns e (Ghost.reveal st) received committed model)
+    (owns e (Ghost.reveal st) 'received committed model)
     as
     (server_endpoint.BS.bse_owns
       e
       (Ghost.reveal st)
-      received
+      'received
       committed
       model);
   let outcome =
-    BS.drive_until_conclusive
+    BS.drive_until_conclusive_traced #read_log
       server_endpoint
       e
       st
-      (Ghost.hide received)
+      'received
       (Ghost.hide committed)
       (Ghost.hide model)
       fuel;
-  unfold (BS.drive_post
+  unfold (BS.traced_drive_post
     server_endpoint
     e
     (Ghost.reveal st)
+    'received read_log 'read_history (SZ.v fuel)
     outcome);
+  with chunks. _;
+  introduce exists* current_received.
+    BS.drive_post_received server_endpoint e (Ghost.reveal st) current_received outcome **
+    pure (current_received == BS.received_after 'received chunks)
+    with (BS.received_after 'received chunks);
+  with received'. _;
+  unfold (BS.drive_post_received server_endpoint e (Ghost.reveal st) received' outcome);
   match outcome {
     BS.DriveExhausted -> {
-      with st1 received' committed' model'.
+      with st1 committed' model'.
         assert (
           server_endpoint.BS.bse_owns
             e st1 received' committed' model' **
@@ -1984,13 +2028,14 @@ fn drive
       let pending_len =
         finish_owns
           e d 'certificate_chain 'credential_identity network_out app_out;
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveProgress network consumed fuel_left -> {
-      with st1 received' committed' model'.
+      with st1 committed' model'.
         assert (
           server_endpoint.BS.bse_owns
             e st1 received' committed' model' **
@@ -2012,13 +2057,14 @@ fn drive
       let pending_len =
         finish_owns
           e d 'certificate_chain 'credential_identity network_out app_out;
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveYield network consumed output fuel_left -> {
-      with st1 received' committed' model'.
+      with st1 committed' model'.
         assert (
           server_endpoint.BS.bse_owns
             e st1 received' committed' model' **
@@ -2041,13 +2087,14 @@ fn drive
       let pending_len =
         finish_owns
           e d 'certificate_chain 'credential_identity network_out app_out;
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveReject network error fuel_left -> {
-      with st1 received'.
+      with st1.
         assert (
           server_endpoint.BS.bse_terminal
             e st1 received' **
@@ -2072,13 +2119,14 @@ fn drive
       let pending_len =
         finish_owns
           e d 'certificate_chain 'credential_identity network_out app_out;
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveBufferFull network fuel_left -> {
-      with st1 received'.
+      with st1.
         assert (
           server_endpoint.BS.bse_buffer_full
             e st1 received' **
@@ -2103,6 +2151,7 @@ fn drive
       let pending_len =
         finish_owns
           e d 'certificate_chain 'credential_identity network_out app_out;
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
@@ -2111,3 +2160,39 @@ fn drive
   }
 }
 #pop-options
+
+inline_for_extraction
+fn drive
+  (d:DS.buffered_driver)
+  (network_out:array U8.t) (network_out_capacity:SZ.t)
+  (app_out:array U8.t) (app_out_capacity:SZ.t)
+  (buffered_len fuel:SZ.t)
+  requires DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered buffered_len **
+    pts_to network_out 'old_network_out ** pts_to app_out 'old_app_out **
+    pure (B.length 'old_network_out == SZ.v network_out_capacity /\
+      B.length 'old_app_out == SZ.v app_out_capacity /\
+      TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
+  returns result:completed_drive
+  ensures exists* st1 buffered_after network_out_bytes app_out_bytes.
+    DS.buffered_driver_exactly d st1 'certificate_chain 'credential_identity
+      buffered_after result.completed_drive_pending_len **
+    pts_to network_out network_out_bytes ** pts_to app_out app_out_bytes **
+    pure (
+      B.length buffered_after == SZ.v result.completed_drive_pending_len /\
+      B.length network_out_bytes == SZ.v network_out_capacity /\
+      B.length app_out_bytes == SZ.v app_out_capacity /\
+      st1.CS.cs_model.CS.model_config == 'st0.CS.cs_model.CS.model_config /\
+      st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+        'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+      Sig.same 'st0 st1 /\ ST.server_end_to_end_invariant st1 /\
+      completed_drive_correct 'st0 st1 'old_network_out network_out_bytes 'old_app_out app_out_bytes result)
+{
+  let read_log = GR.alloc #(list B.bytes) [];
+  index_received d;
+  let result = drive_traced #read_log d network_out network_out_capacity
+    app_out app_out_capacity buffered_len fuel;
+  forget_received d;
+  GR.free read_log;
+  return result;
+}

@@ -29,6 +29,14 @@ module W = TLS13.Wire.Spec
 module CL = TLS13.ConnectionLog
 module CPI = Common.ProtocolImplementation
 module MR = Pulse.Lib.MonotonicGhostRef
+module List = FStar.List.Tot
+
+noextract
+let received_indexed (d:DS.buffered_driver) (st:CS.connection_state)
+  (certificate_chain identity buffered:B.bytes) (buffered_len:SZ.t) (received:B.bytes) : slprop =
+  exists* model committed sent.
+    DS.buffered_driver_indexed d st certificate_chain identity buffered buffered_len
+      model received committed sent
 
 noeq type network_read_result = {
   network_read_len: SZ.t;
@@ -289,6 +297,37 @@ let completed_drive_correct
   | BS.DriveProgress _ _ _
   | BS.DriveBufferFull _ _ ->
     False
+
+inline_for_extraction
+fn drive_traced
+  (#read_log:GR.ref (list B.bytes))
+  (d:DS.buffered_driver)
+  (network_out:array U8.t) (network_out_capacity:SZ.t)
+  (app_out:array U8.t) (app_out_capacity:SZ.t)
+  (buffered_len fuel:SZ.t)
+  requires
+    GR.pts_to read_log 'read_history **
+    received_indexed d 'st0 'certificate_chain 'credential_identity 'buffered buffered_len 'received **
+    pts_to network_out 'old_network_out ** pts_to app_out 'old_app_out **
+    pure (B.length 'old_network_out == SZ.v network_out_capacity /\
+      B.length 'old_app_out == SZ.v app_out_capacity /\
+      TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
+  returns result:completed_drive
+  ensures exists* (chunks:list B.bytes) st1 buffered_after network_out_bytes app_out_bytes.
+    GR.pts_to read_log (List.append 'read_history chunks) **
+    received_indexed d st1 'certificate_chain 'credential_identity buffered_after
+      result.completed_drive_pending_len (BS.received_after 'received chunks) **
+    pts_to network_out network_out_bytes ** pts_to app_out app_out_bytes **
+    pure (
+      List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
+      B.length buffered_after == SZ.v result.completed_drive_pending_len /\
+      B.length network_out_bytes == SZ.v network_out_capacity /\
+      B.length app_out_bytes == SZ.v app_out_capacity /\
+      st1.CS.cs_model.CS.model_config == 'st0.CS.cs_model.CS.model_config /\
+      st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+        'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+      Sig.same 'st0 st1 /\ ST.server_end_to_end_invariant st1 /\
+      completed_drive_correct 'st0 st1 'old_network_out network_out_bytes 'old_app_out app_out_bytes result)
 
 inline_for_extraction
 fn drive

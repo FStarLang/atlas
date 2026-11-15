@@ -28,6 +28,7 @@ module DS = TLS13.Impl.Client.Driver.State
 module HLocal = TLS13.Impl.Handle.Local
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
+module List = FStar.List.Tot
 module NetworkOutput = TLS13.Impl.Client.Driver.NetworkOutput
 module Interrupted = TLS13.Impl.Client.Driver.Interrupted
 module CPI = Common.ProtocolImplementation
@@ -1565,9 +1566,50 @@ let public_drive_post
       initial_app_out)
     outcome
 
-#push-options "--z3rlimit 400"
+noextract
+let public_drive_post_traced
+  (d:top_buffered_driver) (network_out:array U8.t) (network_out_capacity:SZ.t)
+  (app_out:array U8.t) (app_out_capacity:SZ.t)
+  (initial_state:CS.connection_state) (initial_network_out initial_app_out received:B.bytes)
+  (read_log:GR.ref (list B.bytes)) (read_history:list B.bytes) (fuel:nat)
+  (outcome:BS.drive_outcome unit CT.client_status buffered_network_result) : slprop =
+  BS.traced_drive_post client_endpoint
+    (make_endpoint d network_out network_out_capacity app_out app_out_capacity)
+    (make_endpoint_state initial_state initial_network_out initial_app_out)
+    received read_log read_history fuel outcome
+
+ghost fn index_received (d:top_buffered_driver)
+  requires top_buffered_driver_exactly d 'st 'buffered 'buffered_len
+  ensures exists* received. received_indexed d 'st 'buffered 'buffered_len received
+{
+  unfold (top_buffered_driver_exactly d 'st 'buffered 'buffered_len);
+  unfold (buffered_driver_exactly d.top_buffered_driver_core 'st 'buffered 'buffered_len);
+  with model received committed sent. _;
+  fold (received_indexed d 'st 'buffered 'buffered_len received);
+}
+
+ghost fn forget_received (d:top_buffered_driver)
+  requires received_indexed d 'st 'buffered 'buffered_len 'received
+  ensures top_buffered_driver_exactly d 'st 'buffered 'buffered_len
+{
+  unfold (received_indexed d 'st 'buffered 'buffered_len 'received);
+  with model committed sent. _;
+  fold (buffered_driver_exactly d.top_buffered_driver_core 'st 'buffered 'buffered_len);
+  fold (top_buffered_driver_exactly d 'st 'buffered 'buffered_len);
+}
+
+ghost fn reindex_received (d:top_buffered_driver) (#received:B.bytes)
+  requires received_indexed d 'st 'buffered 'buffered_len 'old ** pure ('old == received)
+  ensures received_indexed d 'st 'buffered 'buffered_len received
+{
+  rewrite (received_indexed d 'st 'buffered 'buffered_len 'old)
+    as (received_indexed d 'st 'buffered 'buffered_len received);
+}
+
+#push-options "--z3rlimit 10"
 inline_for_extraction
-fn drive_until_conclusive
+fn drive_until_conclusive_traced
+  (#read_log:GR.ref (list B.bytes))
   (d:top_buffered_driver)
   (network_out:array U8.t)
   (network_out_capacity:SZ.t)
@@ -1576,7 +1618,8 @@ fn drive_until_conclusive
   (buffered_len:SZ.t)
   (fuel:SZ.t)
   requires
-    top_buffered_driver_exactly d 'st0 'buffered buffered_len **
+    GR.pts_to read_log 'read_history **
+    received_indexed d 'st0 'buffered buffered_len 'received **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
     pure (
@@ -1585,7 +1628,7 @@ fn drive_until_conclusive
       TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
   returns outcome:BS.drive_outcome unit CT.client_status buffered_network_result
   ensures
-    public_drive_post
+    public_drive_post_traced
       d
       network_out
       network_out_capacity
@@ -1593,9 +1636,8 @@ fn drive_until_conclusive
       app_out_capacity
       'st0
       'old_network_out
-      'old_app_out
-      outcome **
-    pure (SZ.v (BS.drive_fuel_left outcome) <= SZ.v fuel)
+      'old_app_out 'received read_log 'read_history (SZ.v fuel)
+      outcome
 {
   let e =
     make_endpoint
@@ -1606,20 +1648,15 @@ fn drive_until_conclusive
       app_out_capacity;
   let st : Ghost.erased endpoint_state =
     Ghost.hide (make_endpoint_state 'st0 'old_network_out 'old_app_out);
-  unfold (top_buffered_driver_exactly d 'st0 'buffered buffered_len);
-  unfold (buffered_driver_exactly
-    d.top_buffered_driver_core
-    'st0
-    'buffered
-    buffered_len);
-  with model received committed sent.
+  unfold (received_indexed d 'st0 'buffered buffered_len 'received);
+  with model committed sent.
     assert (buffered_driver_indexed
       d.top_buffered_driver_core
       'st0
       'buffered
       buffered_len
       model
-      received
+      'received
       committed
       sent);
   unfold (buffered_driver_indexed
@@ -1628,7 +1665,7 @@ fn drive_until_conclusive
     'buffered
     buffered_len
     model
-    received
+    'received
     committed
     sent);
   assert (pure ((Ghost.reveal st).endpoint_connection == 'st0));
@@ -1655,7 +1692,7 @@ fn drive_until_conclusive
     (BT.pending model)
     buffered_len
     model
-    received
+    'received
     committed
     sent);
   assert (pure (e.endpoint_driver == d));
@@ -1672,7 +1709,7 @@ fn drive_until_conclusive
       (BT.pending model)
       buffered_len
       model
-      received
+      'received
       committed
       sent)
     as
@@ -1682,7 +1719,7 @@ fn drive_until_conclusive
       (BT.pending model)
       buffered_len
       model
-      received
+      'received
       committed
       sent);
   rewrite
@@ -1700,40 +1737,41 @@ fn drive_until_conclusive
   fold (owns
     e
     (Ghost.reveal st)
-    received
+    'received
     committed
     model);
   rewrite
     (owns
       e
       (Ghost.reveal st)
-      received
+      'received
       committed
       model)
     as
     (client_endpoint.BS.bse_owns
       e
       (Ghost.reveal st)
-      received
+      'received
       committed
       model);
   let outcome =
-    BS.drive_until_conclusive
+    BS.drive_until_conclusive_traced #read_log
       client_endpoint
       e
       st
-      (Ghost.hide received)
+      'received
       (Ghost.hide committed)
       (Ghost.hide model)
       fuel;
   rewrite
-    (BS.drive_post
+    (BS.traced_drive_post
       client_endpoint
       e
       (Ghost.reveal st)
+      'received read_log 'read_history (SZ.v fuel)
       outcome)
     as
-    (BS.drive_post
+    (BS.traced_drive_post
       client_endpoint
       (make_endpoint
         d
@@ -1742,8 +1780,9 @@ fn drive_until_conclusive
         app_out
         app_out_capacity)
       (make_endpoint_state 'st0 'old_network_out 'old_app_out)
+      'received read_log 'read_history (SZ.v fuel)
       outcome);
-  fold (public_drive_post
+  fold (public_drive_post_traced
     d
     network_out
     network_out_capacity
@@ -1751,12 +1790,43 @@ fn drive_until_conclusive
     app_out_capacity
     'st0
     'old_network_out
-    'old_app_out
+    'old_app_out 'received read_log 'read_history (SZ.v fuel)
     outcome);
   outcome
 }
 
 #pop-options
+inline_for_extraction
+fn drive_until_conclusive
+  (d:top_buffered_driver)
+  (network_out:array U8.t) (network_out_capacity:SZ.t)
+  (app_out:array U8.t) (app_out_capacity:SZ.t)
+  (buffered_len fuel:SZ.t)
+  requires top_buffered_driver_exactly d 'st0 'buffered buffered_len **
+    pts_to network_out 'old_network_out ** pts_to app_out 'old_app_out **
+    pure (B.length 'old_network_out == SZ.v network_out_capacity /\
+      B.length 'old_app_out == SZ.v app_out_capacity /\
+      TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
+  returns outcome:BS.drive_outcome unit CT.client_status buffered_network_result
+  ensures public_drive_post d network_out network_out_capacity app_out app_out_capacity
+    'st0 'old_network_out 'old_app_out outcome **
+    pure (SZ.v (BS.drive_fuel_left outcome) <= SZ.v fuel)
+{
+  let read_log = GR.alloc #(list B.bytes) [];
+  index_received d;
+  with received. assert (received_indexed d 'st0 'buffered buffered_len received);
+  let outcome = drive_until_conclusive_traced #read_log d network_out network_out_capacity
+    app_out app_out_capacity buffered_len fuel;
+  unfold (public_drive_post_traced d network_out network_out_capacity app_out app_out_capacity
+    'st0 'old_network_out 'old_app_out received read_log [] (SZ.v fuel) outcome);
+  BS.forget_read_journal #read_log client_endpoint
+    (make_endpoint d network_out network_out_capacity app_out app_out_capacity) (SZ.v fuel) outcome;
+  GR.free read_log;
+  fold (public_drive_post d network_out network_out_capacity app_out app_out_capacity
+    'st0 'old_network_out 'old_app_out outcome);
+  return outcome;
+}
+
 inline_for_extraction
 fn finish_owns
   (e:endpoint)
@@ -1772,11 +1842,11 @@ fn finish_owns
       (Ghost.reveal model)
   returns pending_len:SZ.t
   ensures
-    top_buffered_driver_exactly
+    received_indexed
       e.endpoint_driver
       (Ghost.reveal st).endpoint_connection
       (BT.pending (Ghost.reveal model))
-      pending_len **
+      pending_len (Ghost.reveal received) **
     pts_to
       e.endpoint_network_out_buffer
       (Ghost.reveal st).endpoint_network_out **
@@ -1834,21 +1904,17 @@ fn finish_owns
     (Ghost.reveal received)
     (Ghost.reveal committed)
     sent);
-  fold (buffered_driver_exactly
-    e.endpoint_driver.top_buffered_driver_core
-    (Ghost.reveal st).endpoint_connection
-    (BT.pending (Ghost.reveal model))
-    pending_len);
-  fold (top_buffered_driver_exactly
+  fold (received_indexed
     e.endpoint_driver
     (Ghost.reveal st).endpoint_connection
     (BT.pending (Ghost.reveal model))
-    pending_len);
+    pending_len (Ghost.reveal received));
   pending_len
 }
 
 inline_for_extraction
-fn drive
+fn drive_traced
+  (#read_log:GR.ref (list B.bytes))
   (d:top_buffered_driver)
   (network_out:array U8.t)
   (network_out_capacity:SZ.t)
@@ -1857,7 +1923,8 @@ fn drive
   (buffered_len:SZ.t)
   (fuel:SZ.t)
   requires
-    top_buffered_driver_exactly d 'st0 'buffered buffered_len **
+    GR.pts_to read_log 'read_history **
+    received_indexed d 'st0 'buffered buffered_len 'received **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
     pure (
@@ -1866,15 +1933,17 @@ fn drive
       TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
   returns result:completed_drive
   ensures
-    exists* st1 buffered_after network_out_bytes app_out_bytes.
-      top_buffered_driver_exactly
+    exists* (chunks:list B.bytes) st1 buffered_after network_out_bytes app_out_bytes.
+      GR.pts_to read_log (List.append 'read_history chunks) **
+      received_indexed
         d
         st1
         buffered_after
-        result.completed_drive_pending_len **
+        result.completed_drive_pending_len (BS.received_after 'received chunks) **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
       pure (
+        List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\
         B.length network_out_bytes == SZ.v network_out_capacity /\
         B.length app_out_bytes == SZ.v app_out_capacity /\
@@ -1892,7 +1961,7 @@ fn drive
           result)
 {
   let outcome =
-    drive_until_conclusive
+    drive_until_conclusive_traced #read_log
       d
       network_out
       network_out_capacity
@@ -1900,7 +1969,7 @@ fn drive
       app_out_capacity
       buffered_len
       fuel;
-  unfold (public_drive_post
+  unfold (public_drive_post_traced
     d
     network_out
     network_out_capacity
@@ -1908,9 +1977,9 @@ fn drive
     app_out_capacity
     'st0
     'old_network_out
-    'old_app_out
+    'old_app_out 'received read_log 'read_history (SZ.v fuel)
     outcome);
-  unfold (BS.drive_post
+  unfold (BS.traced_drive_post
     client_endpoint
     (make_endpoint
       d
@@ -1919,43 +1988,56 @@ fn drive
       app_out
       app_out_capacity)
     (make_endpoint_state 'st0 'old_network_out 'old_app_out)
+    'received read_log 'read_history (SZ.v fuel)
     outcome);
+  with chunks. _;
+  introduce exists* current_received.
+    BS.drive_post_received client_endpoint
+      (make_endpoint d network_out network_out_capacity app_out app_out_capacity)
+      (make_endpoint_state 'st0 'old_network_out 'old_app_out) current_received outcome **
+    pure (current_received == BS.received_after 'received chunks)
+    with (BS.received_after 'received chunks);
+  with final_received. _;
+  unfold (BS.drive_post_received client_endpoint
+    (make_endpoint d network_out network_out_capacity app_out app_out_capacity)
+    (make_endpoint_state 'st0 'old_network_out 'old_app_out) final_received outcome);
   match outcome {
     BS.DriveExhausted -> {
-      with st1 received committed model.
+      with st1 committed model.
         assert (
           client_endpoint.BS.bse_owns
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
-            st1 received committed model **
+            st1 final_received committed model **
           pure (st1 ==
             make_endpoint_state 'st0 'old_network_out 'old_app_out));
       rewrite
         (client_endpoint.BS.bse_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model)
+          st1 final_received committed model)
         as
         (owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model);
+          st1 final_received committed model);
       let pending_len =
         finish_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity);
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveProgress network consumed fuel_left -> {
-      with st1 received committed model.
+      with st1 committed model.
         assert (
           client_endpoint.BS.bse_owns
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
-            st1 received committed model **
+            st1 final_received committed model **
           pure (result_valid
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
@@ -1972,28 +2054,29 @@ fn drive
         (client_endpoint.BS.bse_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model)
+          st1 final_received committed model)
         as
         (owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model);
+          st1 final_received committed model);
       let pending_len =
         finish_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity);
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveYield network consumed output fuel_left -> {
-      with st1 received committed model.
+      with st1 committed model.
         assert (
           client_endpoint.BS.bse_owns
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
-            st1 received committed model **
+            st1 final_received committed model **
           pure (result_valid
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
@@ -2010,28 +2093,29 @@ fn drive
         (client_endpoint.BS.bse_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model)
+          st1 final_received committed model)
         as
         (owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model);
+          st1 final_received committed model);
       let pending_len =
         finish_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity);
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveReject network error fuel_left -> {
-      with st1 received.
+      with st1.
         assert (
           client_endpoint.BS.bse_terminal
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
-            st1 received **
+            st1 final_received **
           pure (result_valid
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
@@ -2048,37 +2132,38 @@ fn drive
         (client_endpoint.BS.bse_terminal
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received)
+          st1 final_received)
         as
         (terminal
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received);
+          st1 final_received);
       unfold (terminal
         (make_endpoint
           d network_out network_out_capacity app_out app_out_capacity)
-        st1 received);
+        st1 final_received);
       with committed model.
         assert (owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model);
+          st1 final_received committed model);
       let pending_len =
         finish_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity);
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
     BS.DriveBufferFull network fuel_left -> {
-      with st1 received.
+      with st1.
         assert (
           client_endpoint.BS.bse_buffer_full
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
-            st1 received **
+            st1 final_received **
           pure (result_valid
             (make_endpoint
               d network_out network_out_capacity app_out app_out_capacity)
@@ -2095,33 +2180,66 @@ fn drive
         (client_endpoint.BS.bse_buffer_full
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received)
+          st1 final_received)
         as
         (buffer_full
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received);
+          st1 final_received);
       unfold (buffer_full
         (make_endpoint
           d network_out network_out_capacity app_out app_out_capacity)
-        st1 received);
+        st1 final_received);
       unfold (terminal
         (make_endpoint
           d network_out network_out_capacity app_out app_out_capacity)
-        st1 received);
+        st1 final_received);
       with committed model.
         assert (owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model);
+          st1 final_received committed model);
       let pending_len =
         finish_owns
           (make_endpoint
             d network_out network_out_capacity app_out app_out_capacity);
+      reindex_received d #(BS.received_after 'received chunks);
       ({
         completed_drive_outcome = outcome;
         completed_drive_pending_len = pending_len;
       })
     }
   }
+}
+
+inline_for_extraction
+fn drive
+  (d:top_buffered_driver)
+  (network_out:array U8.t) (network_out_capacity:SZ.t)
+  (app_out:array U8.t) (app_out_capacity:SZ.t)
+  (buffered_len fuel:SZ.t)
+  requires top_buffered_driver_exactly d 'st0 'buffered buffered_len **
+    pts_to network_out 'old_network_out ** pts_to app_out 'old_app_out **
+    pure (B.length 'old_network_out == SZ.v network_out_capacity /\
+      B.length 'old_app_out == SZ.v app_out_capacity /\
+      TLS13.Impl.Messages.max_record_fragment_len <= SZ.v app_out_capacity)
+  returns result:completed_drive
+  ensures exists* st1 buffered_after network_out_bytes app_out_bytes.
+    top_buffered_driver_exactly d st1 buffered_after result.completed_drive_pending_len **
+    pts_to network_out network_out_bytes ** pts_to app_out app_out_bytes **
+    pure (
+      B.length buffered_after == SZ.v result.completed_drive_pending_len /\
+      B.length network_out_bytes == SZ.v network_out_capacity /\
+      B.length app_out_bytes == SZ.v app_out_capacity /\
+      st1.CS.cs_model.CS.model_config == 'st0.CS.cs_model.CS.model_config /\
+      (CT.client_end_to_end_invariant 'st0 ==> CT.client_end_to_end_invariant st1) /\
+      completed_drive_correct 'st0 st1 'old_network_out network_out_bytes 'old_app_out app_out_bytes result)
+{
+  let read_log = GR.alloc #(list B.bytes) [];
+  index_received d;
+  let result = drive_traced #read_log d network_out network_out_capacity
+    app_out app_out_capacity buffered_len fuel;
+  forget_received d;
+  GR.free read_log;
+  return result;
 }
