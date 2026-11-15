@@ -60,6 +60,22 @@ let flight_observation (d:DS.buffered_driver) (before after:CS.connection_state)
       sent == B.append before.CS.cs_wire_log.CL.raw_sent
         (CPI.output_prefix output.network output.written))
 
+let current_flight (d:DS.buffered_driver) (before after:CS.connection_state)
+  (certificate_chain identity:B.bytes) (buffered:B.bytes) (buffered_len:SZ.t)
+  (result:server_flight_result) : slprop =
+  exists* (output:flight_output).
+    Interrupted.after_write_sent (result <> ServerFlightTransportFailed)
+      d after certificate_chain identity buffered buffered_len
+      (B.append before.CS.cs_wire_log.CL.raw_sent
+        (CPI.output_prefix output.network output.written)) **
+    pure (flight_output_correct before after result output)
+
+ghost fn observe_flight (d:DS.buffered_driver) (result:server_flight_result)
+  requires current_flight d 'before 'after 'certificate_chain 'identity 'buffered 'buffered_len result
+  ensures flight_observation d 'before 'after result **
+    Interrupted.after_write (result <> ServerFlightTransportFailed)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+
 noextract
 let selected_material_from_payload (st:CS.connection_state) (payload:B.bytes) : prop =
   B.length payload == 128 /\
@@ -350,14 +366,16 @@ fn send_server_hello_from_payload_once
         (DS.server_driver_history received
           (B.append 'st0.CS.cs_wire_log.CL.raw_sent
             (CPI.output_prefix network_out_bytes result.BN.local_write_written))) **
-      Interrupted.after_write
+      Interrupted.after_write_sent
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d
         st1
         'certificate_chain
         'credential_identity
         'buffered
-        'buffered_len **
+        'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.BN.local_write_written)) **
       pts_to payload 'payload_bytes **
       pts_to app_out app_out_bytes **
       pure (
@@ -497,14 +515,7 @@ fn select_derive_send_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      flight_observation d 'st0 st1 result **
-      Interrupted.after_write (result <> ServerFlightTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_flight d 'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -593,14 +604,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      flight_observation d 'st0 st1 result **
-      Interrupted.after_write (result <> ServerFlightTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_flight d 'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **

@@ -647,6 +647,7 @@ fn rec drive_handshake
                       network_out_len
                       app_out
                       app_out_len;
+                  BH.observe_flight d flight;
                   with st_flight.
                     assert (Interrupted.after_write (flight <> BH.ServerFlightTransportFailed) d st_flight
                       'certificate_chain 'credential_identity 'buffered buffered_len);
@@ -712,6 +713,7 @@ fn rec drive_handshake
                       network_out_len
                       app_out
                       app_out_len;
+                  BH.observe_flight d flight;
                   with st_flight.
                     assert (Interrupted.after_write (flight <> BH.ServerFlightTransportFailed) d st_flight
                       'certificate_chain 'credential_identity 'buffered buffered_len);

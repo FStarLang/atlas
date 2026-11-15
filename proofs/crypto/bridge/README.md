@@ -142,9 +142,13 @@ the requested prefix accounts for the entire logical sent-history change,
 while the actual-count prefix accounts for the physical snapshot.
 `ServerFlightTransportFailed` is equivalent to an incomplete write; derivation
 and readiness failures record zero output. Selection and derivation explicitly
-preserve sent history. The outer workflow currently forgets this flight
-observation, just as it summarizes the local-action journal. These operational
-facts do not extend the cryptographic reduction's selected-X25519 scope.
+preserve sent history. Both combined flights now return `current_flight`,
+sharing the actual output-buffer/write-count witness with current physical
+ownership. Derivation and readiness failures retain a zero-output witness.
+The outer workflow currently converts this to a fresh snapshot before
+composing its mixed journal; joint current ownership through that workflow
+remains open. These operational facts do not extend the cryptographic
+reduction's selected-X25519 scope.
 
 `BufferedLocal` and `BufferedWorkflow` also stop after incomplete writes, with
 explicit `LocalTransportFailed` and `HandshakeTransportFailed` outcomes.

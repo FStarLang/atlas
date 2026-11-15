@@ -45,7 +45,7 @@ module SK = TLS13.Impl.Server.Keys
 module SerH = TLS13.Impl.Serializer.Handshake
 module H = TLS13.Handshake.Spec
 
-ghost fn close_flight_output
+ghost fn close_snapshot_flight
   (d:DS.buffered_driver) (#output:flight_output)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (result:server_flight_result)
@@ -66,15 +66,47 @@ ghost fn close_flight_output
   fold (flight_observation d before after result);
 }
 
+ghost fn observe_flight (d:DS.buffered_driver) (result:server_flight_result)
+  requires current_flight d 'before 'after 'certificate_chain 'identity 'buffered 'buffered_len result
+  ensures flight_observation d 'before 'after result **
+    Interrupted.after_write (result <> ServerFlightTransportFailed)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+{
+  unfold (current_flight d 'before 'after 'certificate_chain 'identity 'buffered 'buffered_len result);
+  with output. _;
+  Interrupted.observe_sent d (result <> ServerFlightTransportFailed);
+  close_snapshot_flight d #output #'before #'after result;
+}
+
+ghost fn close_flight_output
+  (d:DS.buffered_driver) (#output:flight_output)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (result:server_flight_result)
+  requires Interrupted.after_write_sent (result <> ServerFlightTransportFailed)
+    d after 'certificate_chain 'identity 'buffered 'buffered_len
+    (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix output.network output.written)) **
+    pure (flight_output_correct before after result output)
+  ensures current_flight d before after 'certificate_chain 'identity 'buffered 'buffered_len result
+{
+  introduce exists* (observed:flight_output).
+    Interrupted.after_write_sent (result <> ServerFlightTransportFailed)
+      d after 'certificate_chain 'identity 'buffered 'buffered_len
+      (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix observed.network observed.written)) **
+    pure (flight_output_correct before after result observed)
+    with output;
+  fold (current_flight d before after 'certificate_chain 'identity 'buffered 'buffered_len result);
+}
+
 ghost fn record_flight_output
   (d:DS.buffered_driver)
   (#before:CS.connection_state) (#middle:CS.connection_state) (#after:CS.connection_state)
   (#network:B.bytes) (#application:B.bytes) (#payload:B.bytes)
   (result:BN.local_write_result) (status:server_flight_result)
-  requires MR.snapshot d.DS.buffered_driver_tcp_history
-    (DS.server_driver_history 'received
-      (B.append middle.CS.cs_wire_log.CL.raw_sent
-        (CPI.output_prefix network result.BN.local_write_written))) **
+  requires Interrupted.after_write_sent
+    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
+    d after 'certificate_chain 'identity 'buffered 'buffered_len
+    (B.append middle.CS.cs_wire_log.CL.raw_sent
+      (CPI.output_prefix network result.BN.local_write_written)) **
     pure (status == (if SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len
                     then ServerFlightOk else ServerFlightTransportFailed) /\
       before.CS.cs_wire_log.CL.raw_sent == middle.CS.cs_wire_log.CL.raw_sent /\
@@ -82,18 +114,19 @@ ghost fn record_flight_output
       SZ.v result.BN.local_write_resp.ST.network_out_len <= B.length network /\
       ST.server_local_event_end_to_end_correct middle after result.BN.local_write_resp
         ST.LocalSendServerHello payload network application)
-  ensures flight_observation d before after status
+  ensures current_flight d before after 'certificate_chain 'identity 'buffered 'buffered_len status
 {
   DS.lemma_local_event_wire_lengths middle after result.BN.local_write_resp
     ST.LocalSendServerHello payload network application;
   let output = { network = network; requested = result.BN.local_write_resp.ST.network_out_len;
     written = result.BN.local_write_written };
-  rewrite (MR.snapshot d.DS.buffered_driver_tcp_history
-    (DS.server_driver_history 'received
-      (B.append middle.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network result.BN.local_write_written))))
-    as (MR.snapshot d.DS.buffered_driver_tcp_history
-      (DS.server_driver_history 'received
-        (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix output.network output.written))));
+  rewrite (Interrupted.after_write_sent
+    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
+    d after 'certificate_chain 'identity 'buffered 'buffered_len
+    (B.append middle.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network result.BN.local_write_written)))
+    as (Interrupted.after_write_sent (status <> ServerFlightTransportFailed)
+      d after 'certificate_chain 'identity 'buffered 'buffered_len
+      (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix output.network output.written)));
   close_flight_output d #output #before #after status;
 }
 
@@ -103,26 +136,16 @@ ghost fn empty_flight_output
   requires DS.buffered_driver_exactly d after 'certificate_chain 'credential_identity 'buffered 'buffered_len **
     pure (after.CS.cs_wire_log.CL.raw_sent == before.CS.cs_wire_log.CL.raw_sent /\
       result <> ServerFlightOk /\ result <> ServerFlightTransportFailed)
-  ensures DS.buffered_driver_exactly d after 'certificate_chain 'credential_identity 'buffered 'buffered_len **
-    flight_observation d before after result
+  ensures current_flight d before after 'certificate_chain 'credential_identity 'buffered 'buffered_len result
 {
-  unfold (DS.buffered_driver_exactly d after 'certificate_chain 'credential_identity 'buffered 'buffered_len);
-  with model received committed sent.
-    assert (DS.buffered_driver_indexed d after 'certificate_chain 'credential_identity
-      'buffered 'buffered_len model received committed sent);
-  unfold (DS.buffered_driver_indexed d after 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
-  Seq.lemma_eq_elim sent after.CS.cs_wire_log.CL.raw_sent;
+  Interrupted.from_live d;
   Seq.append_empty_r before.CS.cs_wire_log.CL.raw_sent;
   let output = { network = B.empty; requested = 0sz; written = 0sz };
-  MR.take_snapshot d.DS.buffered_driver_tcp_history (DS.server_driver_history received sent);
-  rewrite (MR.snapshot d.DS.buffered_driver_tcp_history (DS.server_driver_history received sent))
-    as (MR.snapshot d.DS.buffered_driver_tcp_history
-      (DS.server_driver_history received
-        (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix output.network output.written))));
-  fold (DS.buffered_driver_indexed d after 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
-  fold (DS.buffered_driver_exactly d after 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+  rewrite (Interrupted.after_write_sent true d after 'certificate_chain 'credential_identity
+    'buffered 'buffered_len after.CS.cs_wire_log.CL.raw_sent)
+    as (Interrupted.after_write_sent (result <> ServerFlightTransportFailed)
+      d after 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      (B.append before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix output.network output.written)));
   close_flight_output d #output #before #after result;
 }
 
@@ -743,14 +766,16 @@ fn send_server_hello_from_payload_once
         (DS.server_driver_history received
           (B.append 'st0.CS.cs_wire_log.CL.raw_sent
             (CPI.output_prefix network_out_bytes result.BN.local_write_written))) **
-      Interrupted.after_write
+      Interrupted.after_write_sent
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d
         st1
         'certificate_chain
         'credential_identity
         'buffered
-        'buffered_len **
+        'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.BN.local_write_written)) **
       pts_to payload 'payload_bytes **
       pts_to app_out app_out_bytes **
       pure (
@@ -1024,7 +1049,13 @@ fn send_server_hello_from_payload_once
       (DS.server_driver_history received
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network_out_bytes written))));
   Interrupted.finish_write d written resp.ST.network_out_len 'buffered 'buffered_len;
-  Interrupted.package_write d (SZ.eq written resp.ST.network_out_len);
+  Interrupted.package_write_sent d (SZ.eq written resp.ST.network_out_len);
+  rewrite (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+    d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+    (Seq.append sent (CPI.output_prefix network_out_bytes written)))
+    as (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+      d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      (B.append 'st0.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network_out_bytes written)));
   V.to_vec_pts_to server_hello_vec;
   V.free server_hello_vec;
   ({ BN.local_write_resp = resp; BN.local_write_written = written })
@@ -1514,14 +1545,7 @@ fn select_derive_send_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      flight_observation d 'st0 st1 result **
-      Interrupted.after_write (result <> ServerFlightTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_flight d 'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -1669,9 +1693,11 @@ fn select_derive_send_server_hello_from_payload_once
       let complete =
         SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len;
       with st_sent sent_network sent_application sent_received.
-        assert (Interrupted.after_write
+        assert (Interrupted.after_write_sent
           (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) d st_sent
-          'certificate_chain 'credential_identity 'buffered 'buffered_len **
+          'certificate_chain 'credential_identity 'buffered 'buffered_len
+          (B.append st_derived.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix sent_network write_result.BN.local_write_written)) **
           pts_to app_out sent_application **
           MR.snapshot d.DS.buffered_driver_tcp_history
             (DS.server_driver_history sent_received
@@ -1680,24 +1706,18 @@ fn select_derive_send_server_hello_from_payload_once
       if complete {
         record_flight_output d #'st0 #st_derived #st_sent #sent_network #sent_application #'payload_bytes
           write_result ServerFlightOk;
-        Interrupted.reindex d
-          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) true;
         ServerFlightOk
       } else {
         record_flight_output d #'st0 #st_derived #st_sent #sent_network #sent_application #'payload_bytes
           write_result ServerFlightTransportFailed;
-        Interrupted.reindex d
-          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) false;
         ServerFlightTransportFailed
       }
     } else {
       empty_flight_output d #'st0 #st_derived ServerFlightSendNotReady;
-      Interrupted.keep_live d true;
       ServerFlightSendNotReady
     }
   } else {
     empty_flight_output d #'st0 #st_derived ServerFlightDeriveFailed;
-    Interrupted.keep_live d true;
     ServerFlightDeriveFailed
   }
 }
@@ -2245,9 +2265,11 @@ fn hybrid_send_server_hello_once
       (DS.server_driver_history received
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes result.BN.local_write_written))) **
-    Interrupted.after_write
+    Interrupted.after_write_sent
       (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
-      d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+        (CPI.output_prefix network_out_bytes result.BN.local_write_written)) **
     pts_to server_random 'rnd **
     pts_to hybrid_share 'share **
     pts_to app_out app_out_bytes **
@@ -2447,7 +2469,13 @@ fn hybrid_send_server_hello_once
       (DS.server_driver_history received
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network_out_bytes written))));
   Interrupted.finish_write d written resp.ST.network_out_len 'buffered 'buffered_len;
-  Interrupted.package_write d (SZ.eq written resp.ST.network_out_len);
+  Interrupted.package_write_sent d (SZ.eq written resp.ST.network_out_len);
+  rewrite (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+    d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+    (Seq.append sent (CPI.output_prefix network_out_bytes written)))
+    as (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+      d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      (B.append 'st0.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network_out_bytes written)));
   V.to_vec_pts_to server_hello_vec;
   V.free server_hello_vec;
   ({ BN.local_write_resp = resp; BN.local_write_written = written })
@@ -2491,14 +2519,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      flight_observation d 'st0 st1 result **
-      Interrupted.after_write (result <> ServerFlightTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_flight d 'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -2571,9 +2592,11 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
       let complete =
         SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len;
       with st_sent sent_network sent_application sent_received.
-        assert (Interrupted.after_write
+        assert (Interrupted.after_write_sent
           (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) d st_sent
-          'certificate_chain 'credential_identity 'buffered 'buffered_len **
+          'certificate_chain 'credential_identity 'buffered 'buffered_len
+          (B.append st_derived.CS.cs_wire_log.CL.raw_sent
+            (CPI.output_prefix sent_network write_result.BN.local_write_written)) **
           pts_to app_out sent_application **
           MR.snapshot d.DS.buffered_driver_tcp_history
             (DS.server_driver_history sent_received
@@ -2582,24 +2605,18 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
       if complete {
         record_flight_output d #'st0 #st_derived #st_sent #sent_network #sent_application #B.empty
           write_result ServerFlightOk;
-        Interrupted.reindex d
-          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) true;
         ServerFlightOk
       } else {
         record_flight_output d #'st0 #st_derived #st_sent #sent_network #sent_application #B.empty
           write_result ServerFlightTransportFailed;
-        Interrupted.reindex d
-          (SZ.eq write_result.BN.local_write_written write_result.BN.local_write_resp.ST.network_out_len) false;
         ServerFlightTransportFailed
       }
     } else {
       empty_flight_output d #'st0 #st_derived ServerFlightSendNotReady;
-      Interrupted.keep_live d true;
       ServerFlightSendNotReady
     }
   } else {
     empty_flight_output d #'st0 #'st0 ServerFlightDeriveFailed;
-    Interrupted.keep_live d true;
     ServerFlightDeriveFailed
   }
 }
