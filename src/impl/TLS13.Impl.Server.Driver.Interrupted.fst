@@ -267,6 +267,32 @@ ensures
 }
 
 ghost
+fn package_top_sent (d:DS.top_server_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.top_server_driver_channel (Some channel) **
+  after_write_sent false (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len 'sent **
+  DS.top_server_driver_buffers d
+ensures exists* received.
+  top_after_write false d 'st 'certificate_chain 'credential_identity received 'sent
+{
+  unfold (after_write_sent false (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len 'sent);
+  with model received committed.
+    unfold (settled_indexed false (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+      'credential_identity 'buffered 'buffered_len model received committed 'sent);
+  unfold (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len model received committed 'sent);
+  Seq.lemma_eq_elim (BT.pending model) 'buffered;
+  fold (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity (BT.pending model) 'buffered_len model received committed 'sent);
+  fold (top_indexed d 'st 'certificate_chain 'credential_identity received 'sent
+    channel model committed 'buffered_len);
+  fold (top_exactly d 'st 'certificate_chain 'credential_identity received 'sent);
+  fold (top_after_write false d 'st 'certificate_chain 'credential_identity received 'sent);
+}
+
+ghost
 fn package_top (d:DS.top_server_driver) (channel:BT.t)
 requires
   Box.pts_to d.DS.top_server_driver_channel (Some channel) **
@@ -281,15 +307,10 @@ ensures exists* received sent.
   with model received committed sent.
     assert (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
       'credential_identity 'buffered 'buffered_len model received committed sent);
-  unfold (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+  fold (settled_indexed false (DS.top_server_as_buffered d channel) 'st 'certificate_chain
     'credential_identity 'buffered 'buffered_len model received committed sent);
-  Seq.lemma_eq_elim (BT.pending model) 'buffered;
-  fold (indexed (DS.top_server_as_buffered d channel) 'st 'certificate_chain
-    'credential_identity (BT.pending model) 'buffered_len model received committed sent);
-  fold (top_indexed d 'st 'certificate_chain 'credential_identity received sent
-    channel model committed 'buffered_len);
-  fold (top_exactly d 'st 'certificate_chain 'credential_identity received sent);
-  fold (top_after_write false d 'st 'certificate_chain 'credential_identity received sent);
+  package_write_sent (DS.top_server_as_buffered d channel) false;
+  package_top_sent d channel;
 }
 
 ghost

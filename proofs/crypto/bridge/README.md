@@ -339,8 +339,9 @@ indexes both its execution and the connected or closed result's current sent
 history. Indexed cleanup preserves the exact history reference after freeing
 transport resources, including partial writes and failed post-handshake checks.
 The original connection API explicitly forgets the extra index.
-The server workflow now retains the corresponding joint index; its connected
-wrapper and cleanup still need that stronger result propagated.
+The server workflow and connected traced wrapper now retain the corresponding
+joint index; its acceptance and cleanup paths still need that stronger result
+propagated.
 `Client.ActionTrace` now supplies the shared action/entropy relations and a
 functional transition witness, retained by all three traced dispatchers.
 The authentication cases expose their actual payload witness rather than
@@ -540,8 +541,13 @@ physical ownership. It composes local actions, both flights, completed reads,
 startup, and stopped refreshes without first forgetting their sent indices.
 The entropy bounds, selection and signature provenance share that same
 execution. Complete prefixes resume live ownership before further I/O;
-incomplete writes remain terminal. The legacy workflow API and the connected
-wrapper currently convert this result using a fresh snapshot. Snapshots
+incomplete writes remain terminal. `BufferedTopHandshake.run_connected_traced`
+retains the same steps and entropy suffix in `current_result`, jointly with
+the actual top-level channel's exact sent history. Partial-write packaging
+preserves the strict prefix; completed writes establish the journal's final
+sent equality before restoring connected ownership. The legacy connected API
+explicitly forgets this extra index, while the legacy workflow API converts
+its result using a fresh snapshot. Snapshots
 alone do not assert equality with an arbitrary later channel history. Relating the
 complete endpoint's returned observations to a total public controller remains
 necessary before applying the probabilistic security theorem.
