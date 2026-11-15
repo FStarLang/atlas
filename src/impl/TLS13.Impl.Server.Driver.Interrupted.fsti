@@ -239,6 +239,15 @@ let top_after_write
   else top_exactly d st certificate_chain credential_identity received sent
 
 ghost
+fn package_top_indexed (d:DS.top_server_driver) (channel:BT.t)
+requires
+  Box.pts_to d.DS.top_server_driver_channel (Some channel) **
+  settled_indexed false (DS.top_server_as_buffered d channel) 'st 'certificate_chain
+    'credential_identity 'buffered 'buffered_len 'model 'received 'committed 'sent **
+  DS.top_server_driver_buffers d
+ensures top_after_write false d 'st 'certificate_chain 'credential_identity 'received 'sent
+
+ghost
 fn package_top_sent (d:DS.top_server_driver) (channel:BT.t)
 requires
   Box.pts_to d.DS.top_server_driver_channel (Some channel) **

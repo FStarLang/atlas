@@ -568,10 +568,10 @@ its older opaque intermediate result. Both completed-drive records carry erased
 actual starting receive histories and chunk lists. The traced contracts tie
 these fields to the same journal and current receive owner; compatibility calls
 retain the receipts and their exact read-fuel accounting. Existing mixed
-handshake journals store these completed-drive records unchanged. This retains
-the actual receipts, but does not yet prove that successive starting histories
-chain through the whole handshake or equal its final current receive history.
-Higher-level handshake calls still forget that ownership index.
+handshake journals store these completed-drive records unchanged. The server
+now chains these receipts through its actual handshake and acceptance, as
+described below. Higher-level client handshake calls still forget that ownership
+index.
 Both concrete `BufferedNetwork.process_local_event_indexed` implementations now
 preserve the caller's exact received history, physical pending buffer, and
 committed input while retaining the exact sent prefix, including short writes
@@ -579,8 +579,8 @@ and protocol failures. Their existing traced APIs delegate to these indexed
 implementations before explicitly forgetting the extra indices. The client's
 `drain_pending_internal_indexed` likewise preserves all physical I/O indices
 while processing already-buffered handshake messages. These local preservation
-contracts are building blocks for chaining the read receipts, not a completed
-whole-handshake receive-continuity theorem.
+contracts support receipt chaining; the client still needs whole-handshake
+receive continuity.
 The actual server local-action scheduler and bounded recursive local drain now
 use those indexed dispatchers. `BufferedLocal.current_execution_indexed` joins
 the same local journal and entropy suffix with exact received history,
@@ -589,7 +589,7 @@ Certificate-length and signature-snapshot queries preserve these indices too.
 Successful prefixes retain them across recursion; rejection, unsupported or
 not-ready actions, fuel exhaustion, and short writes retain them on return.
 Legacy traced local APIs explicitly forget only the added input indices.
-The enclosing server handshake still uses those legacy APIs.
+The enclosing server handshake now uses the indexed APIs.
 `BufferedHandshake.start_server_once_indexed` also preserves every physical
 I/O index through actual server startup; the existing startup API delegates
 and forgets them. Startup wire-log preservation is factored into a small lemma,
@@ -607,17 +607,32 @@ stored-share and readiness queries, encapsulation, selection, derivation, and
 the actual write, including encapsulation failure. Its existing complete-flight
 API likewise delegates and forgets only the added input indices. This is an
 I/O-preservation result for the hybrid runtime branch, not an extension of the
-X25519-only cryptographic bound. The enclosing mixed handshake still needs
-this strengthening.
+X25519-only cryptographic bound. Both branches participate in the indexed
+mixed handshake.
 `Server.HandshakeTrace` now defines receive-history projection and receipt-start
 continuity, with singleton and concatenation proofs. Its `Current.io_outputs`
 predicate uses one journal witness for execution, chained read receipts, and
 joint current receive/send ownership, including interrupted writes.
 `io_resume` returns that exact prefix witness erased alongside its live receive
 endpoint; `io_join` requires the suffix to start at that prefix's receive
-projection, rather than choosing an unrelated existential prefix. These
-composition helpers verify, but the actual mixed scheduler does not yet use
-them. Its existing sent-only APIs remain available through explicit forgetting.
+projection, rather than choosing an unrelated existential prefix.
+`BufferedWorkflow.run_indexed` now uses these helpers in the actual mixed
+scheduler: startup, both ServerHello flights, local dispatch, and every network
+drive share the same receive-chain witness. Runtime control and selection
+queries preserve the physical input indices; network entries contain the
+actual `drive_traced` receipts. The exact erased prefix survives each recursive
+join. All existing statuses, entropy and signing source facts, journal bounds,
+and terminal short-write behavior remain.
+`BufferedTopHandshake.run_connected_indexed` retains both projections when
+repackaging live or interrupted top-level ownership.
+`BufferedAccept.run_indexed` starts the chain at the fresh transport's empty
+receive history and preserves it through success, listen/accept failure,
+exhaustion, protocol failure, and indexed normal/interrupted cleanup.
+Their `current_result_indexed` predicates use the same journal for receipt
+continuity, physical input/output history, functional execution, and entropy.
+The existing traced entrypoints delegate and explicitly forget only the
+additional receive relation. This is a whole-server I/O correspondence result,
+not yet the total public-controller or endpoint cryptographic theorem.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

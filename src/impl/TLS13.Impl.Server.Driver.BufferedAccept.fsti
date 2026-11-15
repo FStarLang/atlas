@@ -66,6 +66,36 @@ let current_result (d:DS.top_server_driver) (log:GR.ref RT.trace) (history:RT.tr
       (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status **
     pure (exists last. execution before after identity secret fuel status last steps draws)
 
+let current_result_indexed (d:DS.top_server_driver) (log:GR.ref RT.trace) (history:RT.trace)
+  (before after:CS.connection_state) (certificate_chain identity secret:B.bytes)
+  (fuel:nat) (status:accept_status) : slprop =
+  exists* (steps:list HT.step) draws.
+    GR.pts_to log (L.append history draws) **
+    current_outcome d after certificate_chain identity (HT.received B.empty steps)
+      (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status **
+    pure (HT.reads_from B.empty steps /\
+      (exists last. execution before after identity secret fuel status last steps draws))
+
+fn run_indexed
+  (#log:GR.ref RT.trace)
+  (d:DS.top_server_driver)
+  (source:BTrans.server_transport_source)
+  (bind_host:array U8.t) (bind_host_len:SZ.t) (port:U16.t)
+  (local_fuel network_fuel:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    BTrans.owns_server_transport_source source 'bind_host_bytes port **
+    DS.top_server_driver_live d 'st0 'certificate_chain 'credential_identity **
+    pts_to bind_host 'bind_host_bytes **
+    pure (B.length 'bind_host_bytes == SZ.v bind_host_len /\ CM.can_start_server 'st0)
+  returns status:accept_status
+  ensures
+    BTrans.owns_server_transport_source source 'bind_host_bytes port **
+    pts_to bind_host 'bind_host_bytes **
+    (exists* st1.
+      current_result_indexed d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.top_server_driver_credentials) (SZ.v network_fuel) status)
+
 fn run_traced
   (#log:GR.ref RT.trace)
   (d:DS.top_server_driver)

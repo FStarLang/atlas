@@ -32,6 +32,40 @@ let current_result (d:DS.top_server_driver) (log:GR.ref RT.trace)
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
       SigTrace.source identity secret before after draws)
 
+let current_result_indexed (d:DS.top_server_driver) (initial_received:B.bytes)
+  (log:GR.ref RT.trace) (history:RT.trace) (before after:CS.connection_state)
+  (certificate_chain identity secret:B.bytes) (fuel:nat) (status:BW.handshake_status) : slprop =
+  exists* (steps:list HT.step) draws.
+    GR.pts_to log (List.append history draws) **
+    Interrupted.top_after_write (status <> BW.HandshakeTransportFailed)
+      d after certificate_chain identity (HT.received initial_received steps)
+      (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
+    pure (HTO.execution before after identity secret (2 * fuel)
+      (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
+      HT.reads_from initial_received steps /\
+      BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
+      SigTrace.source identity secret before after draws)
+
+fn run_connected_indexed
+  (#log:GR.ref RT.trace)
+  (d:DS.top_server_driver)
+  (local_fuel:SZ.t)
+  (network_fuel:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.top_server_driver_connected
+      d 'st0 'certificate_chain 'credential_identity 'received0 'sent0 **
+    pure (CM.can_start_server 'st0)
+  returns status:BW.handshake_status
+  ensures
+    exists* st1.
+      current_result_indexed d 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.top_server_driver_credentials)
+        (SZ.v network_fuel) status **
+      pure (
+        status == BW.HandshakeOk ==>
+        st1.CS.cs_model.CS.model_control == CS.ControlApplicationData)
+
 fn run_connected_traced
   (#log:GR.ref RT.trace)
   (d:DS.top_server_driver)
