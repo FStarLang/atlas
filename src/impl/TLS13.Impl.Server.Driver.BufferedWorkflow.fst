@@ -804,6 +804,7 @@ fn rec drive_handshake
               network_out_len
               app_out
               app_out_len;
+          BL.observe_execution #log d 1 local;
           with st_local.
             assert (Interrupted.after_write (local <> BL.LocalTransportFailed) d st_local
               'certificate_chain 'credential_identity 'buffered buffered_len);

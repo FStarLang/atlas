@@ -76,8 +76,12 @@ with verified empty, single-step, complete-prefix resume, concatenation, and
 widening operations. They retain credential ownership and the same entropy
 suffix. Conversion to the snapshot API takes a fresh snapshot from current
 indexed ownership; it never treats an older snapshot as current equality.
-The server local-action callers currently use an explicit forgetful
-adapter; propagating this joint index through the server workflow remains open.
+`BufferedLocal.current_execution` now retains one step list jointly with the
+actual RNG log and current physical sent history through local dispatch and
+recursive draining. Complete prefixes resume live ownership; a partial write
+is terminal and retains its original recorded count. Legacy local APIs and
+the outer workflow currently use the fresh-snapshot observation adapter;
+propagating the joint index through the server workflow remains open.
 Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.

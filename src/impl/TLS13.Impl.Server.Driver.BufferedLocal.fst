@@ -89,7 +89,7 @@ ghost fn forget_execution
   close_draws #log #'history #(LT.draws steps) fuel last;
 }
 
-ghost fn close_execution
+ghost fn close_snapshot_execution
   (#log:GR.ref RT.trace) (d:DS.buffered_driver) (#history:RT.trace)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (#identity:B.bytes) (#secret:B.bytes) (#steps:list LT.step)
@@ -110,6 +110,45 @@ ghost fn close_execution
   fold (traced_execution d log history before after identity secret fuel last);
 }
 
+ghost fn observe_execution
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:local_status)
+  requires current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last
+  ensures traced_execution d log 'history 'before 'after 'identity 'secret fuel last **
+    Interrupted.after_write (last <> LocalTransportFailed)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+{
+  unfold (current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last);
+  with steps. _;
+  Interrupted.observe_sent d (last <> LocalTransportFailed);
+  close_snapshot_execution #log d #'history #'before #'after #'identity #'secret #steps fuel last;
+}
+
+ghost fn close_execution
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (#history:RT.trace)
+  (#before:CS.connection_state) (#after:CS.connection_state)
+  (#identity:B.bytes) (#secret:B.bytes) (#steps:list LT.step)
+  (fuel:nat) (last:local_status)
+  requires GR.pts_to log (List.append history (LT.draws steps)) **
+    Interrupted.after_write_sent (last <> LocalTransportFailed)
+      d after 'certificate_chain identity 'buffered 'buffered_len
+      (LT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
+    pure (execution before after identity secret fuel last steps)
+  ensures current_execution d log history before after 'certificate_chain identity secret
+    'buffered 'buffered_len fuel last
+{
+  introduce exists* (events:list LT.step).
+    GR.pts_to log (List.append history (LT.draws events)) **
+    Interrupted.after_write_sent (last <> LocalTransportFailed)
+      d after 'certificate_chain identity 'buffered 'buffered_len
+      (LT.sent before.CS.cs_wire_log.CL.raw_sent events) **
+    pure (execution before after identity secret fuel last events)
+    with steps;
+  fold (current_execution d log history before after 'certificate_chain identity secret
+    'buffered 'buffered_len fuel last);
+}
+
 ghost fn close_empty_execution
   (#log:GR.ref RT.trace) (d:DS.buffered_driver)
   (#st:CS.connection_state) (#identity:B.bytes) (#secret:B.bytes)
@@ -118,23 +157,15 @@ ghost fn close_empty_execution
   requires GR.pts_to log 'history **
     DS.buffered_driver_exactly d st 'certificate_chain identity 'buffered 'buffered_len **
     pure (last <> LocalTransportFailed)
-  ensures traced_execution d log 'history st st identity secret fuel last **
-    DS.buffered_driver_exactly d st 'certificate_chain identity 'buffered 'buffered_len
+  ensures current_execution d log 'history st st 'certificate_chain identity secret
+    'buffered 'buffered_len fuel last
 {
-  unfold (DS.buffered_driver_exactly d st 'certificate_chain identity 'buffered 'buffered_len);
-  with model received committed sent.
-    assert (DS.buffered_driver_indexed d st 'certificate_chain identity
-      'buffered 'buffered_len model received committed sent);
-  unfold (DS.buffered_driver_indexed d st 'certificate_chain identity
-    'buffered 'buffered_len model received committed sent);
-  Seq.lemma_eq_elim sent st.CS.cs_wire_log.CL.raw_sent;
-  MR.take_snapshot d.DS.buffered_driver_tcp_history (DS.server_driver_history received sent);
-  rewrite (MR.snapshot d.DS.buffered_driver_tcp_history (DS.server_driver_history received sent))
-    as (MR.snapshot d.DS.buffered_driver_tcp_history
-      (DS.server_driver_history received (LT.sent st.CS.cs_wire_log.CL.raw_sent [])));
-  fold (DS.buffered_driver_indexed d st 'certificate_chain identity
-    'buffered 'buffered_len model received committed sent);
-  fold (DS.buffered_driver_exactly d st 'certificate_chain identity 'buffered 'buffered_len);
+  Interrupted.from_live d;
+  rewrite (Interrupted.after_write_sent true d st 'certificate_chain identity
+    'buffered 'buffered_len st.CS.cs_wire_log.CL.raw_sent)
+    as (Interrupted.after_write_sent (last <> LocalTransportFailed)
+      d st 'certificate_chain identity 'buffered 'buffered_len
+      (LT.sent st.CS.cs_wire_log.CL.raw_sent []));
   LP.append_l_nil (Ghost.reveal 'history);
   close_execution #log d #'history #st #st #identity #secret #[] fuel last;
 }
@@ -144,11 +175,14 @@ ghost fn widen_execution
   (small:nat)
   (large:nat)
   (last:local_status)
-  requires traced_execution d log 'history 'before 'after 'identity 'secret small last **
+  requires current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len small last **
     pure (small <= large)
-  ensures traced_execution d log 'history 'before 'after 'identity 'secret large last
+  ensures current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len large last
 {
-  unfold (traced_execution d log 'history 'before 'after 'identity 'secret small last);
+  unfold (current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len small last);
   with steps. _;
   close_execution #log d #'history #'before #'after #'identity #'secret #steps large last;
 }
@@ -158,15 +192,15 @@ ghost fn record_dispatch
   (#network:B.bytes) (#application:B.bytes)
   (kind:ST.local_event_kind) (resp:ST.server_response) (written:SZ.t)
   requires S.traced_local_transition log 'history 'before 'after 'identity 'secret kind resp **
-    MR.snapshot d.DS.buffered_driver_tcp_history
-      (DS.server_driver_history 'received
-        (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written))) **
+    Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+      (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written)) **
     pure (ST.server_local_event_end_to_end_correct
       'before 'after resp kind B.empty network application /\
       SZ.v written <= SZ.v resp.ST.network_out_len /\
       (resp.ST.status <> ST.StepOk ==> resp.ST.network_out_len == 0sz))
-  ensures traced_execution d log 'history 'before 'after 'identity 'secret 1
-    (write_status resp written)
+  ensures current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len 1 (write_status resp written)
 {
   unfold (S.traced_local_transition log 'history 'before 'after 'identity 'secret kind resp);
   with entropy. _;
@@ -183,11 +217,12 @@ ghost fn record_dispatch
     LP.append_l_nil entropy;
     ();
   };
-  rewrite (MR.snapshot d.DS.buffered_driver_tcp_history
-    (DS.server_driver_history 'received
-      (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written))))
-    as (MR.snapshot d.DS.buffered_driver_tcp_history
-      (DS.server_driver_history 'received (LT.sent 'before.CS.cs_wire_log.CL.raw_sent [step])));
+  rewrite (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+    d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+    (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written)))
+    as (Interrupted.after_write_sent (write_status resp written <> LocalTransportFailed)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+      (LT.sent 'before.CS.cs_wire_log.CL.raw_sent [step]));
   close_execution #log d #'history #'before #'after #'identity #'secret #[step] 1
     (write_status resp written);
 }
@@ -212,11 +247,8 @@ let append_execution (before middle after:CS.connection_state) (identity secret:
 inline_for_extraction
 fn classify_write (#log:GR.ref RT.trace) (d:DS.buffered_driver) (result:BN.local_write_result)
   requires
-    Interrupted.after_write
-      (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
-      d 'after 'certificate_chain 'credential_identity 'buffered 'buffered_len **
-    traced_execution d log 'history 'before 'after 'credential_identity
-      (O.private_material d.DS.buffered_driver_credentials) 1
+    current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+      (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1
       (write_status result.BN.local_write_resp result.BN.local_write_written) **
     pure (
       SZ.v result.BN.local_write_written <= SZ.v result.BN.local_write_resp.ST.network_out_len /\
@@ -224,20 +256,15 @@ fn classify_write (#log:GR.ref RT.trace) (d:DS.buffered_driver) (result:BN.local
        result.BN.local_write_resp.ST.network_out_len == 0sz))
   returns status:local_status
   ensures
-    Interrupted.after_write (status <> LocalTransportFailed)
-      d 'after 'certificate_chain 'credential_identity 'buffered 'buffered_len **
-    traced_execution d log 'history 'before 'after 'credential_identity
-      (O.private_material d.DS.buffered_driver_credentials) 1 status
+    current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+      (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status
 {
   let status = write_status result.BN.local_write_resp result.BN.local_write_written;
-  Interrupted.reindex d
-    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
-    (status <> LocalTransportFailed);
-  rewrite (traced_execution d log 'history 'before 'after 'credential_identity
-    (O.private_material d.DS.buffered_driver_credentials) 1
+  rewrite (current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+    (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1
     (write_status result.BN.local_write_resp result.BN.local_write_written))
-    as (traced_execution d log 'history 'before 'after 'credential_identity
-      (O.private_material d.DS.buffered_driver_credentials) 1 status);
+    as (current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+      (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status);
   status
 }
 
@@ -334,15 +361,8 @@ fn process_empty_local_event_exact_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution d log 'history 'st0 st1 'credential_identity
-        (O.private_material d.DS.buffered_driver_credentials) 1 status **
-      Interrupted.after_write (status <> LocalTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -388,14 +408,14 @@ fn process_empty_local_event_exact_once
       exact_network_out_len
       app_out
       app_out_len;
-  Interrupted.forget_sent d
-    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
   with st1 exact_network_out_bytes app_out_bytes.
     assert (
-      Interrupted.after_write
+      Interrupted.after_write_sent
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity
-        'buffered 'buffered_len **
+        'buffered 'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix exact_network_out_bytes result.BN.local_write_written)) **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to exact_network_out exact_network_out_bytes **
       pts_to app_out app_out_bytes);
@@ -487,15 +507,8 @@ fn process_empty_local_event_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution d log 'history 'st0 st1 'credential_identity
-        (O.private_material d.DS.buffered_driver_credentials) 1 status **
-      Interrupted.after_write (status <> LocalTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -516,13 +529,13 @@ fn process_empty_local_event_once
       network_out_len
       app_out
       app_out_len;
-  Interrupted.forget_sent d
-    (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len);
   with st1 network_out_bytes app_out_bytes.
     assert (
-      Interrupted.after_write
+      Interrupted.after_write_sent
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
-        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+        (B.append 'st0.CS.cs_wire_log.CL.raw_sent
+          (CPI.output_prefix network_out_bytes result.BN.local_write_written)) **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes);
   LocalOutput.lemma_failed_empty 'st0 st1 result.BN.local_write_resp
@@ -560,15 +573,8 @@ fn process_ready_empty_local_action_once_traced
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution d log 'history 'st0 st1 'credential_identity
-        (O.private_material d.DS.buffered_driver_credentials) 1 status **
-      Interrupted.after_write (status <> LocalTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -751,14 +757,12 @@ fn process_ready_empty_local_action_once_traced
           } else {
             close_empty_execution #log d #'st0 #'credential_identity
               #(O.private_material d.DS.buffered_driver_credentials) 1 LocalStepFailed;
-            Interrupted.keep_live d true;
             LocalStepFailed
           }
           }
           None -> {
             close_empty_execution #log d #'st0 #'credential_identity
               #(O.private_material d.DS.buffered_driver_credentials) 1 LocalStepFailed;
-            Interrupted.keep_live d true;
             LocalStepFailed
           }
         }
@@ -871,14 +875,12 @@ fn process_ready_empty_local_action_once_traced
       _ -> {
         close_empty_execution #log d #'st0 #'credential_identity
           #(O.private_material d.DS.buffered_driver_credentials) 1 LocalUnsupported;
-        Interrupted.keep_live d true;
         LocalUnsupported
       }
     }
   } else {
     close_empty_execution #log d #'st0 #'credential_identity
       #(O.private_material d.DS.buffered_driver_credentials) 1 LocalNotReady;
-    Interrupted.keep_live d true;
     LocalNotReady
   }
 }
@@ -912,15 +914,9 @@ fn rec drain_ready_empty_local_actions_traced
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution d log 'history 'st0 st1 'credential_identity
-        (O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) result.drain_last **
-      Interrupted.after_write (result.drain_last <> LocalTransportFailed)
-        d
-        st1
-        'certificate_chain
-        'credential_identity
-        'buffered
-        'buffered_len **
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials)
+        'buffered 'buffered_len (SZ.v fuel) result.drain_last **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -934,7 +930,6 @@ fn rec drain_ready_empty_local_actions_traced
   if (fuel = 0sz) {
     close_empty_execution #log d #'st0 #'credential_identity
       #(O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) LocalNotReady;
-    Interrupted.keep_live d true;
     ({
       drain_last = LocalNotReady;
       drain_exhausted = true;
@@ -951,20 +946,22 @@ fn rec drain_ready_empty_local_actions_traced
         app_out_len;
     match status {
       LocalProcessed -> {
-        Interrupted.resume d true;
         with st1 network_out_bytes app_out_bytes.
           assert (
-            DS.buffered_driver_exactly
-              d st1 'certificate_chain 'credential_identity
-              'buffered 'buffered_len **
+            current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+              (O.private_material d.DS.buffered_driver_credentials)
+              'buffered 'buffered_len 1 LocalProcessed **
             pts_to empty_payload 'empty_payload_bytes **
             pts_to network_out network_out_bytes **
             pts_to app_out app_out_bytes);
+        unfold (current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+          (O.private_material d.DS.buffered_driver_credentials)
+          'buffered 'buffered_len 1 LocalProcessed);
+        with first. _;
+        Interrupted.forget_sent d true;
+        Interrupted.resume d true;
         let next_fuel = SZ.sub fuel 1sz;
         assert (pure (SZ.v next_fuel < SZ.v fuel));
-        unfold (traced_execution d log 'history 'st0 st1 'credential_identity
-          (O.private_material d.DS.buffered_driver_credentials) 1 LocalProcessed);
-        with first. _;
         let result = drain_ready_empty_local_actions_traced #log
           d
           empty_payload
@@ -974,21 +971,19 @@ fn rec drain_ready_empty_local_actions_traced
           app_out_len
           next_fuel;
         with st2 network_out_bytes2 app_out_bytes2. _;
-        unfold (traced_execution d log (List.append 'history (LT.draws first))
-          st1 st2 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
-          (SZ.v next_fuel) result.drain_last);
+        unfold (current_execution d log (List.append 'history (LT.draws first))
+          st1 st2 'certificate_chain 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+          'buffered 'buffered_len (SZ.v next_fuel) result.drain_last);
         with rest. _;
         append_execution 'st0 st1 st2 'credential_identity
           (O.private_material d.DS.buffered_driver_credentials)
           1 (SZ.v next_fuel) result.drain_last first rest;
-        with final_received.
-          assert (MR.snapshot d.DS.buffered_driver_tcp_history
-            (DS.server_driver_history final_received (LT.sent st1.CS.cs_wire_log.CL.raw_sent rest)));
-        rewrite (MR.snapshot d.DS.buffered_driver_tcp_history
-          (DS.server_driver_history final_received (LT.sent st1.CS.cs_wire_log.CL.raw_sent rest)))
-          as (MR.snapshot d.DS.buffered_driver_tcp_history
-            (DS.server_driver_history final_received
-              (LT.sent 'st0.CS.cs_wire_log.CL.raw_sent (List.append first rest))));
+        rewrite (Interrupted.after_write_sent (result.drain_last <> LocalTransportFailed)
+          d st2 'certificate_chain 'credential_identity 'buffered 'buffered_len
+          (LT.sent st1.CS.cs_wire_log.CL.raw_sent rest))
+          as (Interrupted.after_write_sent (result.drain_last <> LocalTransportFailed)
+            d st2 'certificate_chain 'credential_identity 'buffered 'buffered_len
+            (LT.sent 'st0.CS.cs_wire_log.CL.raw_sent (List.append first rest)));
         LP.append_assoc (Ghost.reveal 'history) (LT.draws first) (LT.draws rest);
         rewrite (GR.pts_to log
           (List.append (List.append 'history (LT.draws first)) (LT.draws rest)))
@@ -1063,6 +1058,7 @@ fn process_ready_empty_local_action_once
   let log = GR.alloc #RT.trace [];
   let status = process_ready_empty_local_action_once_traced #log
     d empty_payload network_out network_out_len app_out app_out_len;
+  observe_execution #log d 1 status;
   forget_execution #log d 1 status;
   with st1 network_out_bytes app_out_bytes.
     assert (
@@ -1111,6 +1107,7 @@ fn drain_ready_empty_local_actions
   let log = GR.alloc #RT.trace [];
   let result = drain_ready_empty_local_actions_traced #log
     d empty_payload network_out network_out_len app_out app_out_len fuel;
+  observe_execution #log d (SZ.v fuel) result.drain_last;
   forget_execution #log d (SZ.v fuel) result.drain_last;
   with st1 network_out_bytes app_out_bytes.
     assert (

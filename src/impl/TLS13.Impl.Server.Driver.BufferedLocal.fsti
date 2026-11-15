@@ -79,6 +79,25 @@ ghost fn forget_execution
   requires traced_execution d log 'history 'before 'after 'identity 'secret fuel last
   ensures traced_actions log 'history fuel last
 
+let current_execution
+  (d:DS.buffered_driver) (log:GR.ref RT.trace) (history:RT.trace)
+  (before after:CS.connection_state) (certificate_chain identity secret:B.bytes)
+  (buffered:B.bytes) (buffered_len:SZ.t) (fuel:nat) (last:local_status) : slprop =
+  exists* (steps:list LT.step).
+    GR.pts_to log (List.append history (LT.draws steps)) **
+    Interrupted.after_write_sent (last <> LocalTransportFailed)
+      d after certificate_chain identity buffered buffered_len
+      (LT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
+    pure (execution before after identity secret fuel last steps)
+
+ghost fn observe_execution
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:local_status)
+  requires current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last
+  ensures traced_execution d log 'history 'before 'after 'identity 'secret fuel last **
+    Interrupted.after_write (last <> LocalTransportFailed)
+      d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+
 fn process_ready_empty_local_action_once_traced
   (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
@@ -102,10 +121,8 @@ fn process_ready_empty_local_action_once_traced
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution d log 'history 'st0 st1 'credential_identity
-        (O.private_material d.DS.buffered_driver_credentials) 1 status **
-      Interrupted.after_write (status <> LocalTransportFailed)
-        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -139,10 +156,9 @@ fn drain_ready_empty_local_actions_traced
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      traced_execution d log 'history 'st0 st1 'credential_identity
-        (O.private_material d.DS.buffered_driver_credentials) (SZ.v fuel) result.drain_last **
-      Interrupted.after_write (result.drain_last <> LocalTransportFailed)
-        d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials)
+        'buffered 'buffered_len (SZ.v fuel) result.drain_last **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
