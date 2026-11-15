@@ -13,6 +13,7 @@ module CR = TLS13.Impl.ConnectionState.Repr
 module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
+module BT = Common.BufferedTCP
 module DS = TLS13.Impl.Server.Driver.State
 module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module M = TLS13.Messages
@@ -22,6 +23,7 @@ module ST = TLS13.Impl.Server.Types
 module Sig = TLS13.Impl.Server.SignaturePreservation
 module SZ = FStar.SizeT
 module T = TLS13.Types
+module W = TLS13.Wire.Spec
 module U8 = FStar.UInt8
 module GSHbody = TLS13.Wire.Generated.ServerHello_body
 module GNG = TLS13.Wire.Generated.NamedGroup
@@ -66,6 +68,17 @@ let current_flight (d:DS.buffered_driver) (before after:CS.connection_state)
   exists* (output:flight_output).
     Interrupted.after_write_sent (result <> ServerFlightTransportFailed)
       d after certificate_chain identity buffered buffered_len
+      (B.append before.CS.cs_wire_log.CL.raw_sent
+        (CPI.output_prefix output.network output.written)) **
+    pure (flight_output_correct before after result output)
+
+let current_flight_indexed (d:DS.buffered_driver)
+  (model:BT.phys_buffer) (received committed:B.bytes) (before after:CS.connection_state)
+  (certificate_chain identity:B.bytes) (buffered:B.bytes) (buffered_len:SZ.t)
+  (result:server_flight_result) : slprop =
+  exists* (output:flight_output).
+    Interrupted.settled_indexed (result <> ServerFlightTransportFailed)
+      d after certificate_chain identity buffered buffered_len model received committed
       (B.append before.CS.cs_wire_log.CL.raw_sent
         (CPI.output_prefix output.network output.written)) **
     pure (flight_output_correct before after result output)
@@ -309,13 +322,13 @@ fn select_default_server_parameters_from_payload_once
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to payload 'payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -333,13 +346,13 @@ fn select_default_server_parameters_from_payload_once
   returns resp:ST.server_response
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      DS.buffered_driver_indexed
         d
         st1
         'certificate_chain
         'credential_identity
         'buffered
-        'buffered_len **
+        'buffered_len 'model 'received 'committed 'sent **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -359,13 +372,13 @@ fn send_server_hello_from_payload_once
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to payload 'payload_bytes **
     pts_to app_out 'old_app_out **
     pure (
@@ -393,19 +406,19 @@ fn send_server_hello_from_payload_once
            (M.TlsHandshake (M.ServerHello sh)))))
   returns result:BN.local_write_result
   ensures
-    exists* st1 app_out_bytes network_out_bytes received.
+    exists* st1 app_out_bytes network_out_bytes.
       MR.snapshot d.DS.buffered_driver_tcp_history
-        (DS.server_driver_history received
+        (DS.server_driver_history 'received
           (B.append 'st0.CS.cs_wire_log.CL.raw_sent
             (CPI.output_prefix network_out_bytes result.BN.local_write_written))) **
-      Interrupted.after_write_sent
+      Interrupted.settled_indexed
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d
         st1
         'certificate_chain
         'credential_identity
         'buffered
-        'buffered_len
+        'buffered_len 'model 'received 'committed
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes result.BN.local_write_written)) **
       pts_to payload 'payload_bytes **
@@ -446,13 +459,13 @@ fn derive_shared_secret_from_payload_once
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to payload 'payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -468,13 +481,13 @@ fn derive_shared_secret_from_payload_once
   returns resp:ST.server_response
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      DS.buffered_driver_exactly
+      DS.buffered_driver_indexed
         d
         st1
         'certificate_chain
         'credential_identity
         'buffered
-        'buffered_len **
+        'buffered_len 'model 'received 'committed 'sent **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -498,7 +511,7 @@ fn derive_shared_secret_from_payload_once
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
-fn select_derive_send_server_hello_from_payload_once
+fn select_derive_send_server_hello_from_payload_once_indexed
   (d:DS.buffered_driver)
   (payload:array U8.t)
   (payload_len:SZ.t)
@@ -507,13 +520,13 @@ fn select_derive_send_server_hello_from_payload_once
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to payload 'payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -547,7 +560,8 @@ fn select_derive_send_server_hello_from_payload_once
   returns result:server_flight_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      current_flight d 'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
+      current_flight_indexed d 'model 'received 'committed
+        'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **
@@ -557,6 +571,56 @@ fn select_derive_send_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
+        selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        Sig.same 'st0 st1)
+
+fn select_derive_send_server_hello_from_payload_once
+  (d:DS.buffered_driver)
+  (payload:array U8.t)
+  (payload_len:SZ.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to payload 'payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'payload_bytes == SZ.v payload_len /\
+      SZ.v payload_len == 128 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      network_out_len == DS.driver_network_out_capacity /\
+      app_out_len == DS.driver_app_out_capacity /\
+      ST.server_local_event_input_ready
+        'st0 ST.LocalSelectServerParameters (Ghost.reveal 'payload_bytes) /\
+      (Seq.length (CL.raw_slice (Ghost.reveal 'payload_bytes) 0 32) == 32 ==>
+       (CL.raw_slice (Ghost.reveal 'payload_bytes) 0 32 <: Seq.lseq U8.t 32) <>
+         GSHbody.serverHello_body_cst) /\
+      (let sh =
+         SS.mk_server_hello_witness (CM.stored_client_hello_named_group 'st0)
+           (CL.raw_slice (Ghost.reveal 'payload_bytes) 0 32)
+           (CryptoSpec.kex_public_from_private (CM.stored_client_hello_kex_group 'st0)
+             (CL.raw_slice (Ghost.reveal 'payload_bytes) 32 64))
+           (CM.stored_client_hello_session_id 'st0) (CM.server_selected_suite 'st0) in
+       B.length (W.serialize_handshake (M.ServerHello sh)) ==
+         58 + CryptoSpec.kex_public_len (CM.stored_client_hello_kex_group 'st0) +
+           Seq.length (CM.stored_client_hello_session_id 'st0)))
+  returns result:server_flight_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      current_flight d 'st0 st1 'certificate_chain 'credential_identity 'buffered 'buffered_len result **
+      pts_to payload 'payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        (result == ServerFlightOk ==>
+         st1.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
         Sig.same 'st0 st1)
 

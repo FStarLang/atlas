@@ -594,6 +594,15 @@ The enclosing server handshake still uses those legacy APIs.
 I/O index through actual server startup; the existing startup API delegates
 and forgets them. Startup wire-log preservation is factored into a small lemma,
 and the indexed startup verifies with the proof limit reduced from 100 to 10.
+The classical
+`select_derive_send_server_hello_from_payload_once_indexed` flight now retains
+the same physical input indices through selection, DH derivation, the actual
+readiness query, and ServerHello transmission. `current_flight_indexed` joins
+them with the exact requested/written output witness, including derivation
+failure, send-not-ready, and partial-write returns. Its primitive
+selection/derive/send helpers now require indexed ownership. The existing
+complete-flight API delegates and explicitly forgets the added input indices.
+The hybrid flight and enclosing mixed handshake still need this strengthening.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or
