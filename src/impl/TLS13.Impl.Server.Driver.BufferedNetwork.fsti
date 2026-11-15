@@ -51,6 +51,10 @@ noeq type buffered_network_result = {
   buffered_network_new_len: SZ.t;
 }
 
+noextract
+let result_input (result:buffered_network_result) : GTot B.bytes =
+  Ghost.reveal result.buffered_network_read.network_read_prefix
+
 noeq type completed_drive = {
   completed_drive_outcome:
     BS.drive_outcome unit ST.server_status buffered_network_result;
@@ -307,12 +311,27 @@ fn process_local_event
           SZ.v result.local_write_resp.ST.network_out_len)
 
 noextract
+let completed_drive_input (pending:B.bytes) (result:completed_drive) : prop =
+  BS.drive_input_matches result_input
+    (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks))
+    result.completed_drive_outcome
+
+noextract
+let completed_drive_received_input (before:CS.connection_state) (result:completed_drive) : prop =
+  ST.server_connection_control_not_failed before ==>
+    (exists pending.
+      Seq.equal (Ghost.reveal result.completed_drive_read_start)
+        (B.append before.CS.cs_wire_log.CL.raw_received pending) /\
+      completed_drive_input pending result)
+
+noextract
 let completed_drive_correct
   (st0 st1:CS.connection_state)
   (old_network_out network_out old_app_out app_out:B.bytes)
   (result:completed_drive)
   : prop =
-  match result.completed_drive_outcome with
+  completed_drive_received_input st0 result /\
+  (match result.completed_drive_outcome with
   | BS.DriveExhausted ->
     st1 == st0 /\
     Seq.equal network_out old_network_out /\
@@ -358,7 +377,7 @@ let completed_drive_correct
     error <> ST.StepOk
   | BS.DriveProgress _ _ _
   | BS.DriveBufferFull _ _ ->
-    False
+    False)
 
 inline_for_extraction
 fn drive_traced
@@ -383,6 +402,7 @@ fn drive_traced
     pure (
       Ghost.reveal result.completed_drive_read_start == 'received /\
       Ghost.reveal result.completed_drive_read_chunks == chunks /\
+      completed_drive_input 'buffered result /\
       List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
       B.length buffered_after == SZ.v result.completed_drive_pending_len /\
       B.length network_out_bytes == SZ.v network_out_capacity /\

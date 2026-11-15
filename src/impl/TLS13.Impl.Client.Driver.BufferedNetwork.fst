@@ -322,6 +322,7 @@ fn process
       decide
       needs_more
       result_valid
+      result_input
       owns
       terminal
       buffer_full
@@ -526,6 +527,7 @@ fn process
         decide
         needs_more
         result_valid
+        result_input
         owns
         terminal
         buffer_full
@@ -891,6 +893,7 @@ fn process
           decide
           needs_more
           result_valid
+          result_input
           owns
           terminal
           buffer_full
@@ -919,6 +922,7 @@ fn process
           decide
           needs_more
           result_valid
+          result_input
           owns
           terminal
           buffer_full
@@ -1541,6 +1545,7 @@ unfold let client_endpoint
   BS.bse_decide = decide;
   BS.bse_needs_more = needs_more;
   BS.bse_result_valid = result_valid;
+  BS.bse_result_input = result_input;
   BS.bse_owns = owns;
   BS.bse_terminal = terminal;
   BS.bse_buffer_full = buffer_full;
@@ -1605,13 +1610,15 @@ noextract
 let public_drive_post_traced
   (d:top_buffered_driver) (network_out:array U8.t) (network_out_capacity:SZ.t)
   (app_out:array U8.t) (app_out_capacity:SZ.t)
-  (initial_state:CS.connection_state) (initial_network_out initial_app_out received:B.bytes)
+  (initial_state:CS.connection_state) (initial_network_out initial_app_out received pending:B.bytes)
   (read_log:GR.ref (list B.bytes)) (read_history:list B.bytes) (fuel:nat)
   (outcome:BS.drive_outcome unit CT.client_status buffered_network_result) : slprop =
   BS.traced_drive_post client_endpoint
     (make_endpoint d network_out network_out_capacity app_out app_out_capacity)
     (make_endpoint_state initial_state initial_network_out initial_app_out)
-    received read_log read_history fuel outcome
+    received pending read_log read_history fuel outcome **
+  pure (CT.connection_control_not_failed initial_state ==>
+    Seq.equal received (B.append initial_state.CS.cs_wire_log.CL.raw_received pending))
 
 ghost fn index_received (d:top_buffered_driver)
   requires top_buffered_driver_exactly d 'st 'buffered 'buffered_len
@@ -1671,7 +1678,7 @@ fn drive_until_conclusive_traced
       app_out_capacity
       'st0
       'old_network_out
-      'old_app_out 'received read_log 'read_history (SZ.v fuel)
+      'old_app_out 'received 'buffered read_log 'read_history (SZ.v fuel)
       outcome
 {
   let e =
@@ -1803,7 +1810,7 @@ fn drive_until_conclusive_traced
       client_endpoint
       e
       (Ghost.reveal st)
-      'received read_log 'read_history (SZ.v fuel)
+      'received (BT.pending model) read_log 'read_history (SZ.v fuel)
       outcome)
     as
     (BS.traced_drive_post
@@ -1815,7 +1822,7 @@ fn drive_until_conclusive_traced
         app_out
         app_out_capacity)
       (make_endpoint_state 'st0 'old_network_out 'old_app_out)
-      'received read_log 'read_history (SZ.v fuel)
+      'received 'buffered read_log 'read_history (SZ.v fuel)
       outcome);
   fold (public_drive_post_traced
     d
@@ -1825,7 +1832,7 @@ fn drive_until_conclusive_traced
     app_out_capacity
     'st0
     'old_network_out
-    'old_app_out 'received read_log 'read_history (SZ.v fuel)
+    'old_app_out 'received 'buffered read_log 'read_history (SZ.v fuel)
     outcome);
   outcome
 }
@@ -1853,7 +1860,7 @@ fn drive_until_conclusive
   let outcome = drive_until_conclusive_traced #read_log d network_out network_out_capacity
     app_out app_out_capacity buffered_len fuel;
   unfold (public_drive_post_traced d network_out network_out_capacity app_out app_out_capacity
-    'st0 'old_network_out 'old_app_out received read_log [] (SZ.v fuel) outcome);
+    'st0 'old_network_out 'old_app_out received 'buffered read_log [] (SZ.v fuel) outcome);
   BS.forget_read_journal #read_log client_endpoint
     (make_endpoint d network_out network_out_capacity app_out app_out_capacity) (SZ.v fuel) outcome;
   GR.free read_log;
@@ -1980,6 +1987,7 @@ fn drive_traced
       pure (
         Ghost.reveal result.completed_drive_read_start == 'received /\
         Ghost.reveal result.completed_drive_read_chunks == chunks /\
+        completed_drive_input 'buffered result /\
         List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\
         B.length network_out_bytes == SZ.v network_out_capacity /\
@@ -2014,7 +2022,7 @@ fn drive_traced
     app_out_capacity
     'st0
     'old_network_out
-    'old_app_out 'received read_log 'read_history (SZ.v fuel)
+    'old_app_out 'received 'buffered read_log 'read_history (SZ.v fuel)
     outcome);
   unfold (BS.traced_drive_post
     client_endpoint
@@ -2025,7 +2033,7 @@ fn drive_traced
       app_out
       app_out_capacity)
     (make_endpoint_state 'st0 'old_network_out 'old_app_out)
-    'received read_log 'read_history (SZ.v fuel)
+    'received 'buffered read_log 'read_history (SZ.v fuel)
     outcome);
   with chunks. _;
   introduce exists* current_received.

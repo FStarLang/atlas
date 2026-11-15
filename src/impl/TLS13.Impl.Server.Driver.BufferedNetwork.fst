@@ -388,6 +388,7 @@ fn process
       decide
       needs_more
       result_valid
+      result_input
       owns
       terminal
       buffer_full
@@ -533,6 +534,7 @@ fn process
         decide
         needs_more
         result_valid
+        result_input
         owns
         terminal
         buffer_full
@@ -881,6 +883,7 @@ fn process
           decide
           needs_more
           result_valid
+          result_input
           owns
           terminal
           buffer_full
@@ -909,6 +912,7 @@ fn process
           decide
           needs_more
           result_valid
+          result_input
           owns
           terminal
           buffer_full
@@ -1605,6 +1609,7 @@ fn process_local_event_traced
       BS.bse_decide = decide;
       BS.bse_needs_more = needs_more;
       BS.bse_result_valid = result_valid;
+      BS.bse_result_input = result_input;
       BS.bse_owns = owns;
       BS.bse_terminal = terminal;
       BS.bse_buffer_full = buffer_full;
@@ -1919,6 +1924,7 @@ fn drive_traced
       pure (
         Ghost.reveal result.completed_drive_read_start == 'received /\
         Ghost.reveal result.completed_drive_read_chunks == chunks /\
+        completed_drive_input 'buffered result /\
         List.length chunks + SZ.v (BS.drive_fuel_left result.completed_drive_outcome) == SZ.v fuel /\
         B.length buffered_after == SZ.v result.completed_drive_pending_len /\
         B.length network_out_bytes == SZ.v network_out_capacity /\
@@ -2054,11 +2060,15 @@ fn drive_traced
       (Ghost.hide committed)
       (Ghost.hide model)
       fuel;
+  rewrite (BS.traced_drive_post server_endpoint e (Ghost.reveal st)
+    'received (BT.pending model) read_log 'read_history (SZ.v fuel) outcome)
+    as (BS.traced_drive_post server_endpoint e (Ghost.reveal st)
+      'received 'buffered read_log 'read_history (SZ.v fuel) outcome);
   unfold (BS.traced_drive_post
     server_endpoint
     e
     (Ghost.reveal st)
-    'received read_log 'read_history (SZ.v fuel)
+    'received 'buffered read_log 'read_history (SZ.v fuel)
     outcome);
   with chunks. _;
   introduce exists* current_received.

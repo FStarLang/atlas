@@ -107,12 +107,31 @@ let read_delivers
      Seq.equal (BT.pending b') (Seq.append (BT.pending b) chunk) /\
      Seq.equal received' (Seq.append received chunk))
 
+let process_input_matches
+  (#output #error #result:Type0)
+  (result_input:result -> GTot TCP.bytes)
+  (pending:TCP.bytes)
+  (outcome:process_outcome output error result) : prop =
+  match outcome with
+  | ProcessBufferFull r | Processed r _ -> Seq.equal (result_input r) pending
+
+let drive_input_matches
+  (#output #error #result:Type0)
+  (result_input:result -> GTot TCP.bytes)
+  (pending:TCP.bytes)
+  (outcome:drive_outcome output error result) : prop =
+  match outcome with
+  | DriveExhausted -> True
+  | DriveBufferFull r _ | DriveProgress r _ _ | DriveYield r _ _ _ | DriveReject r _ _ ->
+    Seq.equal (result_input r) pending
+
 noextract
 let process_post
   (#endpoint #state #output #error #result:Type0)
   (decide:result -> GTot (classification output error))
   (needs_more:state -> TCP.bytes -> prop)
   (result_valid:endpoint -> state -> result -> state -> prop)
+  (result_input:result -> GTot TCP.bytes)
   (owns:endpoint -> state -> TCP.bytes -> TCP.bytes -> BT.phys_buffer -> slprop)
   (terminal:endpoint -> state -> TCP.bytes -> slprop)
   (buffer_full:endpoint -> state -> TCP.bytes -> slprop)
@@ -123,7 +142,8 @@ let process_post
   (b:BT.phys_buffer)
   (outcome:process_outcome output error result)
   : slprop =
-  match outcome with
+  pure (process_input_matches result_input (BT.pending b) outcome) **
+  (match outcome with
   | ProcessBufferFull r ->
     exists* st' committed' b'.
       buffer_full e st' received **
@@ -185,7 +205,7 @@ let process_post
             committed
             committed'
             b
-            b')
+            b'))
 
 noextract
 class buffered_stream_endpoint
@@ -204,6 +224,9 @@ class buffered_stream_endpoint
 
   bse_result_valid:
     endpoint -> before:state -> result -> after:state -> prop;
+
+  bse_result_input:
+    result -> GTot TCP.bytes;
 
   bse_owns:
     endpoint -> state -> TCP.bytes -> TCP.bytes -> BT.phys_buffer -> slprop;
@@ -262,6 +285,7 @@ class buffered_stream_endpoint
             bse_decide
             bse_needs_more
             bse_result_valid
+            bse_result_input
             bse_owns
             bse_terminal
             bse_buffer_full
@@ -373,13 +397,14 @@ noextract
 let traced_drive_post
   (#endpoint #state #output #error #result:Type0)
   (ep:buffered_stream_endpoint endpoint state output error result)
-  (e:endpoint) (initial:state) (received:TCP.bytes)
+  (e:endpoint) (initial:state) (received pending:TCP.bytes)
   (log:GR.ref (list TCP.bytes)) (history:list TCP.bytes)
   (fuel:nat) (outcome:drive_outcome output error result) : slprop =
   exists* (chunks:list TCP.bytes).
     GR.pts_to log (L.append history chunks) **
     drive_post_received ep e initial (received_after received chunks) outcome **
-    pure (L.length chunks + SZ.v (drive_fuel_left outcome) == fuel)
+    pure (L.length chunks + SZ.v (drive_fuel_left outcome) == fuel /\
+      drive_input_matches ep.bse_result_input (received_after pending chunks) outcome)
 
 inline_for_extraction noextract
 fn drive_until_conclusive_traced
@@ -393,15 +418,15 @@ fn drive_until_conclusive_traced
     ep.bse_owns e (Ghost.reveal st) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal b)
   returns outcome:drive_outcome output error result
   ensures traced_drive_post ep e (Ghost.reveal st) (Ghost.reveal received)
-    log 'history (SZ.v fuel) outcome
+    (BT.pending (Ghost.reveal b)) log 'history (SZ.v fuel) outcome
 
 ghost fn forget_read_journal
   (#log:GR.ref (list TCP.bytes))
   (#endpoint #state #output #error #result:Type0)
   (ep:buffered_stream_endpoint endpoint state output error result)
-  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#history:list TCP.bytes)
+  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#pending:TCP.bytes) (#history:list TCP.bytes)
   (fuel:nat) (outcome:drive_outcome output error result)
-  requires traced_drive_post ep e st initial log history fuel outcome
+  requires traced_drive_post ep e st initial pending log history fuel outcome
   ensures drive_post ep e st outcome **
     (exists* chunks. GR.pts_to log (L.append history chunks)) **
     pure (SZ.v (drive_fuel_left outcome) <= fuel)

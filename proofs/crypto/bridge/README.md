@@ -675,6 +675,17 @@ every cleanup path, including partial writes, retained-input refusal, and
 missing application keys. The existing success guards and legacy entrypoints
 are preserved. These are endpoint I/O correspondence results, not yet a
 probabilistic interpretation or cryptographic theorem for the complete endpoints.
+`Common.BufferedStream` additionally ties every processing result to the exact
+physical pending bytes supplied to that call. Its traced loop preserves that
+input as the initial pending bytes followed by the same recorded read chunks,
+including rejection and buffer-full outcomes; exhaustion asserts no fictitious
+processing result. Both actual endpoint adapters expose `completed_drive_input`.
+Their strengthened `completed_drive_correct` also ties this input to the
+receipt's initial received history and the entry state's consumed wire log
+when that entry state is not failed. Thus the mixed journals retain a
+received-input correspondence, not merely functional behavior on an unrelated
+result-carried byte string. This does not yet construct the total public
+controller or its probability law.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or

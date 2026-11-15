@@ -68,7 +68,10 @@ module Common.BufferedStream
     * [bse_process] classifies the current pending RELATIONALLY, threading the
       received history UNCHANGED, including rejection (processing does not read
       the network). [bse_result_valid] retains the endpoint-specific correctness
-      theorem for the returned result across the generic loop. NeedMore is an
+      theorem for the returned result across the generic loop. The result's
+      [bse_result_input] is exactly the physical pending bytes supplied to
+      processing; the traced loop ties those bytes to its actual read chunks.
+      NeedMore is an
       *exact stutter* — it transitions exclusive live ownership to [bse_read_auth]
       only when the buffer still has free space ([BT.free_space b' > 0]); if the
       buffer is FULL it instead goes to [bse_buffer_full] (a scheduler failure)
@@ -781,6 +784,7 @@ ghost fn record_read
   returns chunk:Ghost.erased TCP.bytes
   ensures GR.pts_to log (L.append history (L.append chunks [Ghost.reveal chunk])) **
     pure (after == received_after initial (L.append chunks [Ghost.reveal chunk]) /\
+      BT.pending b' == Seq.append (BT.pending b) (Ghost.reveal chunk) /\
       L.length (L.append chunks [Ghost.reveal chunk]) == L.length chunks + 1)
 {
   let chunk:Ghost.erased TCP.bytes = Ghost.hide (ID.indefinite_description_ghost TCP.bytes
@@ -788,6 +792,7 @@ ghost fn record_read
       Seq.equal (BT.pending b') (Seq.append (BT.pending b) c) /\
       Seq.equal after (Seq.append before c)));
   Seq.lemma_eq_elim after (Seq.append before (Ghost.reveal chunk));
+  Seq.lemma_eq_elim (BT.pending b') (Seq.append (BT.pending b) (Ghost.reveal chunk));
   append_read_history initial chunks (Ghost.reveal chunk);
   GR.write log (Ghost.hide (L.append history (L.append chunks [Ghost.reveal chunk])));
   chunk
@@ -797,23 +802,25 @@ ghost fn close_read_journal
   (#log:GR.ref (list TCP.bytes))
   (#endpoint #state #output #error #result:Type0)
   (ep:buffered_stream_endpoint endpoint state output error result)
-  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#history:list TCP.bytes)
+  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#pending:TCP.bytes) (#history:list TCP.bytes)
   (#chunks:list TCP.bytes) (#received:TCP.bytes)
   (fuel:nat) (outcome:drive_outcome output error result)
   requires GR.pts_to log (L.append history chunks) **
     drive_post_received ep e st received outcome **
     pure (received == received_after initial chunks /\
-      L.length chunks + SZ.v (drive_fuel_left outcome) == fuel)
-  ensures traced_drive_post ep e st initial log history fuel outcome
+      L.length chunks + SZ.v (drive_fuel_left outcome) == fuel /\
+      drive_input_matches ep.bse_result_input (received_after pending chunks) outcome)
+  ensures traced_drive_post ep e st initial pending log history fuel outcome
 {
   rewrite (drive_post_received ep e st received outcome)
     as (drive_post_received ep e st (received_after initial chunks) outcome);
   introduce exists* (reads:list TCP.bytes).
     GR.pts_to log (L.append history reads) **
     drive_post_received ep e st (received_after initial reads) outcome **
-    pure (L.length reads + SZ.v (drive_fuel_left outcome) == fuel)
+    pure (L.length reads + SZ.v (drive_fuel_left outcome) == fuel /\
+      drive_input_matches ep.bse_result_input (received_after pending reads) outcome)
     with chunks;
-  fold (traced_drive_post ep e st initial log history fuel outcome);
+  fold (traced_drive_post ep e st initial pending log history fuel outcome);
 }
 
 inline_for_extraction noextract
@@ -838,7 +845,7 @@ fn drive_until_conclusive_traced
   returns outcome:drive_outcome output error result
   ensures
     traced_drive_post ep e (Ghost.reveal st) (Ghost.reveal received)
-      log 'history (SZ.v fuel) outcome
+      (BT.pending (Ghost.reveal b)) log 'history (SZ.v fuel) outcome
 {
   LP.append_l_nil (Ghost.reveal 'history);
   let mut fuel_left = fuel;
@@ -847,6 +854,7 @@ fn drive_until_conclusive_traced
       GR.pts_to log (L.append 'history chunks) **
       ep.bse_owns e (Ghost.reveal st) received' committed' b' **
       pure (received' == received_after (Ghost.reveal received) chunks /\
+        BT.pending b' == received_after (BT.pending (Ghost.reveal b)) chunks /\
         L.length chunks + SZ.v fuel == SZ.v fuel)
     with [];
   while (true)
@@ -860,6 +868,7 @@ fn drive_until_conclusive_traced
         committed'
         b' **
       pure (received' == received_after (Ghost.reveal received) chunks /\
+        BT.pending b' == received_after (BT.pending (Ghost.reveal b)) chunks /\
         L.length chunks + SZ.v (Pulse.Lib.Reference.read fuel_left) == SZ.v fuel)
     decreases (FStar.SizeT.v (Pulse.Lib.Reference.read fuel_left))
   {
@@ -880,7 +889,7 @@ fn drive_until_conclusive_traced
           (Ghost.reveal st)
           received'
           DriveExhausted);
-      close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received)
+      close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received) #(BT.pending (Ghost.reveal b))
         #'history #chunks #received' (SZ.v fuel) DriveExhausted;
       return DriveExhausted;
     };
@@ -905,6 +914,7 @@ fn drive_until_conclusive_traced
             ep.bse_decide
             ep.bse_needs_more
             ep.bse_result_valid
+            ep.bse_result_input
             ep.bse_owns
             ep.bse_terminal
             ep.bse_buffer_full
@@ -930,7 +940,7 @@ fn drive_until_conclusive_traced
             (Ghost.reveal st)
             received'
             (DriveBufferFull r current_fuel));
-        close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received)
+        close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received) #(BT.pending (Ghost.reveal b))
           #'history #chunks #received' (SZ.v fuel) (DriveBufferFull r current_fuel);
         return DriveBufferFull r current_fuel;
       }
@@ -940,6 +950,7 @@ fn drive_until_conclusive_traced
             ep.bse_decide
             ep.bse_needs_more
             ep.bse_result_valid
+            ep.bse_result_input
             ep.bse_owns
             ep.bse_terminal
             ep.bse_buffer_full
@@ -1017,6 +1028,7 @@ fn drive_until_conclusive_traced
             let next_fuel = FStar.SizeT.sub current_fuel 1sz;
             let chunk = record_read #log #'history #(Ghost.reveal received) #chunks
               #received' #received_after_read #b' #b_after_read;
+            append_read_history (BT.pending (Ghost.reveal b)) chunks (Ghost.reveal chunk);
             assert (pure (
               FStar.SizeT.v next_fuel < FStar.SizeT.v current_fuel /\
               FStar.SizeT.v next_fuel <= FStar.SizeT.v fuel));
@@ -1040,7 +1052,7 @@ fn drive_until_conclusive_traced
                 (Ghost.reveal st)
                 received'
                 (DriveProgress r consumed current_fuel));
-            close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received)
+            close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received) #(BT.pending (Ghost.reveal b))
               #'history #chunks #received' (SZ.v fuel) (DriveProgress r consumed current_fuel);
             return DriveProgress r consumed current_fuel;
           }
@@ -1062,7 +1074,7 @@ fn drive_until_conclusive_traced
                 (Ghost.reveal st)
                 received'
                 (DriveYield r consumed output current_fuel));
-            close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received)
+            close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received) #(BT.pending (Ghost.reveal b))
               #'history #chunks #received' (SZ.v fuel) (DriveYield r consumed output current_fuel);
             return DriveYield r consumed output current_fuel;
           }
@@ -1083,7 +1095,7 @@ fn drive_until_conclusive_traced
                 (Ghost.reveal st)
                 received'
                 (DriveReject r error current_fuel));
-            close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received)
+            close_read_journal #log ep e #(Ghost.reveal st) #(Ghost.reveal received) #(BT.pending (Ghost.reveal b))
               #'history #chunks #received' (SZ.v fuel) (DriveReject r error current_fuel);
             return DriveReject r error current_fuel;
           }
@@ -1098,14 +1110,14 @@ ghost fn forget_read_journal
   (#log:GR.ref (list TCP.bytes))
   (#endpoint #state #output #error #result:Type0)
   (ep:buffered_stream_endpoint endpoint state output error result)
-  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#history:list TCP.bytes)
+  (e:endpoint) (#st:state) (#initial:TCP.bytes) (#pending:TCP.bytes) (#history:list TCP.bytes)
   (fuel:nat) (outcome:drive_outcome output error result)
-  requires traced_drive_post ep e st initial log history fuel outcome
+  requires traced_drive_post ep e st initial pending log history fuel outcome
   ensures drive_post ep e st outcome **
     (exists* chunks. GR.pts_to log (L.append history chunks)) **
     pure (SZ.v (drive_fuel_left outcome) <= fuel)
 {
-  unfold (traced_drive_post ep e st initial log history fuel outcome);
+  unfold (traced_drive_post ep e st initial pending log history fuel outcome);
   with chunks. _;
   unfold (drive_post_received ep e st (received_after initial chunks) outcome);
   match outcome {
