@@ -20,6 +20,7 @@ module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module CL = TLS13.ConnectionLog
 module MR = Pulse.Lib.MonotonicGhostRef
+module Schedule = TLS13.Impl.Server.Schedule
 
 type local_status =
   | LocalProcessed
@@ -62,7 +63,10 @@ let execution
   (fuel:nat) (last:local_status) (steps:list LT.step) : prop =
   LT.follows identity secret before after steps /\ LT.ordered steps /\
   (last <> LocalTransportFailed <==> LT.complete steps) /\
-  (last == LocalProcessed ==> LT.successful steps) /\
+  (last == LocalProcessed ==> LT.successful steps /\ List.length steps == fuel) /\
+  (last == LocalNotReady ==>
+    LT.successful steps /\
+    (List.length steps == fuel \/ not (Schedule.flight_available after))) /\
   List.length steps <= fuel /\ bounded_draws fuel last (LT.draws steps)
 
 let traced_execution
@@ -144,6 +148,7 @@ fn process_ready_empty_local_action_once_indexed
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        (status == LocalNotReady ==> not (Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
@@ -216,6 +221,7 @@ fn process_ready_empty_local_action_once_traced
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        (status == LocalNotReady ==> not (Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 

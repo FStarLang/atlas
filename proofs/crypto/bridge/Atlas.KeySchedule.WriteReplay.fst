@@ -34,6 +34,8 @@ let fuel_bound fuel write index initial commands =
 
 let packets_cons head step commands steps = ()
 
+let prefix_packets_nil commands = ()
+
 let prefix_packets_cons head step commands steps =
   prefix_cons (L.length steps+1) head commands;
   packets_cons head step (prefix (L.length steps) commands) steps

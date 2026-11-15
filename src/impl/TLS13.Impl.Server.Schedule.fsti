@@ -18,16 +18,18 @@ let flight_available (st:CS.connection_state) : prop =
   Q.server_extensions_gate st \/ Q.server_certificate_gate st \/ Q.server_signing_gate st \/
   Q.server_verify_gate st \/ Q.server_finished_gate st
 
+let flight_gate (st:CS.connection_state) (kind:ST.local_event_kind) : prop =
+  match kind with
+  | ST.LocalSendEncryptedExtensions -> Q.server_extensions_gate st
+  | ST.LocalSendCertificate -> Q.server_certificate_gate st
+  | ST.LocalSignCertificateVerify -> Q.server_signing_gate st
+  | ST.LocalSendCertificateVerify -> Q.server_verify_gate st
+  | ST.LocalSendServerFinished -> Q.server_finished_gate st
+  | _ -> True
+
 let flight_decision (st:CS.connection_state) (action:ST.next_local_action) : prop =
   (flight_available st ==> action.next_local_ready) /\
-  (action.next_local_ready ==>
-    (match action.next_local_kind with
-     | ST.LocalSendEncryptedExtensions -> Q.server_extensions_gate st
-     | ST.LocalSendCertificate -> Q.server_certificate_gate st
-     | ST.LocalSignCertificateVerify -> Q.server_signing_gate st
-     | ST.LocalSendCertificateVerify -> Q.server_verify_gate st
-     | ST.LocalSendServerFinished -> Q.server_finished_gate st
-     | _ -> True))
+  (action.next_local_ready ==> flight_gate st action.next_local_kind)
 
 fn next_local_action
   (s:server)

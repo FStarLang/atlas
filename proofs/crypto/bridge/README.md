@@ -987,9 +987,18 @@ phase's exact gate. `public_gate` reduces it to `public_ready`, a total function
 of the phase, record sequence, transcript length, and signature length.
 The phase invariant retains leaf-DER absence before Certificate and signing-input
 absence before signing. No private seed or hidden key-schedule parent appears
-in the public readiness function. This does not yet retain the scheduler's
-negative decision through a whole local drain or connect it to the bounded
-replay's stopping condition.
+in the public readiness function.
+Actual local journals additionally retain the selected `flight_gate`, so
+`recorded_gate` proves the exact positive gate for each reached flight action.
+The local execution relation records exact fuel consumption on `LocalProcessed`;
+on `LocalNotReady` it records a successful journal and either consumed fuel or
+a negative final flight gate. The one-action API distinguishes actual
+non-readiness from successful dispatch, and the recursive drain composes this
+evidence. `prefix_phase` retains the final phase of a successful incomplete
+flight, while `stopped` converts the whole-drain negative gate to the public
+numeric readiness function. The public write loop still needs to incorporate
+readiness stops, and the drain's exhausted flag, unsupported exits, and complete
+endpoint/probability correspondence remain to be connected.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

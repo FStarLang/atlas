@@ -102,6 +102,9 @@ val packets_cons (head:command) (step:LT.step) (commands:list command) (steps:li
       (requires server_command head step /\ server_packets commands steps)
       (ensures server_packets (head::commands) (step::steps))
 
+val prefix_packets_nil (commands:list command)
+  : Lemma (server_packets (prefix 0 commands) [])
+
 val prefix_packets_cons (head:command) (step:LT.step) (commands:list command) (steps:list LT.step)
   : Lemma
       (requires server_command head step /\ server_packets (prefix (L.length steps) commands) steps)

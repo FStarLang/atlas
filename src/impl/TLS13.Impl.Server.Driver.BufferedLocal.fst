@@ -159,7 +159,9 @@ ghost fn close_empty_execution
   requires GR.pts_to log 'history **
     DS.buffered_driver_indexed d st 'certificate_chain identity 'buffered 'buffered_len
       'model 'received 'committed 'sent **
-    pure (last <> LocalTransportFailed)
+    pure (last <> LocalTransportFailed /\ last <> LocalProcessed /\
+      (last == LocalNotReady /\ fuel > 0 ==>
+        not (TLS13.Impl.Server.Schedule.flight_available st)))
   ensures current_execution_indexed d 'model 'received 'committed log 'history st st 'certificate_chain identity secret
     'buffered 'buffered_len fuel last
 {
@@ -187,7 +189,8 @@ ghost fn widen_execution
   (last:local_status)
   requires current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len small last **
-    pure (small <= large)
+    pure (small <= large /\ last <> LocalProcessed /\
+      (last == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available 'after)))
   ensures current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len large last
 {
@@ -210,6 +213,7 @@ ghost fn record_dispatch
       'before kind B.empty 'certificate_chain 'identity /\
       S.flight_send_result 'before kind (B.length network) resp /\
       (LT.flight_send kind ==> S.exact_flight_capacity 'before kind (B.length network)) /\
+      TLS13.Impl.Server.Schedule.flight_gate 'before kind /\
       ST.server_local_event_end_to_end_correct
       'before 'after resp kind B.empty network application /\
       SZ.v written <= SZ.v resp.ST.network_out_len /\
@@ -255,6 +259,7 @@ let append_execution (before middle after:CS.connection_state) (identity secret:
         LT.sent before.CS.cs_wire_log.CL.raw_sent (List.append left right) ==
           LT.sent middle.CS.cs_wire_log.CL.raw_sent right)
   =
+  LP.append_length left right;
   LT.append identity secret before middle after left right;
   LT.sent_complete identity secret before middle left;
   LT.sent_append before.CS.cs_wire_log.CL.raw_sent left right;
@@ -274,7 +279,8 @@ fn classify_write (#log:GR.ref RT.trace) (d:DS.buffered_driver) (result:BN.local
   returns status:local_status
   ensures
     current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'credential_identity
-      (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status
+      (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
+    pure (status == write_status result.BN.local_write_resp result.BN.local_write_written)
 {
   let status = write_status result.BN.local_write_resp result.BN.local_write_written;
   rewrite (current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'credential_identity
@@ -362,6 +368,7 @@ fn process_empty_local_event_exact_once
       B.length 'old_app_out == SZ.v app_out_len /\
       SZ.v exact_network_out_len <= SZ.v network_out_len /\
       S.exact_flight_capacity 'st0 kind (SZ.v exact_network_out_len) /\
+      TLS13.Impl.Server.Schedule.flight_gate 'st0 kind /\
       BN.local_event_ready
         'st0
         kind
@@ -379,6 +386,7 @@ fn process_empty_local_event_exact_once
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        status <> LocalNotReady /\ status <> LocalUnsupported /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
@@ -510,6 +518,7 @@ fn process_empty_local_event_once
       B.length 'old_network_out == SZ.v network_out_len /\
       B.length 'old_app_out == SZ.v app_out_len /\
       not (LT.flight_send kind) /\
+      TLS13.Impl.Server.Schedule.flight_gate 'st0 kind /\
       BN.local_event_ready
         'st0
         kind
@@ -527,6 +536,7 @@ fn process_empty_local_event_once
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        status <> LocalNotReady /\ status <> LocalUnsupported /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
@@ -594,6 +604,7 @@ fn process_ready_empty_local_action_once_indexed
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        (status == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
@@ -1071,6 +1082,7 @@ fn process_ready_empty_local_action_once_traced
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
+        (status == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {

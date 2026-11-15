@@ -38,6 +38,7 @@ let ready (identity:B.bytes) (s:step) : prop =
 
 let valid (identity secret:B.bytes) (s:step) : prop =
   ready identity s /\ sized s /\
+  TLS13.Impl.Server.Schedule.flight_gate s.before s.kind /\
   S.flight_send_result s.before s.kind (B.length s.network) s.response /\
   S.local_transition_draws s.before s.after identity secret s.kind s.response s.entropy /\
   ST.server_local_event_end_to_end_correct

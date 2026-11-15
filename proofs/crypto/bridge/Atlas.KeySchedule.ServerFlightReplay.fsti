@@ -21,6 +21,7 @@ module W = TLS13.Wire.Spec
 module Q = TLS13.Impl.ConnectionState.Queries
 module Schedule = TLS13.Impl.Server.Schedule
 module Bounds = TLS13.Impl.ConnectionState.Bounds
+module Local = TLS13.Impl.Server.Driver.BufferedLocal
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -138,6 +139,11 @@ val next_kind (position:phase) (identity:B.bytes) (step:LT.step)
       (requires LT.ready identity step /\ at_phase position step.before)
       (ensures step.kind == phase_kind position)
 
+val recorded_gate (position:phase) (identity secret:B.bytes) (step:LT.step)
+  : Lemma
+      (requires LT.valid identity secret step /\ at_phase position step.before)
+      (ensures phase_gate position step.before)
+
 let retained (before after:CS.connection_state) : prop =
   after.cs_model.model_config == before.cs_model.model_config /\
   after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys
@@ -237,6 +243,14 @@ val advance_phase (position:phase) (identity secret:B.bytes) (step:LT.step)
       (ensures
         (if position < 4 then at_phase (position+1) step.after
          else step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent))
+
+val prefix_phase (position:phase) (identity secret:B.bytes)
+  (before after:CS.connection_state) (steps:list LT.step)
+  : Lemma
+      (requires at_phase position before /\ LT.follows identity secret before after steps /\
+        position + L.length steps < 5)
+      (ensures LT.successful steps ==> at_phase (position + L.length steps) after)
+      (decreases steps)
 
 val signing_prefix (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
@@ -368,3 +382,17 @@ val prefix_journal (chain:F.chain) (identity secret:B.bytes)
         (result.Write.status == Write.FuelExhausted <==>
           LT.successful steps /\
           fuel < L.length (commands chain signer 4096 sample alg sequence hello traffic))))
+
+val stopped (position:phase) (identity secret:B.bytes)
+  (before after:CS.connection_state) (fuel:nat) (steps:list LT.step) (signature_length:nat)
+  : Lemma
+      (requires Local.execution before after identity secret fuel Local.LocalNotReady steps /\
+        at_phase position after /\
+        (position == 3 ==>
+          (match after.cs_model.model_handshake.hs_certificate_verify with
+           | None -> False
+           | Some cv -> signature_length == B.length (TLS13.Wire.Semantics.certificateVerify_signature_bytes cv))))
+      (ensures LT.successful steps /\
+        (L.length steps == fuel \/
+          not (public_ready position after.cs_model.model_record.record_write.Record.seq
+            (B.length after.cs_model.model_handshake.hs_transcript) signature_length)))
