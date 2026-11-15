@@ -6,6 +6,7 @@ open Pulse.Lib.Pervasives
 open Pulse.Lib.Array.PtsTo
 
 module B = TLS13.Bytes
+module BT = Common.BufferedTCP
 module DS = TLS13.Impl.Server.Driver.State
 module Interrupted = TLS13.Impl.Server.Driver.Interrupted
 module CS = TLS13.Spec.StateMachine
@@ -97,6 +98,92 @@ ghost fn observe_execution
   ensures traced_execution d log 'history 'before 'after 'identity 'secret fuel last **
     Interrupted.after_write (last <> LocalTransportFailed)
       d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+
+let current_execution_indexed
+  (d:DS.buffered_driver) (model:BT.phys_buffer) (received committed:B.bytes)
+  (log:GR.ref RT.trace) (history:RT.trace)
+  (before after:CS.connection_state) (certificate_chain identity secret:B.bytes)
+  (buffered:B.bytes) (buffered_len:SZ.t) (fuel:nat) (last:local_status) : slprop =
+  exists* (steps:list LT.step).
+    GR.pts_to log (List.append history (LT.draws steps)) **
+    Interrupted.settled_indexed (last <> LocalTransportFailed)
+      d after certificate_chain identity buffered buffered_len model received committed
+      (LT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
+    pure (execution before after identity secret fuel last steps)
+
+fn process_ready_empty_local_action_once_indexed
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_indexed
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      'model 'received 'committed 'sent **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      16645 <= SZ.v network_out_len)
+  returns status:local_status
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      current_execution_indexed d 'model 'received 'committed
+        log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
+
+fn drain_ready_empty_local_actions_indexed
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  (fuel:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_indexed
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len
+      'model 'received 'committed 'sent **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      16645 <= SZ.v network_out_len)
+  returns result:drain_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      current_execution_indexed d 'model 'received 'committed
+        log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials)
+        'buffered 'buffered_len (SZ.v fuel) result.drain_last **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
 fn process_ready_empty_local_action_once_traced
   (#log:GR.ref RT.trace)

@@ -131,21 +131,23 @@ ghost fn close_execution
   (#identity:B.bytes) (#secret:B.bytes) (#steps:list LT.step)
   (fuel:nat) (last:local_status)
   requires GR.pts_to log (List.append history (LT.draws steps)) **
-    Interrupted.after_write_sent (last <> LocalTransportFailed)
+    Interrupted.settled_indexed (last <> LocalTransportFailed)
       d after 'certificate_chain identity 'buffered 'buffered_len
+      'model 'received 'committed
       (LT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
     pure (execution before after identity secret fuel last steps)
-  ensures current_execution d log history before after 'certificate_chain identity secret
+  ensures current_execution_indexed d 'model 'received 'committed log history before after 'certificate_chain identity secret
     'buffered 'buffered_len fuel last
 {
   introduce exists* (events:list LT.step).
     GR.pts_to log (List.append history (LT.draws events)) **
-    Interrupted.after_write_sent (last <> LocalTransportFailed)
+    Interrupted.settled_indexed (last <> LocalTransportFailed)
       d after 'certificate_chain identity 'buffered 'buffered_len
+      'model 'received 'committed
       (LT.sent before.CS.cs_wire_log.CL.raw_sent events) **
     pure (execution before after identity secret fuel last events)
     with steps;
-  fold (current_execution d log history before after 'certificate_chain identity secret
+  fold (current_execution_indexed d 'model 'received 'committed log history before after 'certificate_chain identity secret
     'buffered 'buffered_len fuel last);
 }
 
@@ -155,16 +157,24 @@ ghost fn close_empty_execution
   (fuel:nat)
   (last:local_status)
   requires GR.pts_to log 'history **
-    DS.buffered_driver_exactly d st 'certificate_chain identity 'buffered 'buffered_len **
+    DS.buffered_driver_indexed d st 'certificate_chain identity 'buffered 'buffered_len
+      'model 'received 'committed 'sent **
     pure (last <> LocalTransportFailed)
-  ensures current_execution d log 'history st st 'certificate_chain identity secret
+  ensures current_execution_indexed d 'model 'received 'committed log 'history st st 'certificate_chain identity secret
     'buffered 'buffered_len fuel last
 {
-  Interrupted.from_live d;
-  rewrite (Interrupted.after_write_sent true d st 'certificate_chain identity
-    'buffered 'buffered_len st.CS.cs_wire_log.CL.raw_sent)
-    as (Interrupted.after_write_sent (last <> LocalTransportFailed)
+  unfold (DS.buffered_driver_indexed d st 'certificate_chain identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent);
+  Seq.lemma_eq_elim 'sent st.CS.cs_wire_log.CL.raw_sent;
+  fold (DS.buffered_driver_indexed d st 'certificate_chain identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent);
+  fold (Interrupted.settled_indexed true d st 'certificate_chain identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent);
+  rewrite (Interrupted.settled_indexed true d st 'certificate_chain identity
+    'buffered 'buffered_len 'model 'received 'committed 'sent)
+    as (Interrupted.settled_indexed (last <> LocalTransportFailed)
       d st 'certificate_chain identity 'buffered 'buffered_len
+      'model 'received 'committed
       (LT.sent st.CS.cs_wire_log.CL.raw_sent []));
   LP.append_l_nil (Ghost.reveal 'history);
   close_execution #log d #'history #st #st #identity #secret #[] fuel last;
@@ -175,13 +185,13 @@ ghost fn widen_execution
   (small:nat)
   (large:nat)
   (last:local_status)
-  requires current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+  requires current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len small last **
     pure (small <= large)
-  ensures current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+  ensures current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len large last
 {
-  unfold (current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+  unfold (current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len small last);
   with steps. _;
   close_execution #log d #'history #'before #'after #'identity #'secret #steps large last;
@@ -192,14 +202,15 @@ ghost fn record_dispatch
   (#network:B.bytes) (#application:B.bytes)
   (kind:ST.local_event_kind) (resp:ST.server_response) (written:SZ.t)
   requires S.traced_local_transition log 'history 'before 'after 'identity 'secret kind resp **
-    Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+    Interrupted.settled_indexed (SZ.eq written resp.ST.network_out_len)
       d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+      'model 'received 'committed
       (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written)) **
     pure (ST.server_local_event_end_to_end_correct
       'before 'after resp kind B.empty network application /\
       SZ.v written <= SZ.v resp.ST.network_out_len /\
       (resp.ST.status <> ST.StepOk ==> resp.ST.network_out_len == 0sz))
-  ensures current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+  ensures current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len 1 (write_status resp written)
 {
   unfold (S.traced_local_transition log 'history 'before 'after 'identity 'secret kind resp);
@@ -217,11 +228,13 @@ ghost fn record_dispatch
     LP.append_l_nil entropy;
     ();
   };
-  rewrite (Interrupted.after_write_sent (SZ.eq written resp.ST.network_out_len)
+  rewrite (Interrupted.settled_indexed (SZ.eq written resp.ST.network_out_len)
     d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+    'model 'received 'committed
     (B.append 'before.CS.cs_wire_log.CL.raw_sent (CPI.output_prefix network written)))
-    as (Interrupted.after_write_sent (write_status resp written <> LocalTransportFailed)
+    as (Interrupted.settled_indexed (write_status resp written <> LocalTransportFailed)
       d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+      'model 'received 'committed
       (LT.sent 'before.CS.cs_wire_log.CL.raw_sent [step]));
   close_execution #log d #'history #'before #'after #'identity #'secret #[step] 1
     (write_status resp written);
@@ -247,7 +260,7 @@ let append_execution (before middle after:CS.connection_state) (identity secret:
 inline_for_extraction
 fn classify_write (#log:GR.ref RT.trace) (d:DS.buffered_driver) (result:BN.local_write_result)
   requires
-    current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+    current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'credential_identity
       (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1
       (write_status result.BN.local_write_resp result.BN.local_write_written) **
     pure (
@@ -256,53 +269,47 @@ fn classify_write (#log:GR.ref RT.trace) (d:DS.buffered_driver) (result:BN.local
        result.BN.local_write_resp.ST.network_out_len == 0sz))
   returns status:local_status
   ensures
-    current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+    current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'credential_identity
       (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status
 {
   let status = write_status result.BN.local_write_resp result.BN.local_write_written;
-  rewrite (current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+  rewrite (current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'credential_identity
     (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1
     (write_status result.BN.local_write_resp result.BN.local_write_written))
-    as (current_execution d log 'history 'before 'after 'certificate_chain 'credential_identity
+    as (current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'credential_identity
       (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status);
   status
 }
 
-#push-options "--z3rlimit 100"
+#push-options "--z3rlimit 10"
 fn certificate_chain_length
   (d:DS.buffered_driver)
   requires
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len
+      'buffered_len 'model 'received 'committed 'sent
   returns result:option SZ.t
   ensures
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pure (
       match result with
       | Some written ->
         SZ.v written == B.length (Ghost.reveal 'certificate_chain)
       | None -> True)
 {
-  unfold (DS.buffered_driver_exactly
-    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
-  with model received committed sent.
-    assert (DS.buffered_driver_indexed
-      d 'st0 'certificate_chain 'credential_identity
-      'buffered 'buffered_len model received committed sent);
   unfold (DS.buffered_driver_indexed
     d 'st0 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
+    'buffered 'buffered_len 'model 'received 'committed 'sent);
   assert_norm (IM.max_certificate_chain_bytes == 32768);
   let chain_bytes = V.alloc 0uy 32768sz;
   with old_chain_bytes. assert (V.pts_to chain_bytes old_chain_bytes);
@@ -318,9 +325,7 @@ fn certificate_chain_length
   V.free chain_bytes;
   fold (DS.buffered_driver_indexed
     d 'st0 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
-  fold (DS.buffered_driver_exactly
-    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    'buffered 'buffered_len 'model 'received 'committed 'sent);
   copy_result
 }
 
@@ -337,13 +342,13 @@ fn process_empty_local_event_exact_once
   (app_out_len:SZ.t)
   requires
     GR.pts_to log 'history **
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to empty_payload 'empty_payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -361,7 +366,7 @@ fn process_empty_local_event_exact_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+      current_execution_indexed d 'model 'received 'committed log 'history 'st0 st1 'certificate_chain 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -399,7 +404,7 @@ fn process_empty_local_event_exact_once
   assert (pure (
     B.length old_exact_network_out == SZ.v exact_network_out_len));
   let result =
-    BN.process_local_event_traced #log
+    BN.process_local_event_indexed #log #'model #'received #'committed #'sent
       d
       kind
       empty_payload
@@ -410,10 +415,11 @@ fn process_empty_local_event_exact_once
       app_out_len;
   with st1 exact_network_out_bytes app_out_bytes.
     assert (
-      Interrupted.after_write_sent
+      Interrupted.settled_indexed
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity
         'buffered 'buffered_len
+        'model 'received 'committed
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix exact_network_out_bytes result.BN.local_write_written)) **
       pts_to empty_payload 'empty_payload_bytes **
@@ -484,13 +490,13 @@ fn process_empty_local_event_once
   (app_out_len:SZ.t)
   requires
     GR.pts_to log 'history **
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to empty_payload 'empty_payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -507,7 +513,7 @@ fn process_empty_local_event_once
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+      current_execution_indexed d 'model 'received 'committed log 'history 'st0 st1 'certificate_chain 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -520,7 +526,7 @@ fn process_empty_local_event_once
 {
   Seq.lemma_eq_intro 'empty_payload_bytes B.empty;
   let result =
-    BN.process_local_event_traced #log
+    BN.process_local_event_indexed #log #'model #'received #'committed #'sent
       d
       kind
       empty_payload
@@ -531,9 +537,10 @@ fn process_empty_local_event_once
       app_out_len;
   with st1 network_out_bytes app_out_bytes.
     assert (
-      Interrupted.after_write_sent
+      Interrupted.settled_indexed
         (SZ.eq result.BN.local_write_written result.BN.local_write_resp.ST.network_out_len)
         d st1 'certificate_chain 'credential_identity 'buffered 'buffered_len
+        'model 'received 'committed
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes result.BN.local_write_written)) **
       pts_to network_out network_out_bytes **
@@ -545,7 +552,7 @@ fn process_empty_local_event_once
   classify_write #log d result
 }
 
-fn process_ready_empty_local_action_once_traced
+fn process_ready_empty_local_action_once_indexed
   (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
@@ -555,13 +562,13 @@ fn process_ready_empty_local_action_once_traced
   (app_out_len:SZ.t)
   requires
     GR.pts_to log 'history **
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to empty_payload 'empty_payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -573,7 +580,7 @@ fn process_ready_empty_local_action_once_traced
   returns status:local_status
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+      current_execution_indexed d 'model 'received 'committed log 'history 'st0 st1 'certificate_chain 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to network_out network_out_bytes **
@@ -590,23 +597,15 @@ fn process_ready_empty_local_action_once_traced
   Seq.lemma_eq_elim
     (Ghost.reveal 'empty_payload_bytes)
     B.empty;
-  unfold (DS.buffered_driver_exactly
-    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
-  with model received committed sent.
-    assert (DS.buffered_driver_indexed
-      d 'st0 'certificate_chain 'credential_identity
-      'buffered 'buffered_len model received committed sent);
   unfold (DS.buffered_driver_indexed
     d 'st0 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
+    'buffered 'buffered_len 'model 'received 'committed 'sent);
   assert (pure (ST.server_state_correct 'st0));
   let action = S.next_local_action d.buffered_driver_server;
   assert (pure (ST.next_local_action_sound 'st0 action));
   fold (DS.buffered_driver_indexed
     d 'st0 'certificate_chain 'credential_identity
-    'buffered 'buffered_len model received committed sent);
-  fold (DS.buffered_driver_exactly
-    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+    'buffered 'buffered_len 'model 'received 'committed 'sent);
   if action.ST.next_local_ready {
     assert (pure (action.ST.next_local_ready == true));
     LR.lemma_internal_action_ready_with_credentials
@@ -803,16 +802,9 @@ fn process_ready_empty_local_action_once_traced
           B.empty
           (Ghost.reveal 'certificate_chain)
           (Ghost.reveal 'credential_identity)));
-        unfold (DS.buffered_driver_exactly
-          d 'st0 'certificate_chain 'credential_identity
-          'buffered 'buffered_len);
-        with model received committed sent.
-          assert (DS.buffered_driver_indexed
-            d 'st0 'certificate_chain 'credential_identity
-            'buffered 'buffered_len model received committed sent);
         unfold (DS.buffered_driver_indexed
           d 'st0 'certificate_chain 'credential_identity
-          'buffered 'buffered_len model received committed sent);
+          'buffered 'buffered_len 'model 'received 'committed 'sent);
         rewrite
           (S.connection_exactly d.buffered_driver_server 'st0)
           as
@@ -826,10 +818,7 @@ fn process_ready_empty_local_action_once_traced
           (S.connection_exactly d.buffered_driver_server 'st0);
         fold (DS.buffered_driver_indexed
           d 'st0 'certificate_chain 'credential_identity
-          'buffered 'buffered_len model received committed sent);
-        fold (DS.buffered_driver_exactly
-          d 'st0 'certificate_chain 'credential_identity
-          'buffered 'buffered_len);
+          'buffered 'buffered_len 'model 'received 'committed 'sent);
         assert (pure (SZ.v snapshot.CR.cv_signature_len <=
           IM.max_signature_len));
         assert_norm (IM.max_signature_len == 4096);
@@ -885,7 +874,7 @@ fn process_ready_empty_local_action_once_traced
   }
 }
 
-fn rec drain_ready_empty_local_actions_traced
+fn rec drain_ready_empty_local_actions_indexed
   (#log:GR.ref RT.trace)
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
@@ -896,13 +885,13 @@ fn rec drain_ready_empty_local_actions_traced
   (fuel:SZ.t)
   requires
     GR.pts_to log 'history **
-    DS.buffered_driver_exactly
+    DS.buffered_driver_indexed
       d
       'st0
       'certificate_chain
       'credential_identity
       'buffered
-      'buffered_len **
+      'buffered_len 'model 'received 'committed 'sent **
     pts_to empty_payload 'empty_payload_bytes **
     pts_to network_out 'old_network_out **
     pts_to app_out 'old_app_out **
@@ -914,7 +903,7 @@ fn rec drain_ready_empty_local_actions_traced
   returns result:drain_result
   ensures
     exists* st1 network_out_bytes app_out_bytes.
-      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+      current_execution_indexed d 'model 'received 'committed log 'history 'st0 st1 'certificate_chain 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials)
         'buffered 'buffered_len (SZ.v fuel) result.drain_last **
       pts_to empty_payload 'empty_payload_bytes **
@@ -937,7 +926,7 @@ fn rec drain_ready_empty_local_actions_traced
   } else {
     assert (pure (0 < SZ.v fuel));
     let status =
-      process_ready_empty_local_action_once_traced #log
+      process_ready_empty_local_action_once_indexed #log
         d
         empty_payload
         network_out
@@ -948,21 +937,22 @@ fn rec drain_ready_empty_local_actions_traced
       LocalProcessed -> {
         with st1 network_out_bytes app_out_bytes.
           assert (
-            current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+            current_execution_indexed d 'model 'received 'committed log 'history 'st0 st1 'certificate_chain 'credential_identity
               (O.private_material d.DS.buffered_driver_credentials)
               'buffered 'buffered_len 1 LocalProcessed **
             pts_to empty_payload 'empty_payload_bytes **
             pts_to network_out network_out_bytes **
             pts_to app_out app_out_bytes);
-        unfold (current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        unfold (current_execution_indexed d 'model 'received 'committed log 'history 'st0 st1 'certificate_chain 'credential_identity
           (O.private_material d.DS.buffered_driver_credentials)
           'buffered 'buffered_len 1 LocalProcessed);
         with first. _;
-        Interrupted.forget_sent d true;
-        Interrupted.resume d true;
+        unfold (Interrupted.settled_indexed true d st1 'certificate_chain 'credential_identity
+          'buffered 'buffered_len 'model 'received 'committed
+          (LT.sent 'st0.CS.cs_wire_log.CL.raw_sent first));
         let next_fuel = SZ.sub fuel 1sz;
         assert (pure (SZ.v next_fuel < SZ.v fuel));
-        let result = drain_ready_empty_local_actions_traced #log
+        let result = drain_ready_empty_local_actions_indexed #log
           d
           empty_payload
           network_out
@@ -971,18 +961,20 @@ fn rec drain_ready_empty_local_actions_traced
           app_out_len
           next_fuel;
         with st2 network_out_bytes2 app_out_bytes2. _;
-        unfold (current_execution d log (List.append 'history (LT.draws first))
+        unfold (current_execution_indexed d 'model 'received 'committed log (List.append 'history (LT.draws first))
           st1 st2 'certificate_chain 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
           'buffered 'buffered_len (SZ.v next_fuel) result.drain_last);
         with rest. _;
         append_execution 'st0 st1 st2 'credential_identity
           (O.private_material d.DS.buffered_driver_credentials)
           1 (SZ.v next_fuel) result.drain_last first rest;
-        rewrite (Interrupted.after_write_sent (result.drain_last <> LocalTransportFailed)
+        rewrite (Interrupted.settled_indexed (result.drain_last <> LocalTransportFailed)
           d st2 'certificate_chain 'credential_identity 'buffered 'buffered_len
+          'model 'received 'committed
           (LT.sent st1.CS.cs_wire_log.CL.raw_sent rest))
-          as (Interrupted.after_write_sent (result.drain_last <> LocalTransportFailed)
+          as (Interrupted.settled_indexed (result.drain_last <> LocalTransportFailed)
             d st2 'certificate_chain 'credential_identity 'buffered 'buffered_len
+            'model 'received 'committed
             (LT.sent 'st0.CS.cs_wire_log.CL.raw_sent (List.append first rest)));
         LP.append_assoc (Ghost.reveal 'history) (LT.draws first) (LT.draws rest);
         rewrite (GR.pts_to log
@@ -1023,6 +1015,113 @@ fn rec drain_ready_empty_local_actions_traced
       }
     }
   }
+}
+
+ghost fn forget_input_indices
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:local_status)
+  requires current_execution_indexed d 'model 'received 'committed
+    log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last
+  ensures current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last
+{
+  unfold (current_execution_indexed d 'model 'received 'committed
+    log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last);
+  with steps. _;
+  Interrupted.package_write_sent d (last <> LocalTransportFailed);
+  fold (current_execution d log 'history 'before 'after 'certificate_chain 'identity 'secret
+    'buffered 'buffered_len fuel last)
+}
+
+fn process_ready_empty_local_action_once_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      16645 <= SZ.v network_out_len)
+  returns status:local_status
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials) 'buffered 'buffered_len 1 status **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
+{
+  unfold (DS.buffered_driver_exactly
+    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+  with model received committed sent. _;
+  let status = process_ready_empty_local_action_once_indexed #log
+    d empty_payload network_out network_out_len app_out app_out_len;
+  with st1 network_out_bytes app_out_bytes. _;
+  forget_input_indices #log d 1 status;
+  status
+}
+
+fn drain_ready_empty_local_actions_traced
+  (#log:GR.ref RT.trace)
+  (d:DS.buffered_driver)
+  (empty_payload:array U8.t)
+  (network_out:array U8.t)
+  (network_out_len:SZ.t)
+  (app_out:array U8.t)
+  (app_out_len:SZ.t)
+  (fuel:SZ.t)
+  requires
+    GR.pts_to log 'history **
+    DS.buffered_driver_exactly
+      d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len **
+    pts_to empty_payload 'empty_payload_bytes **
+    pts_to network_out 'old_network_out **
+    pts_to app_out 'old_app_out **
+    pure (
+      B.length 'empty_payload_bytes == 0 /\
+      B.length 'old_network_out == SZ.v network_out_len /\
+      B.length 'old_app_out == SZ.v app_out_len /\
+      16645 <= SZ.v network_out_len)
+  returns result:drain_result
+  ensures
+    exists* st1 network_out_bytes app_out_bytes.
+      current_execution d log 'history 'st0 st1 'certificate_chain 'credential_identity
+        (O.private_material d.DS.buffered_driver_credentials)
+        'buffered 'buffered_len (SZ.v fuel) result.drain_last **
+      pts_to empty_payload 'empty_payload_bytes **
+      pts_to network_out network_out_bytes **
+      pts_to app_out app_out_bytes **
+      pure (
+        B.length network_out_bytes == SZ.v network_out_len /\
+        B.length app_out_bytes == SZ.v app_out_len /\
+        st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
+          'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
+{
+  unfold (DS.buffered_driver_exactly
+    d 'st0 'certificate_chain 'credential_identity 'buffered 'buffered_len);
+  with model received committed sent. _;
+  let result = drain_ready_empty_local_actions_indexed #log
+    d empty_payload network_out network_out_len app_out app_out_len fuel;
+  with st1 network_out_bytes app_out_bytes. _;
+  forget_input_indices #log d (SZ.v fuel) result.drain_last;
+  result
 }
 
 fn process_ready_empty_local_action_once

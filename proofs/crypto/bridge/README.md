@@ -581,6 +581,15 @@ implementations before explicitly forgetting the extra indices. The client's
 while processing already-buffered handshake messages. These local preservation
 contracts are building blocks for chaining the read receipts, not a completed
 whole-handshake receive-continuity theorem.
+The actual server local-action scheduler and bounded recursive local drain now
+use those indexed dispatchers. `BufferedLocal.current_execution_indexed` joins
+the same local journal and entropy suffix with exact received history,
+committed input, physical pending buffer, and the journal's sent projection.
+Certificate-length and signature-snapshot queries preserve these indices too.
+Successful prefixes retain them across recursion; rejection, unsupported or
+not-ready actions, fuel exhaustion, and short writes retain them on return.
+Legacy traced local APIs explicitly forget only the added input indices.
+The enclosing server handshake still uses those legacy APIs.
 `BufferedAccept.run_traced` carries the server's output/entropy journal through
 actual acceptance and cleanup. Its `current_result` owns the connected channel
 on success, or
