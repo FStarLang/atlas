@@ -64,6 +64,15 @@ let server_generation (d:driver) (client:nat) : code =
 let program (d:driver) : code =
   O.Call (Core.Generate DH.group_id) (server_generation d)
 
+val outputs_bounded (left right:H.output_handle) (continue:answer -> answer -> code) (budget:nat)
+  : Lemma
+      (requires forall first second. Q.bounded (continue first second) budget)
+      (ensures Q.bounded (outputs left right continue) (budget+2))
+
+val application_bounded (d:driver) (x y:nat) (hello finished:bytes)
+  (client_handshake server_handshake:TLS.Secrets.secret)
+  : Lemma (Q.bounded (application d x y hello finished client_handshake server_handshake) 4)
+
 val bounded (d:driver) : Lemma (Q.bounded (program d) 16)
 
 val security (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)

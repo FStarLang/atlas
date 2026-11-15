@@ -216,6 +216,8 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ClientHello` | Reconstructs the actual canonical ClientHello from public auxiliary fields and a supplied X25519 share, without retaining selected private material. Proves producer equality, the selected share, the wire-size bound, and unconditional parseback of the constructed message. |
 | `Atlas.KeySchedule.Hellos` | Constructs a total adaptive-game hello callback from explicit public inputs and the two DH handles. Proves exact serialization, a uniform size bound, and checked mode/share compatibility through arbitrary bounded suffixes. |
 | `Atlas.KeySchedule.AdaptiveFrontend` | Combines the concrete hello callback, a bounded public flight callback, and the exact Finished builder. Proves checked compatibility for every replacement handshake output, discharging the independent-seed model's callback-compatibility premise. |
+| `Atlas.KeySchedule.AdaptiveFlight` | Branches on the optional signed flight: failure observes only handshake outputs and requests no application keys; success constructs Finished and continues. Both branches satisfy the 16-query bound and the existing conditional oracle-program security theorem. |
+| `Atlas.KeySchedule.AdaptiveFlightExecution` | Proves exact checked schedule execution for both branches, retaining only the handshake store prefix on failure. The concrete hello/Finished realizations establish its frontend compatibility without assuming signing success. |
 | `Atlas.KeySchedule.ServerFlight` | Builds the actual empty EncryptedExtensions, single-entry Certificate, and P-256 CertificateVerify flight from the public hello prefix and a signing sample. Retains failure as `None`; connects successful suffixes to actual producer state equations and recorded signing nonces. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
@@ -862,6 +864,17 @@ branch (or returns failure without sampling when capacity is insufficient).
 complete flight-content calculation, and `run_normalized` preserves total
 mass, including failed outcomes. This is a one-call probability theorem, not
 the joint law of the two endpoint executions.
+`AdaptiveFlight` now consumes the optional flight directly. A failed signing
+attempt returns its failure observer after the handshake outputs; it does not
+invent a Finished message or request application outputs. The observer still
+receives both handshake outputs, so dependent partial-flight observations can
+be modeled. On success it constructs Finished with the current game's
+server-handshake output and continues with the application phase.
+`AdaptiveFlightExecution.schedule` proves the exact branch-specific result and
+store, and `constructed` proves frontend compatibility in both cases.
+The program has at most 16 queries and inherits the existing conditional
+cryptographic bound. This is still an oracle-program theorem: the supplied
+observers have not yet been connected to all actual network/failure paths.
 This proves the real-Core schedule execution for those transcripts.
 `Adaptive` instead constructs server Finished using the handshake key returned
 by the relevant game, rather than fixing a real-world transcript in both games.
