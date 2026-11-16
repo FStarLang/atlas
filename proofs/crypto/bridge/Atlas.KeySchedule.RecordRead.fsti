@@ -9,6 +9,7 @@ module L = FStar.List.Tot
 module M = TLS13.Messages
 module R = TLS13.Record.Spec
 module Records = Atlas.KeySchedule.Records
+module Seq = FStar.Seq
 module T = TLS13.Types
 module W = TLS13.Wire.Spec
 
@@ -52,3 +53,13 @@ val rejected (limit:nat) (alg:C.aead_alg) (sequence:nat)
         DW.opened_plaintext (Records.traffic_state R.Handshake alg sequence traffic)
           (CT.record_header_aad wire) cipher == None)
       (ensures f (E.from_bytes wire) (E.encode traffic) == None)
+
+val rejected_prefix (limit:nat) (alg:C.aead_alg) (sequence:nat)
+  (f:decoder{realizes limit alg sequence f})
+  (input cipher:B.bytes) (consumed:nat{consumed <= B.length input /\ consumed <= limit})
+  (traffic:C.secret)
+  : Lemma
+      (requires W.parse_record_wire input == Some (T.Application_data, cipher, consumed) /\
+        f (E.from_bytes (Seq.slice input 0 consumed)) (E.encode traffic) == None)
+      (ensures DW.protected_input_rejected
+        (Records.traffic_state R.Handshake alg sequence traffic) input)

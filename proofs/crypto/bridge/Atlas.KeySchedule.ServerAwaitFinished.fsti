@@ -17,6 +17,8 @@ module CL = TLS13.ConnectionLog
 module Finished = Atlas.KeySchedule.FinishedTransition
 module T = TLS13.Types
 module G = TLS13.Wire.Generated.Finished
+module DW = TLS13.Impl.Parser.DecoderWF
+module CM = TLS13.Impl.ConnectionState.Model
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -163,3 +165,23 @@ val completed (identity secret:B.bytes) (fuel:nat)
         after.cs_wire_log.raw_sent == before.cs_wire_log.raw_sent /\
         2 <= L.length steps /\ L.length steps + 2 <= 2 * fuel))
       (decreases fuel)
+
+val rejected (before after:CS.connection_state) (pending:B.bytes)
+  (old_network network old_app app:B.bytes) (result:BN.completed_drive)
+  : Lemma
+      (requires BN.completed_drive_correct before after old_network network old_app app result /\
+        BN.completed_drive_input pending result /\
+        not (BS.DriveExhausted? result.completed_drive_outcome) /\
+        DW.protected_input_rejected before.cs_model.model_record.record_read
+          (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks)))
+      (ensures
+        (match result.completed_drive_outcome with
+         | BS.DriveReject received error _ ->
+           error == ST.DecodeError /\
+           SZ.v received.BN.buffered_network_read.BN.network_read_buffer_resp.ST.consumed_len == 0 /\
+           SZ.v received.BN.buffered_network_read.BN.network_read_buffer_resp.ST.response.ST.network_out_len == 0 /\
+           SZ.v received.BN.buffered_network_read.BN.network_read_buffer_resp.ST.response.ST.app_out_len == 0
+         | _ -> False) /\
+        CS.legal_connection_delta before
+          {CS.delta_event=CS.ConnLocalEvent (CS.LocalFail CM.tls_decode_error);
+           CS.delta_raw_sent=B.empty; CS.delta_raw_received=B.empty} after)

@@ -46,6 +46,30 @@ let protected_plaintext (state:R.direction_state) (wire:B.bytes) : GTot (option 
     else None
   | _ -> None
 
+let protected_input_rejected (state:R.direction_state) (input:B.bytes) : prop =
+  match WS.parse_record_wire input with
+  | Some (T.Application_data, _, consumed) ->
+    if consumed <= B.length input then
+      protected_plaintext state (Seq.slice input 0 consumed) == None
+    else False
+  | _ -> False
+
+let buffer_not_rejected (state:R.direction_state) (input prefix:B.bytes) (protected:bool)
+  : Lemma
+      (requires B.length prefix <= B.length input /\
+        Seq.equal prefix (Seq.slice input 0 (B.length prefix)) /\
+        (exists ct fragment.
+          WS.parse_record_wire prefix == Some (ct, fragment, B.length prefix) /\
+          (protected <==> ct == T.Application_data)) /\
+        (protected ==> Some? (protected_plaintext state prefix)))
+      (ensures not (protected_input_rejected state input))
+  =
+  Seq.lemma_eq_elim prefix (Seq.slice input 0 (B.length prefix));
+  match WS.parse_record_wire prefix with
+  | Some (ct, fragment, _) ->
+    RV.lemma_parse_record_wire_from_prefix input ct fragment (B.length prefix)
+  | None -> ()
+
 let inner_plaintext_supported (input:B.bytes)
   : Lemma
       (Some? (inner_plaintext input) <==>

@@ -17,6 +17,8 @@ module T = TLS13.Types
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module WS = TLS13.Wire.Spec
+module CS = TLS13.Spec.StateMachine
+module DW = TLS13.Impl.Parser.DecoderWF
 
 (**
   Parser interface at the M/L boundary.
@@ -254,6 +256,9 @@ fn decode_network_buffer
           pts_to raw 'raw_bytes **
           pure (L.NetworkBufferNeedMoreInput? r <==>
             WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) **
+          pure (DW.protected_input_rejected
+            'st0.CS.cs_model.CS.model_record.CS.record_read (Ghost.reveal 'raw_bytes) ==>
+            L.NetworkBufferDecodeError? r) **
           (match r with
            | L.NetworkBufferNeedMoreInput ->
              pure (

@@ -1215,8 +1215,16 @@ opening and the implementation's supported inner-plaintext filter. The actual
 inner decoder and protected-record peek retain both successful and rejected
 results against that model. In particular, the filter rejects the `Invalid`
 content type rather than treating a zero final byte as an accepted plaintext.
-Propagation of these failure receipts through the buffered message dispatcher
-and outer controller remains unfinished.
+`RecordRead.rejected_prefix` lifts a rejected protected-record prefix to the
+whole buffered input, including any trailing bytes. The actual buffered parser,
+server dispatcher, and completed read retain this sufficient rejection condition.
+`ServerAwaitFinished.rejected` proves that a non-exhausted read with such input
+returns `DecodeError`, consumes no logical input, emits no bytes, and makes the
+exact local-failure transition. The receipt still retains the physical read
+chunks; read exhaustion takes precedence over processing newly complete input.
+This covers failed opening and unsupported inner plaintext, not every malformed
+message or dispatcher failure. Complete failure-aware controller correspondence
+remains unfinished.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

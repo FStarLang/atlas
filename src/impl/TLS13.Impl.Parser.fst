@@ -8447,7 +8447,8 @@ fn build_decoded_buffer_ok
                 (Seq.slice (Ghost.reveal raw_bytes) 0 (SZ.v consumed_len)) /\
       (exists outer_ct outer_fragment.
          WS.parse_record_wire (Ghost.reveal raw_record_bytes) ==
-           Some (outer_ct, outer_fragment, B.length (Ghost.reveal raw_record_bytes))) /\
+           Some (outer_ct, outer_fragment, B.length (Ghost.reveal raw_record_bytes)) /\
+         (protected <==> outer_ct == T.Application_data)) /\
       V.is_full_vec fragment_vec /\
       V.length fragment_vec == SZ.v fragment_len /\
       B.length (Ghost.reveal fragment_bytes) == SZ.v fragment_len /\
@@ -8456,6 +8457,8 @@ fn build_decoded_buffer_ok
         (Ghost.reveal st0) content_type
         (Ghost.reveal fragment_bytes) (Ghost.reveal raw_record_bytes) /\
       (protected ==>
+        Some? (DW.protected_plaintext st0.CS.cs_model.CS.model_record.CS.record_read
+          (Ghost.reveal raw_record_bytes)) /\
         CT.protected_decoder_fragment_relation
           (Ghost.reveal st0)
           content_type
@@ -8469,7 +8472,9 @@ fn build_decoded_buffer_ok
                B.length (Ghost.reveal raw_record_bytes)))))
   returns r: L.decoded_network_buffer_result
   ensures
-    pure (L.NetworkBufferOk? r) **
+    pure (L.NetworkBufferOk? r /\
+      not (DW.protected_input_rejected st0.CS.cs_model.CS.model_record.CS.record_read
+        (Ghost.reveal raw_bytes))) **
     (match r with
      | L.NetworkBufferNeedMoreInput ->
        pure (
@@ -8553,6 +8558,8 @@ fn build_decoded_buffer_ok
   CT.lemma_raw_record_parse_success_nonempty
     (Ghost.reveal raw_record_bytes);
   assert (pure (0 < SZ.v consumed_len));
+  DW.buffer_not_rejected st0.CS.cs_model.CS.model_record.CS.record_read
+    (Ghost.reveal raw_bytes) (Ghost.reveal raw_record_bytes) protected;
   L.NetworkBufferOk
     { L.decoded_buffer_raw_record = raw_record_vec;
       L.decoded_buffer_raw_record_len = consumed_len;
@@ -8577,6 +8584,9 @@ fn decode_network_buffer
           pts_to raw 'raw_bytes **
           pure (L.NetworkBufferNeedMoreInput? r <==>
             WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) **
+          pure (DW.protected_input_rejected
+            'st0.CS.cs_model.CS.model_record.CS.record_read (Ghost.reveal 'raw_bytes) ==>
+            L.NetworkBufferDecodeError? r) **
           (match r with
            | L.NetworkBufferNeedMoreInput ->
              pure (

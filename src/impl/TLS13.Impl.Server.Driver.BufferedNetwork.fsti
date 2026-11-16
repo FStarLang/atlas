@@ -27,6 +27,7 @@ module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
+module DW = TLS13.Impl.Parser.DecoderWF
 module CL = TLS13.ConnectionLog
 module CPI = Common.ProtocolImplementation
 module MR = Pulse.Lib.MonotonicGhostRef
@@ -350,6 +351,8 @@ let completed_drive_correct
     let buffer_resp =
       network.buffered_network_read.network_read_buffer_resp in
     not (W.record_prefix_incomplete (result_input network)) /\
+    not (DW.protected_input_rejected st0.CS.cs_model.CS.model_record.CS.record_read
+      (result_input network)) /\
     ST.server_network_bytes_end_to_end_correct
       st0
       st1
@@ -370,6 +373,8 @@ let completed_drive_correct
     let buffer_resp =
       network.buffered_network_read.network_read_buffer_resp in
     not (W.record_prefix_incomplete (result_input network)) /\
+    (DW.protected_input_rejected st0.CS.cs_model.CS.model_record.CS.record_read
+      (result_input network) ==> error == ST.DecodeError) /\
     ST.server_network_bytes_end_to_end_correct
       st0
       st1

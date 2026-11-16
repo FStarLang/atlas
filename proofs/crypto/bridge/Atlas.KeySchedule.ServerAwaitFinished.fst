@@ -160,3 +160,10 @@ let rec completed identity secret fuel before after steps received =
           | _ -> false_elim ())
        | _ -> false_elim ())
     | _ -> false_elim ()
+
+let rejected before after pending old_network network old_app app result =
+  match result.BN.completed_drive_outcome with
+  | BS.DriveYield received _ _ _ | BS.DriveReject received _ _ ->
+    Seq.lemma_eq_elim (BN.result_input received)
+      (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks))
+  | _ -> ()

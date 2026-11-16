@@ -47,6 +47,7 @@ module U64 = FStar.UInt64
 module U8 = FStar.UInt8
 module V = Pulse.Lib.Vec
 module W = TLS13.Wire.Spec
+module DW = TLS13.Impl.Parser.DecoderWF
 
 (* The server_name extension is optional (RFC 6066), and absent whenever a client
    connects to a bare IP literal, so this is stated for both cases: [present]
@@ -1516,6 +1517,8 @@ fn process_network_bytes
                   app_out_bytes /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput <==>
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) /\
+                (DW.protected_input_rejected 'st0.CS.cs_model.CS.model_record.CS.record_read
+                  (Ghost.reveal 'raw_bytes) ==> buffer_resp.ST.response.ST.status == ST.DecodeError) /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput ==>
                  W.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
                  W.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\

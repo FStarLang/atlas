@@ -5,6 +5,7 @@ module C = TLS13.Crypto.Spec
 module E = Atlas.KeySchedule.Encoding
 module F = Atlas.KeySchedule.Finite
 module L = FStar.List.Tot
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -30,3 +31,10 @@ let correspondence limit alg sequence f wire traffic =
 
 let rejected limit alg sequence f wire cipher traffic =
   correspondence limit alg sequence f wire traffic
+
+let rejected_prefix limit alg sequence f input cipher consumed traffic =
+  Seq.lemma_len_slice input 0 consumed;
+  correspondence limit alg sequence f (Seq.slice input 0 consumed) traffic;
+  match decode alg sequence traffic (Seq.slice input 0 consumed) with
+  | None -> ()
+  | Some _ -> ()

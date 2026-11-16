@@ -33,6 +33,7 @@ module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
+module DW = TLS13.Impl.Parser.DecoderWF
 
 noextract
 noeq type endpoint_state = {
@@ -79,6 +80,8 @@ let result_valid
     result.buffered_network_read.network_read_buffer_resp in
   (buffer_resp.ST.response.ST.status == ST.NeedMoreInput <==>
     W.record_prefix_incomplete (result_input result)) /\
+  (DW.protected_input_rejected before.endpoint_connection.CS.cs_model.CS.model_record.CS.record_read
+    (result_input result) ==> buffer_resp.ST.response.ST.status == ST.DecodeError) /\
   ST.server_network_bytes_end_to_end_correct
     before.endpoint_connection
     after.endpoint_connection
