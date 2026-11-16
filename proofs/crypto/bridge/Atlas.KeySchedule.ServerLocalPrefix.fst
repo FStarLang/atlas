@@ -11,6 +11,11 @@ module L = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
 module Sampling = Atlas.KeySchedule.ServerFlightSampling
 module E = Atlas.KeySchedule.Encoding
+module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
+module Flight = Atlas.KeySchedule.ServerFlight
+module Signing = Atlas.KeySchedule.Signing
+module C = TLS13.Crypto.Spec
+module Record = TLS13.Record.Spec
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -53,9 +58,87 @@ let maximal chain identity secret signer hello epoch alg traffic config budget b
     | step::_ -> ready_action (L.length part.local_steps) identity secret step
   )
 
-let observed_prefix chain identity secret signer hello epoch alg traffic config budget before after steps
+let rec processed (steps:list HT.step) : prop =
+  match steps with
+  | [] -> True
+  | step::rest ->
+    (match step.HT.action with | HT.Local Local.LocalProcessed _ -> processed rest | _ -> False)
+
+let rec cut_processed (budget:nat) (before:CS.connection_state) (steps:list HT.step)
+  : Lemma
+      (ensures (let part = cut budget before steps in
+        part.last == Local.LocalProcessed ==> processed part.front))
+      (decreases budget)
+  =
+  if budget > 0 then match steps with
+  | [] -> ()
+  | step::rest ->
+    (match step.HT.action with
+     | HT.Local Local.LocalProcessed _ -> cut_processed (budget-1) step.after rest
+     | _ -> ())
+
+let rec replay_processed (fuel:nat) (after:CS.connection_state) (front rest:list HT.step)
+  : Lemma
+      (requires processed front /\ L.length front <= fuel)
+      (ensures Workflow.replay_status fuel after (L.append front rest) ==
+        Workflow.replay_status (fuel - L.length front) after rest)
+      (decreases front)
+  =
+  match front with
+  | [] -> ()
+  | step::tail ->
+    match step.HT.action with
+    | HT.Local Local.LocalProcessed _ -> replay_processed (fuel-1) after tail rest
+    | _ -> ()
+
+let rec cut_ready (chain:Flight.chain) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (epoch:Record.epoch)
+  (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
+  (origin before after:CS.connection_state) (prefix:list LT.step)
+  (budget:nat) (steps:list HT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        entry chain hello epoch alg traffic config origin /\
+        LT.follows identity secret origin before prefix /\ LT.ordered prefix /\ LT.successful prefix /\
+        L.length prefix + budget <= 5 /\
+        HT.follows identity secret before after steps /\ HT.ordered steps)
+      (ensures (cut budget before steps).last <> Local.LocalNotReady)
+      (decreases budget)
+  =
+  if budget > 0 then (
+    Replay.prefix_available chain identity secret signer hello epoch alg traffic config
+      origin before prefix;
+    match steps with
+    | [] -> ()
+    | step::rest ->
+      ready_action (L.length prefix) identity secret step;
+      match step.HT.action with
+      | HT.Local Local.LocalProcessed local_steps ->
+        LT.append identity secret origin before step.after prefix local_steps;
+        LP.append_length prefix local_steps;
+        cut_ready chain identity secret signer hello epoch alg traffic config
+          origin step.after after (L.append prefix local_steps) (budget-1) rest
+      | _ -> ()
+  )
+
+let execution chain identity secret signer hello epoch alg traffic config fuel last budget before after steps =
+  cut_correct budget identity secret before after steps B.empty B.empty;
+  cut_ready chain identity secret signer hello epoch alg traffic config before before after [] budget steps;
+  let part = cut budget before steps in
+  if part.last = Local.LocalProcessed && L.length part.front < budget then (
+    maximal chain identity secret signer hello epoch alg traffic config budget before after steps;
+    cut_processed budget before steps;
+    replay_processed fuel after part.front part.remaining;
+    Replay.prefix_available chain identity secret signer hello epoch alg traffic config
+      before part.middle part.local_steps;
+    assert (Workflow.replay_status (fuel - L.length part.front) after [] == None)
+  )
+
+let observed_prefix chain identity secret signer hello epoch alg traffic config fuel last budget before after steps
     f write index initial =
+  execution chain identity secret signer hello epoch alg traffic config fuel last budget before after steps;
   cut_correct budget identity secret before after steps (E.to_bytes initial) B.empty;
   let part = cut budget before steps in
   Sampling.recorded_journal chain identity secret signer hello epoch alg 0 traffic config
-    before part.middle f (L.length part.front) part.last write index initial part.local_steps
+    before part.middle f budget part.last write index initial part.local_steps

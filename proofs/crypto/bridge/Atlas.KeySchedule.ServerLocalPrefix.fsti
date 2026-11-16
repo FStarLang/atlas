@@ -16,6 +16,7 @@ module Record = TLS13.Record.Spec
 module C = TLS13.Crypto.Spec
 module E = Atlas.KeySchedule.Encoding
 module Write = Atlas.KeySchedule.WriteReplay
+module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -94,16 +95,34 @@ val maximal (chain:Flight.chain) (identity secret:B.bytes)
         (let part = cut budget before steps in
          part.last == Local.LocalProcessed /\ L.length part.front < budget ==> part.remaining == []))
 
+val execution (chain:Flight.chain) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (epoch:Record.epoch)
+  (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
+  (fuel:nat) (last:Workflow.handshake_status) (budget:nat{budget <= 5 /\ budget <= fuel})
+  (before after:CS.connection_state) (steps:list HT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        HT.follows identity secret before after steps /\ HT.ordered steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        entry chain hello epoch alg traffic config before)
+      (ensures
+        (let part = cut budget before steps in
+         part.last <> Local.LocalNotReady /\
+         Local.execution before part.middle identity secret budget part.last part.local_steps))
+
 val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
   (signer:Signing.functions{Signing.realizes identity secret signer})
   (hello:B.bytes{B.length hello <= 16762}) (epoch:Record.epoch)
   (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
-  (budget:nat{budget <= 5}) (before after:CS.connection_state) (steps:list HT.step)
+  (fuel:nat) (last:Workflow.handshake_status) (budget:nat{budget <= 5 /\ budget <= fuel})
+  (before after:CS.connection_state) (steps:list HT.step)
   (f:Sampling.family{Sampling.realizes chain signer alg 0 f})
   (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
   : Ghost Sampling.outcome
       (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
         HT.follows identity secret before after steps /\ HT.ordered steps /\
+        Workflow.replay_status fuel after steps == Some last /\
         entry chain hello epoch alg traffic config before /\
         Write.server_policy write index initial (cut budget before steps).local_steps)
       (ensures (fun result ->
@@ -111,5 +130,5 @@ val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
         E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) part.front /\
         result.output.attempted == L.length part.local_steps /\
         result.draws == HT.draws part.front /\
-        (exists sample. result == Sampling.observed f (L.length part.front) write index initial
+        (exists sample. result == Sampling.observed f budget write index initial
           (E.from_bytes hello) (E.encode traffic) sample)))
