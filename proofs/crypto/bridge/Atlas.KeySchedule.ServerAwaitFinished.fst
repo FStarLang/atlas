@@ -14,6 +14,9 @@ module Read = Atlas.KeySchedule.ReadReplay
 module E = Atlas.KeySchedule.Encoding
 module SZ = FStar.SizeT
 module Seq = FStar.Seq
+module M = TLS13.Messages
+module CL = TLS13.ConnectionLog
+module CT = TLS13.Impl.Client.Types
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -82,3 +85,15 @@ let replay more read index received pending before after old_network network old
    | _ -> ());
   Read.journal (SZ.v (Ghost.reveal result.completed_drive_read_fuel))
     (SZ.v (BS.drive_fuel_left result.completed_drive_outcome)) more read index received pending chunks
+
+let accepted before after response input network app =
+  let consumed = ST.server_network_consumed_prefix response input in
+  let message = ID.indefinite_description_ghost M.tls_message
+    (fun message ->
+      CT.received_tls_raw_delta_legal before message consumed /\
+      ST.server_decoded_message_event_projection before after response.ST.response
+        message consumed network app /\
+      (if CS.network_message_is_cleartext CL.Received message then True
+       else ST.server_protected_record_decode_correct before consumed message)) in
+  assert (ST.legal_network_response before after response.response message consumed network app);
+  message

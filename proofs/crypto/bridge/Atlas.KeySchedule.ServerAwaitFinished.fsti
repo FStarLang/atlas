@@ -11,6 +11,9 @@ module Read = Atlas.KeySchedule.ReadReplay
 module E = Atlas.KeySchedule.Encoding
 module SZ = FStar.SizeT
 module L = FStar.List.Tot
+module ST = TLS13.Impl.Server.Types
+module M = TLS13.Messages
+module CL = TLS13.ConnectionLog
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -79,3 +82,15 @@ val replay (more:Read.classifier) (read:Read.reader) (index:nat)
            Read.fuel_left=SZ.v (BS.drive_fuel_left result.completed_drive_outcome);
            Read.status=(if BS.DriveExhausted? result.completed_drive_outcome
              then Read.ReadExhausted else Read.InputReady)})
+
+val accepted (before after:CS.connection_state) (response:ST.server_buffer_response)
+  (input network app:B.bytes)
+  : Ghost M.tls_message
+      (requires response.response.status == ST.StepOk /\
+        ST.server_network_bytes_end_to_end_correct before after response input network app /\
+        ST.server_network_consumed_input_projection before after response input network app)
+      (ensures (fun message ->
+        let consumed = ST.server_network_consumed_prefix response input in
+        CS.legal_connection_delta before (ST.received_message_delta message consumed) after /\
+        (not (CS.network_message_is_cleartext CL.Received message) ==>
+          ST.server_protected_record_decode_correct before consumed message)))

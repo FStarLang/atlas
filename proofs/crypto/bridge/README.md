@@ -1180,6 +1180,15 @@ exhaustion can occur with a newly completed record still unprocessed. Public
 `InputReady` means ready to classify/process, not authenticated or accepted:
 protocol rejection remains a separate terminal outer result. This deterministic
 per-operation correspondence does not supply a joint causal transport law.
+`ServerAwaitFinished.accepted` recovers the decoded message, its exact consumed
+wire prefix, legal state transition and protected-record decoding evidence from
+a successful actual receive. When that message is client Finished,
+`FinishedTransition.received_client` proves its Finished check and atomic
+transition to application mode: client application read keys are derived from
+the transcript through server Finished, installed at sequence zero, and only
+then is client Finished appended. Server application write keys are preserved.
+No separate client-application installation or Finished-verification iteration
+is charged for this existing atomic receive transition.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

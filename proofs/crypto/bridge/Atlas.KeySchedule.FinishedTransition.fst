@@ -97,3 +97,10 @@ let received limit p f before after delta fin shared hello =
     let m = F.material p f (E.encode shared) (E.from_bytes hello) (E.from_bytes hs.hs_transcript) in
     D.decoded_correspondence limit p shared hello full m
 #pop-options
+
+let received_client before after delta fin =
+  assert (CS.legal_handshake_message before.cs_model CL.Received (M.Finished fin));
+  assert (CS.step_handshake_message before.cs_model CL.Received (M.Finished fin) == Some after.cs_model);
+  assert (Some? before.cs_model.model_handshake.hs_keys.ks_master_secret);
+  assert (Some? before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic);
+  ()
