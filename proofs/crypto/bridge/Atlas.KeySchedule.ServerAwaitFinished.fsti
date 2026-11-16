@@ -19,6 +19,7 @@ module T = TLS13.Types
 module G = TLS13.Wire.Generated.Finished
 module DW = TLS13.Impl.Parser.DecoderWF
 module CM = TLS13.Impl.ConnectionState.Model
+module SN = TLS13.Impl.Server.Network
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -185,3 +186,19 @@ val rejected (before after:CS.connection_state) (pending:B.bytes)
         CS.legal_connection_delta before
           {CS.delta_event=CS.ConnLocalEvent (CS.LocalFail CM.tls_decode_error);
            CS.delta_raw_sent=B.empty; CS.delta_raw_received=B.empty} after)
+
+val conclusive (before after:CS.connection_state) (pending:B.bytes)
+  (old_network network old_app app:B.bytes) (result:BN.completed_drive)
+  : Lemma
+      (requires BN.completed_drive_correct before after old_network network old_app app result /\
+        BN.completed_drive_input pending result /\
+        not (BS.DriveExhausted? result.completed_drive_outcome))
+      (ensures
+        (match result.completed_drive_outcome with
+        | BS.DriveYield received _ _ _ | BS.DriveReject received _ _ ->
+          let resp = received.BN.buffered_network_read.BN.network_read_buffer_resp in
+          SN.decoded_input_result before after resp
+            (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks)) /\
+          resp.ST.response.ST.status <> ST.NeedMoreInput /\
+          (BS.DriveYield? result.completed_drive_outcome <==> resp.ST.response.ST.status == ST.StepOk)
+        | _ -> False))

@@ -1183,7 +1183,7 @@ fn is_handshaking
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==> (exists stage.
+          pure (ok <==> (exists stage.
             st0.CS.cs_model.CS.model_control == CS.ControlHandshaking stage))
 {
   unfold (connection_exactly c st0);
@@ -1193,8 +1193,8 @@ fn is_handshaking
   let tag = !c.control.control_tag;
   let ok = tag = 1uy;
 
-  assert (pure (ok ==> U8.v tag == 1));
-  assert (pure (ok ==> (exists stage.
+  assert (pure (ok <==> U8.v tag == 1));
+  assert (pure (ok <==> (exists stage.
     st0.CS.cs_model.CS.model_control == CS.ControlHandshaking stage)));
 
   fold (control_exactly

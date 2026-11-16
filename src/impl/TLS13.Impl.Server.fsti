@@ -31,6 +31,7 @@ module U64 = FStar.UInt64
 module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
 module DW = TLS13.Impl.Parser.DecoderWF
+module SN = TLS13.Impl.Server.Network
 module Sem = TLS13.Wire.Semantics
 module GCH = TLS13.Wire.Generated.ClientHello
 module GSH = TLS13.Wire.Generated.ServerHello
@@ -2422,6 +2423,7 @@ fn process_network_bytes
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) /\
                 (DW.protected_input_rejected 'st0.CS.cs_model.CS.model_record.CS.record_read
                   (Ghost.reveal 'raw_bytes) ==> buffer_resp.ST.response.ST.status == ST.DecodeError) /\
+                SN.decoded_input_result 'st0 st1 buffer_resp (Ghost.reveal 'raw_bytes) /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput ==>
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
                   W.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\

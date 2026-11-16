@@ -301,6 +301,7 @@ fn process_client_finished
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                resp.ST.status == ST.StepOk /\
                 st1 ==
                   CM.received_client_finished_state
                     'st0
@@ -1227,6 +1228,7 @@ fn process_change_cipher_spec
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                resp.ST.status == ST.StepOk /\
                 st1 ==
                   CM.received_change_cipher_spec_state
                     'st0
@@ -1519,6 +1521,7 @@ fn process_network_bytes
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) /\
                 (DW.protected_input_rejected 'st0.CS.cs_model.CS.model_record.CS.record_read
                   (Ghost.reveal 'raw_bytes) ==> buffer_resp.ST.response.ST.status == ST.DecodeError) /\
+                decoded_input_result 'st0 st1 buffer_resp (Ghost.reveal 'raw_bytes) /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput ==>
                  W.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
                  W.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\
@@ -1527,6 +1530,7 @@ fn process_network_bytes
                 (buffer_resp.ST.response.ST.status == ST.StepOk ==>
                  0 < SZ.v buffer_resp.ST.consumed_len))
 {
+  reveal_opaque (`%decoded_input_result) decoded_input_result;
   Trace.emit Trace.server_network_begin
     (SZ.sizet_to_uint64 raw_len)
     0UL

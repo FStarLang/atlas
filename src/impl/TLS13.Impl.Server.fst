@@ -3986,6 +3986,7 @@ fn process_network_bytes
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) /\
                 (DW.protected_input_rejected 'st0.CS.cs_model.CS.model_record.CS.record_read
                   (Ghost.reveal 'raw_bytes) ==> buffer_resp.ST.response.ST.status == ST.DecodeError) /\
+                SN.decoded_input_result 'st0 st1 buffer_resp (Ghost.reveal 'raw_bytes) /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput ==>
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
                   W.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\

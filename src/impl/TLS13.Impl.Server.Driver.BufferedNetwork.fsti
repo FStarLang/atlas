@@ -15,6 +15,7 @@ module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
 module DS = TLS13.Impl.Server.Driver.State
 module S = TLS13.Impl.Server
+module SN = TLS13.Impl.Server.Network
 module Sig = TLS13.Impl.Server.SignaturePreservation
 module O = TLS13.Impl.ServerCredentials
 module RT = TLS13.Crypto.RandomTrace
@@ -350,6 +351,7 @@ let completed_drive_correct
   | BS.DriveYield network consumed _ _ ->
     let buffer_resp =
       network.buffered_network_read.network_read_buffer_resp in
+    SN.decoded_input_result st0 st1 buffer_resp (result_input network) /\
     not (W.record_prefix_incomplete (result_input network)) /\
     not (DW.protected_input_rejected st0.CS.cs_model.CS.model_record.CS.record_read
       (result_input network)) /\
@@ -372,6 +374,7 @@ let completed_drive_correct
   | BS.DriveReject network error _ ->
     let buffer_resp =
       network.buffered_network_read.network_read_buffer_resp in
+    SN.decoded_input_result st0 st1 buffer_resp (result_input network) /\
     not (W.record_prefix_incomplete (result_input network)) /\
     (DW.protected_input_rejected st0.CS.cs_model.CS.model_record.CS.record_read
       (result_input network) ==> error == ST.DecodeError) /\

@@ -22,11 +22,50 @@ module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
 module DW = TLS13.Impl.Parser.DecoderWF
+module T = TLS13.Types
 
 type server = CR.connection_state
 
 let connection_exactly (s:server) (st:CS.connection_state) : slprop =
   CR.connection_exactly s st
+
+let awaiting_finished_result (st:CS.connection_state) (input:B.bytes)
+  : GTot (ST.server_status & nat) =
+  if W.record_prefix_incomplete input then (ST.NeedMoreInput, 0)
+  else
+    match DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input with
+    | None -> (ST.DecodeError, 0)
+    | Some (consumed, message) ->
+      match message with
+      | M.TlsHandshake (M.Finished fin) ->
+        if consumed <= B.length input then
+          if CM.can_receive_client_finished st fin (Seq.slice input 0 consumed)
+          then (ST.StepOk, consumed) else (ST.IllegalTransition, 0)
+        else (ST.IllegalTransition, 0)
+      | M.TlsChangeCipherSpec -> (ST.StepOk, consumed)
+      | M.TlsAlert alert ->
+        if alert = T.Close_notify then (ST.IllegalTransition, 0)
+        else (ST.ConnectionFailed, consumed)
+      | _ -> (ST.IllegalTransition, 0)
+
+[@@"opaque_to_smt"]
+let decoded_input_result (st after:CS.connection_state) (resp:ST.server_buffer_response) (input:B.bytes)
+  : GTot prop =
+  (match DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input with
+   | None -> True
+   | Some (consumed, message) ->
+     consumed <= B.length input /\
+     (if consumed <= B.length input then
+        CS.event_raw_delta_legal st.CS.cs_model
+          (ST.received_message_event message) B.empty (Seq.slice input 0 consumed) /\
+        ((resp.ST.response.ST.status == ST.StepOk \/ resp.ST.response.ST.status == ST.ConnectionFailed) ==>
+          CS.legal_connection_delta st
+            (ST.received_message_delta message (Seq.slice input 0 consumed)) after)
+      else False)) /\
+  (DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input == None <==>
+    (resp.ST.response.ST.status == ST.NeedMoreInput \/ resp.ST.response.ST.status == ST.DecodeError)) /\
+  (st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedSent ==>
+    (resp.ST.response.ST.status, SZ.v resp.ST.consumed_len) == awaiting_finished_result st input)
 
 fn process_client_hello
   (s:server)
@@ -144,6 +183,7 @@ fn process_client_finished
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                resp.ST.status == ST.StepOk /\
                 st1 ==
                   CM.received_client_finished_state
                     'st0
@@ -200,6 +240,7 @@ fn process_network_bytes
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) /\
                 (DW.protected_input_rejected 'st0.CS.cs_model.CS.model_record.CS.record_read
                   (Ghost.reveal 'raw_bytes) ==> buffer_resp.ST.response.ST.status == ST.DecodeError) /\
+                decoded_input_result 'st0 st1 buffer_resp (Ghost.reveal 'raw_bytes) /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput ==>
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
                   W.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\

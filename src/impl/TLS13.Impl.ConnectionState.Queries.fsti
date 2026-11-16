@@ -350,7 +350,7 @@ fn is_handshaking
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==> (exists stage.
+          pure (ok <==> (exists stage.
             st0.CS.cs_model.CS.model_control == CS.ControlHandshaking stage))
 
 fn is_waiting_server_hello

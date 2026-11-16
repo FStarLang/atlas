@@ -27,6 +27,7 @@ module List = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
 module Seq = FStar.Seq
 module S = TLS13.Impl.Server
+module SN = TLS13.Impl.Server.Network
 module Sig = TLS13.Impl.Server.SignaturePreservation
 module SP = TLS13.Impl.Server.CanonicalProtocol
 module ST = TLS13.Impl.Server.Types
@@ -78,6 +79,7 @@ let result_valid
   : prop =
   let buffer_resp =
     result.buffered_network_read.network_read_buffer_resp in
+  SN.decoded_input_result before.endpoint_connection after.endpoint_connection buffer_resp (result_input result) /\
   (buffer_resp.ST.response.ST.status == ST.NeedMoreInput <==>
     W.record_prefix_incomplete (result_input result)) /\
   (DW.protected_input_rejected before.endpoint_connection.CS.cs_model.CS.model_record.CS.record_read

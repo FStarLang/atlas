@@ -1232,8 +1232,20 @@ of legacy-0301 records to ClientHello. An incomplete input also has result `None
 the separate exact readiness classifier distinguishes it from conclusive failure.
 `RecordRead.message_concrete` realizes this model as a total bounded function of
 buffered bytes and the supplied traffic key. The actual Pulse parser proves the
-same result without changing its runtime branches. Complete failure-aware
-dispatcher and outer-controller correspondence remains unfinished.
+same result without changing its runtime branches.
+The actual server dispatcher now carries an exact `decoded_input_result`
+receipt through the public server and completed buffered read.
+At `HsServerFinishedSent`, its status and consumed length equal
+`awaiting_finished_result`: accepted Finished and CCS consume the record,
+rejected Finished and unsupported messages consume zero, non-close alerts
+consume the record and fail the connection, and close-notify is rejected.
+The receipt also retains raw-delta legality for every decoded message, even
+when dispatch rejects it, and the exact received-message transition on
+`StepOk` or `ConnectionFailed`. `ServerAwaitFinished.conclusive` transports this
+receipt to the accumulated pending input and physical read chunks.
+The predicate is opaque to SMT outside explicit consumers, so key-dependent
+decoding does not overwhelm unrelated transport and fuel arithmetic.
+Complete public dispatcher and outer-controller correspondence remains unfinished.
 The actual `can_receive_client_finished` query now characterizes its result in
 both directions: structural readiness (including transcript room and read
 sequence capacity) and the legal Finished event are necessary and sufficient.
@@ -1242,7 +1254,8 @@ Its private MAC comparison also retains the negative result.
 Finished builder; `check_wire` and `check_finished` prove exact wire matching
 and equivalence to Atlas's Finished verification for any supplied 256-bit key.
 These facts do not assume raw-input legality or replace the remaining
-buffered-decoder and dispatcher correspondence.
+public dispatcher correspondence; the actual decoder now supplies raw-input
+legality through its separate receipt.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
