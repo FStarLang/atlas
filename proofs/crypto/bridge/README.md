@@ -1262,8 +1262,18 @@ Consequently `buffered` and `actual` only require a decoder covering that fixed
 capacity, not an unexplained bound on each execution's accumulated input; an
 exhausted read never needs a decoder invocation. The theorem still explicitly
 requires the installed handshake-reader relation, a bounded transcript, and the
-per-read public transport policy. It does not yet compose the full CCS loop or
-derive a joint probability law for endpoint execution.
+per-read public transport policy.
+`ServerReceive.run` composes those operations through the entire bounded
+awaiting-Finished loop, including arbitrarily many compatibility CCS records
+within the outer fuel budget. `actual` proves the exact outer status, physical
+received history, and per-operation chunks, response/consumption and remaining
+read fuel, with two journal actions per receive and no entropy draws.
+Invalid messages and failed Finished checks remain failures; an accepted
+Finished on the last outer iteration still reports exhaustion, exactly as the
+actual entry guard does. The causal policy is stated only for actual individual
+reads and receives no parent secrets. This theorem starts at the installed
+awaiting-Finished boundary; composing it with the preceding public flight and
+deriving a joint endpoint probability law remain separate obligations.
 The actual outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public
