@@ -1938,7 +1938,10 @@ let exact_flight_capacity (before:CS.connection_state)
 
 let flight_send_result (before:CS.connection_state) (kind:ST.local_event_kind)
   (capacity:nat) (resp:ST.server_response) : prop =
-  exact_flight_capacity before kind capacity ==> resp.ST.status == ST.StepOk
+  (match kind with
+   | ST.LocalInstallServerHandshakeTrafficKeys | ST.LocalInstallClientHandshakeTrafficKeys
+   | ST.LocalInstallServerApplicationTrafficKeys | ST.LocalInstallClientApplicationTrafficKeys -> True
+   | _ -> exact_flight_capacity before kind capacity) ==> resp.ST.status == ST.StepOk
 
 fn process_local_event
   (s:server)

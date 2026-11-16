@@ -49,6 +49,8 @@ let next_kind identity secret step =
   | CS.ControlHandshaking CS.HsClientFinishedReceived -> ()
   | _ -> ()
 
+let succeeds identity secret step = ()
+
 let silent identity secret step =
   Output.lemma_empty step.before step.after step.response step.kind B.empty step.network step.application
 
@@ -77,11 +79,13 @@ let handshake_read_frame (identity secret:B.bytes) (step:LT.step)
 
 let handshake_pair identity secret first second traffic =
   next_kind identity secret first;
+  succeeds identity secret first;
   let first_install = recorded identity secret first in
   frame identity secret first;
   handshake_write identity secret first traffic;
   assert (Some? (Schedule.installation_kind second.before));
   next_kind identity secret second;
+  succeeds identity secret second;
   let second_install = recorded identity secret second in
   frame identity secret second;
   handshake_read_frame identity secret second

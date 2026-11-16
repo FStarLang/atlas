@@ -609,6 +609,7 @@ fn process_ready_empty_local_action_once_indexed
         (status == LocalNotReady ==>
           not (TLS13.Impl.Server.Schedule.local_available 'st0) /\
           not (TLS13.Impl.Server.Schedule.local_available st1)) /\
+        (status == LocalUnsupported ==> unsupported 'st0) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {

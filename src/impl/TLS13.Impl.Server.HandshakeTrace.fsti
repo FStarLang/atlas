@@ -46,6 +46,7 @@ let valid (identity secret:B.bytes) (s:step) : prop =
   | Local status steps ->
     BL.execution s.before s.after identity secret 1 status steps /\
     (status == BL.LocalNotReady ==> not (Schedule.local_available s.before)) /\
+    (status == BL.LocalUnsupported ==> BL.unsupported s.before) /\
     selection_same s.before s.after
   | Flight status material output ->
     s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\

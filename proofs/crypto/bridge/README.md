@@ -223,7 +223,8 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerFlightReplay` | Constructs the server's protected EE/Certificate/sign/CV/Finished command sequence from public hellos, a separate signing sample, and the current traffic output. Every replacement key gets its own Finished and record encryption; replay attempts at most five local actions. |
 | `Atlas.KeySchedule.ServerFlightSampling` | Delays the signing RNG call until the two unsigned sends complete with fuel remaining. Proves exact flight output and entropy-journal correspondence, and normalized conditional sampling under the explicit per-call law. |
 | `Atlas.KeySchedule.ServerLocalPrefix` | Extracts the protected flight from an actual mixed server journal, with exact physical output and entropy. The outer return receipt establishes its caller-supplied budget; supported-profile readiness excludes intervening network/refresh actions and negative readiness exits. |
-| `Atlas.KeySchedule.ServerKeyInstallation` | Recovers legal installation updates and their exact record keys. Two successful, priority-selected handshake installations establish protected-flight entry with write sequence zero. Failed installations also have no transmitted bytes or entropy. |
+| `Atlas.KeySchedule.ServerKeyInstallation` | Recovers legal installation updates and their exact record keys. Ready installations succeed without I/O or entropy; two priority-selected handshake installations establish protected-flight entry with write sequence zero. |
+| `Atlas.KeySchedule.ServerInstallationPrefix` | Extracts the exact zero-, one-, or two-installation prefix from the actual mixed journal and remaining outer fuel. Proves silent exhaustion at fuel zero/one, or protected-flight entry at fuel two or more. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1087,9 +1088,11 @@ which precede flight sends. `ServerKeyInstallation.recorded` recovers the
 actual legal installation and its exact state update from a successful local
 step, rather than accepting an externally supplied update equation. `frame`
 proves that this operation changes neither transcript nor wire histories and
-draws no randomness; `silent` retains the no-I/O/no-entropy facts even on failure.
+draws no randomness. The actual ready dispatcher now retains installation
+success as well: its derive/install primitives return the installed, nonfailed
+state, so the local response cannot be an unexpected-message failure.
 `handshake_pair` derives both action kinds and the protected-flight entry state
-from two successful recorded steps with pending handshake keys, including the
+from two recorded steps with pending handshake keys, including their success,
 exact server write material and initial sequence zero. The read-side install
 preserves that write state. `from_server_hello` derives the pending installation
 state from the actual classical selection/derivation/canonical-send producer
@@ -1100,8 +1103,15 @@ state. The mixed journal retains that chain for completed and partial
 ServerHello writes. Hybrid sends instead retain their selected hybrid group,
 so an X25519 receipt cannot use the hybrid alternative. Early derivation and
 send-readiness failures remain in the journal without a successful-send claim.
-Accounting for early installation failures and locating the successful
-installation pair in the remaining outer journal are still separate.
+The single-action receipt also retains unsupported-action rejection at its
+entry state, not just at an unspecified final state. `ServerInstallationPrefix.next`
+uses these receipts to recover the actual processed installation entry under
+the supported nonempty-certificate profile. `extract` locates both installations
+using the caller's outer fuel and exact return receipt: zero or one remaining
+iteration produces exhaustion with no new wire bytes or draws; with at least
+two iterations the extracted prefix establishes protected-flight entry and
+preserves the exact suffix return equation at fuel minus two. This does not
+condition the run on successful installations or silently discard fuel stops.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

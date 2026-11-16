@@ -35,6 +35,11 @@ val next_kind (identity secret:B.bytes) (step:LT.step)
       (requires LT.valid identity secret step /\ Some? (Schedule.installation_kind step.before))
       (ensures Some step.kind == Schedule.installation_kind step.before /\ installation step.kind)
 
+val succeeds (identity secret:B.bytes) (step:LT.step)
+  : Lemma
+      (requires LT.valid identity secret step /\ installation step.kind)
+      (ensures step.response.status == ST.StepOk)
+
 val silent (identity secret:B.bytes) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\ installation step.kind)
@@ -79,13 +84,13 @@ let pending (st:CS.connection_state) : prop =
 val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.secret)
   : Lemma
       (requires LT.valid identity secret first /\ LT.valid identity secret second /\
-        first.response.status == ST.StepOk /\ second.response.status == ST.StepOk /\
         first.after == second.before /\ pending first.before /\
         CS.expected_traffic_secret_for_role CS.ServerEndpoint first.before.cs_model.model_handshake
           CS.TrafficHandshake CS.TrafficWrite == Some traffic)
       (ensures
         first.kind == ST.LocalInstallServerHandshakeTrafficKeys /\
         second.kind == ST.LocalInstallClientHandshakeTrafficKeys /\
+        first.response.status == ST.StepOk /\ second.response.status == ST.StepOk /\
         Replay.at_phase 0 second.after /\
         second.after.cs_model.model_config == first.before.cs_model.model_config /\
         second.after.cs_model.model_handshake.hs_transcript == first.before.cs_model.model_handshake.hs_transcript /\
