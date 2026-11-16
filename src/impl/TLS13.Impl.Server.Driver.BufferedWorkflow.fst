@@ -46,6 +46,11 @@ module CL = TLS13.ConnectionLog
 module MR = Pulse.Lib.MonotonicGhostRef
 module ID = FStar.IndefiniteDescription
 
+let rec read_budget_append fuel left right =
+  match left with
+  | [] -> ()
+  | _::rest -> read_budget_append fuel rest right
+
 let payload_selection_source
   (before after:CS.connection_state) (material:B.bytes_of_len 128)
   : Lemma
@@ -140,13 +145,13 @@ let replay_iteration (fuel:nat{fuel > 0}) (after:CS.connection_state)
   | _ -> ()
 
 ghost fn forget_input_indices
-  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:handshake_status)
-  requires current_handshake_indexed d 'received log 'identity 'secret 'history fuel last 'before 'after
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (read_fuel fuel:nat) (last:handshake_status)
+  requires current_handshake_indexed d read_fuel 'received log 'identity 'secret 'history fuel last 'before 'after
     'certificate_chain 'buffered 'buffered_len
   ensures current_handshake d log 'identity 'secret 'history fuel last 'before 'after
     'certificate_chain 'buffered 'buffered_len
 {
-  unfold (current_handshake_indexed d 'received log 'identity 'secret 'history fuel last 'before 'after
+  unfold (current_handshake_indexed d read_fuel 'received log 'identity 'secret 'history fuel last 'before 'after
     'certificate_chain 'buffered 'buffered_len);
   with draws steps. _;
   HC.journal_forget d #'received #steps #'before #'after #'identity #'secret #draws
@@ -197,6 +202,7 @@ ghost fn resume_outputs (d:DS.buffered_driver) (#steps:list HT.step) (budget:nat
 
 ghost fn close_draws
   (d:DS.buffered_driver)
+  (read_fuel:nat)
   (#log:GR.ref RT.trace)
   (#identity:B.bytes) (#secret:B.bytes)
   (#history:RT.trace)
@@ -214,8 +220,8 @@ ghost fn close_draws
              (last = HandshakeOk ==> all_continuing) /\
              output_budget <= 2 * fuel /\ bounded_draws fuel last draws /\ selection_source before after draws /\
              SigTrace.source identity secret before after draws /\
-             replay_status fuel after steps == Some last)
-  ensures current_handshake_indexed d 'received log identity secret history fuel last before after
+             replay_status fuel after steps == Some last /\ read_budget read_fuel steps)
+  ensures current_handshake_indexed d read_fuel 'received log identity secret history fuel last before after
     'certificate_chain 'buffered 'buffered_len
 {
   HC.journal_widen d #'received #steps #before #after #identity #secret #draws output_budget (2 * fuel)
@@ -229,7 +235,8 @@ ghost fn close_draws
     HC.journal d 'received before after 'certificate_chain identity secret 'buffered 'buffered_len (2 * fuel)
       (last = HandshakeTransportFailed) (last = HandshakeOk) draws events **
     pure (bounded_draws fuel last draws /\ selection_source before after draws /\
-      SigTrace.source identity secret before after draws /\ replay_status fuel after events == Some last)
+      SigTrace.source identity secret before after draws /\ replay_status fuel after events == Some last /\
+      read_budget read_fuel events)
     with steps;
   introduce exists* (suffix:RT.trace).
     (exists* (events:list HT.step).
@@ -237,14 +244,16 @@ ghost fn close_draws
     HC.journal d 'received before after 'certificate_chain identity secret 'buffered 'buffered_len (2 * fuel)
       (last = HandshakeTransportFailed) (last = HandshakeOk) suffix events **
     pure (bounded_draws fuel last suffix /\ selection_source before after suffix /\
-      SigTrace.source identity secret before after suffix /\ replay_status fuel after events == Some last))
+      SigTrace.source identity secret before after suffix /\ replay_status fuel after events == Some last /\
+      read_budget read_fuel events))
     with draws;
-  fold (current_handshake_indexed d 'received log identity secret history fuel last before after
+  fold (current_handshake_indexed d read_fuel 'received log identity secret history fuel last before after
     'certificate_chain 'buffered 'buffered_len);
 }
 
 ghost fn close_empty_draws
   (d:DS.buffered_driver)
+  (read_fuel:nat)
   (#log:GR.ref RT.trace)
   (#identity:B.bytes) (#secret:B.bytes)
   (#before:CS.connection_state)
@@ -255,13 +264,13 @@ ghost fn close_empty_draws
       'model 'received 'committed 'sent **
     pure (last <> HandshakeRandomFailed /\ last <> HandshakeTransportFailed /\
       replay_status fuel before [] == Some last)
-  ensures current_handshake_indexed d 'received log identity secret 'history fuel last before before
+  ensures current_handshake_indexed d read_fuel 'received log identity secret 'history fuel last before before
     'certificate_chain 'buffered 'buffered_len
 {
   fold (BN.received_indexed d before 'certificate_chain identity 'buffered 'buffered_len 'received);
   HC.journal_empty d #'received #before #identity #secret (2 * fuel) (last = HandshakeOk);
   LP.append_l_nil (Ghost.reveal 'history);
-  close_draws d #log #identity #secret #'history #[] #before #before (2 * fuel) fuel last;
+  close_draws d read_fuel #log #identity #secret #'history #[] #before #before (2 * fuel) fuel last;
 }
 
 let local_source
@@ -330,6 +339,7 @@ ghost fn summarize_local
 
 ghost fn close_local_draws
   (d:DS.buffered_driver)
+  (read_fuel:nat)
   (#log:GR.ref RT.trace)
   (#identity:B.bytes) (#secret:B.bytes)
   (#before:CS.connection_state)
@@ -346,7 +356,7 @@ ghost fn close_local_draws
              after.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
                before.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
              (local == BL.LocalStepFailed ==> last == HandshakeStepFailed))
-  ensures current_handshake_indexed d 'received log identity secret 'history fuel last before after 'certificate_chain 'buffered 'buffered_len
+  ensures current_handshake_indexed d read_fuel 'received log identity secret 'history fuel last before after 'certificate_chain 'buffered 'buffered_len
 {
   unfold (local_source d 'received log identity secret 'history before after local 'certificate_chain 'buffered 'buffered_len);
   with draws events. _;
@@ -355,11 +365,11 @@ ghost fn close_local_draws
   HC.journal_widen d #'received #events #before #after #identity #secret #draws 1 1
     (local = BL.LocalTransportFailed) (local = BL.LocalProcessed || local = BL.LocalNotReady)
     (last = HandshakeOk);
-  close_draws d #log #identity #secret #'history #draws #before #after 1 fuel last;
+  close_draws d read_fuel #log #identity #secret #'history #draws #before #after 1 fuel last;
 }
 
 ghost fn join_draws
-  (d:DS.buffered_driver) (#received:B.bytes) (#prefix:list HT.step)
+  (d:DS.buffered_driver) (read_fuel:nat) (#received:B.bytes) (#prefix:list HT.step)
   (#log:GR.ref RT.trace)
   (#identity:B.bytes) (#secret:B.bytes)
   (#history:RT.trace)
@@ -370,17 +380,17 @@ ghost fn join_draws
   (prefix_budget remaining:nat)
   (budget:nat)
   (last:handshake_status)
-  requires current_handshake_indexed d (HT.received received prefix) log identity secret (List.append history first) remaining last middle after
+  requires current_handshake_indexed d read_fuel (HT.received received prefix) log identity secret (List.append history first) remaining last middle after
              'certificate_chain 'buffered 'buffered_len **
            pure (HTO.execution before middle identity secret prefix_budget false true first prefix /\
              HT.reads_from received prefix /\
              prefix_budget <= 2 /\ List.length first <= 1 /\ finished_draws HandshakeOk first /\
              selection_source before middle first /\
              SigTrace.source identity secret before middle first /\
-             iteration prefix /\ remaining + 1 == budget)
-  ensures current_handshake_indexed d received log identity secret history budget last before after 'certificate_chain 'buffered 'buffered_len
+             iteration prefix /\ remaining + 1 == budget /\ read_budget read_fuel prefix)
+  ensures current_handshake_indexed d read_fuel received log identity secret history budget last before after 'certificate_chain 'buffered 'buffered_len
 {
-  unfold (current_handshake_indexed d (HT.received received prefix) log identity secret (List.append history first) remaining last middle after
+  unfold (current_handshake_indexed d read_fuel (HT.received received prefix) log identity secret (List.append history first) remaining last middle after
     'certificate_chain 'buffered 'buffered_len);
   with rest events. _;
   assert (GR.pts_to log (List.append (List.append history first) rest));
@@ -390,9 +400,10 @@ ghost fn join_draws
   LP.append_length first rest;
   LP.append_assoc history first rest;
   replay_iteration budget after prefix events;
+  read_budget_append read_fuel prefix events;
   HC.journal_join d #received #prefix #events #before #middle #after #identity #secret #first #rest
     prefix_budget (2 * remaining) (2 * budget) (last = HandshakeTransportFailed) (last = HandshakeOk);
-  close_draws d #log #identity #secret #history #(List.append first rest) #before #after (2 * budget) budget last;
+  close_draws d read_fuel #log #identity #secret #history #(List.append first rest) #before #after (2 * budget) budget last;
 }
 
 ghost fn record_flight
@@ -646,7 +657,7 @@ fn rec drive_handshake
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      current_handshake_indexed d 'received log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+      current_handshake_indexed d (SZ.v local_fuel) 'received log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
         (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status 'st0 st1
         'certificate_chain buffered_after result.handshake_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
@@ -666,7 +677,7 @@ fn rec drive_handshake
     'buffered buffered_len 'received);
   with model committed sent. _;
   if (fuel = 0sz) {
-    close_empty_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeExhausted;
+    close_empty_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeExhausted;
     ({
       handshake_status = HandshakeExhausted;
       handshake_pending_len = buffered_len;
@@ -680,7 +691,7 @@ fn rec drive_handshake
       assert (pure (CR.control_snapshot_matches snapshot 'st0));
       assert (pure (
         'st0.CS.cs_model.CS.model_control == CS.ControlApplicationData));
-      close_empty_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeOk;
+      close_empty_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeOk;
       ({
         handshake_status = HandshakeOk;
         handshake_pending_len = buffered_len;
@@ -688,7 +699,7 @@ fn rec drive_handshake
     } else {
       let failed = snapshot.CR.snapshot_control_tag = 5uy;
       if failed {
-        close_empty_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeStepFailed;
+        close_empty_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeStepFailed;
         ({
           handshake_status = HandshakeStepFailed;
           handshake_pending_len = buffered_len;
@@ -779,17 +790,17 @@ fn rec drive_handshake
                         local_fuel
                         next_fuel;
                       with st_final buffered_final.
-                        assert (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+                        assert (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
                           (List.append (Ghost.reveal 'history) [Ghost.reveal draw])
                           (SZ.v next_fuel) result.handshake_status st_flight st_final
                           'certificate_chain buffered_final result.handshake_pending_len);
-                      join_draws d #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                      join_draws d (SZ.v local_fuel) #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight #st_final
                         1 (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
                       result
                     }
                     BH.ServerFlightTransportFailed -> {
-                      close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                      close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeTransportFailed;
                       ({
                         handshake_status = HandshakeTransportFailed;
@@ -797,7 +808,7 @@ fn rec drive_handshake
                       })
                     }
                     _ -> {
-                      close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                      close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeStepFailed;
                       ({
                         handshake_status = HandshakeStepFailed;
@@ -845,17 +856,17 @@ fn rec drive_handshake
                         local_fuel
                         next_fuel;
                       with st_final buffered_final.
-                        assert (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+                        assert (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
                           (List.append (Ghost.reveal 'history) [Ghost.reveal draw])
                           (SZ.v next_fuel) result.handshake_status st_flight st_final
                           'certificate_chain buffered_final result.handshake_pending_len);
-                      join_draws d #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                      join_draws d (SZ.v local_fuel) #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight #st_final
                         1 (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
                       result
                     }
                     BH.ServerFlightTransportFailed -> {
-                      close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                      close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeTransportFailed;
                       ({
                         handshake_status = HandshakeTransportFailed;
@@ -863,7 +874,7 @@ fn rec drive_handshake
                       })
                     }
                     _ -> {
-                      close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                      close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeStepFailed;
                       ({
                         handshake_status = HandshakeStepFailed;
@@ -877,7 +888,7 @@ fn rec drive_handshake
                   'buffered buffered_len 'received);
                 record_live_action d #'received #'st0 #'st0 #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
                   #(HT.StoppedRefresh HT.RefreshSentinelCollision (Ghost.reveal draw)) #[Ghost.reveal draw] false;
-                close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+                close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                   #[Ghost.reveal draw] #'st0 #'st0 1 (SZ.v fuel) HandshakeSentinelCollision;
                 ({
                   handshake_status = HandshakeSentinelCollision;
@@ -889,7 +900,7 @@ fn rec drive_handshake
                 'buffered buffered_len 'received);
               record_live_action d #'received #'st0 #'st0 #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
                 #(HT.StoppedRefresh HT.RefreshSelectionNotReady (Ghost.reveal draw)) #[Ghost.reveal draw] false;
-              close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+              close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                 #[Ghost.reveal draw] #'st0 #'st0 1 (SZ.v fuel) HandshakeSelectionNotReady;
               ({
                 handshake_status = HandshakeSelectionNotReady;
@@ -901,7 +912,7 @@ fn rec drive_handshake
               'buffered buffered_len 'received);
             record_live_action d #'received #'st0 #'st0 #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
               #(HT.StoppedRefresh HT.RefreshRandomFailed (Ghost.reveal draw)) #[Ghost.reveal draw] false;
-            close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
+            close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
               #[Ghost.reveal draw] #'st0 #'st0 1 (SZ.v fuel) HandshakeRandomFailed;
             ({
               handshake_status = HandshakeRandomFailed;
@@ -944,10 +955,10 @@ fn rec drive_handshake
                 local_fuel
                 next_fuel;
               with st_final buffered_final.
-                assert (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (List.append (Ghost.reveal 'history) draws)
+                assert (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (List.append (Ghost.reveal 'history) draws)
                   (SZ.v next_fuel) result.handshake_status st_local st_final
                   'certificate_chain buffered_final result.handshake_pending_len);
-              join_draws d #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
+              join_draws d (SZ.v local_fuel) #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                 #'st0 #st_local #st_final
                 1 (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
               result
@@ -999,6 +1010,7 @@ fn rec drive_handshake
               let network_steps : Ghost.erased (list HT.step) =
                 Ghost.hide [{ HT.before = st_local; HT.after = st_network;
                   HT.action = HT.Network old_network new_network old_application new_application network }];
+              read_budget_append (SZ.v local_fuel) (Ghost.reveal prefix) (Ghost.reveal network_steps);
               rewrite (HC.journal d (HT.received 'received (Ghost.reveal prefix)) st_local st_network
                 'certificate_chain 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
                 network_pending network.BN.completed_drive_pending_len 1 false
@@ -1042,10 +1054,10 @@ fn rec drive_handshake
                     local_fuel
                     next_fuel;
                   with st_final buffered_final.
-                    assert (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (List.append (Ghost.reveal 'history) draws)
+                    assert (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (List.append (Ghost.reveal 'history) draws)
                       (SZ.v next_fuel) result.handshake_status st_network st_final
                       'certificate_chain buffered_final result.handshake_pending_len);
-                  join_draws d #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
+                  join_draws d (SZ.v local_fuel) #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                     #'st0 #st_network #st_final
                     2 (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
                   result
@@ -1066,17 +1078,17 @@ fn rec drive_handshake
                     local_fuel
                     next_fuel;
                   with st_final buffered_final.
-                    assert (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (List.append (Ghost.reveal 'history) draws)
+                    assert (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (List.append (Ghost.reveal 'history) draws)
                       (SZ.v next_fuel) result.handshake_status st_network st_final
                       'certificate_chain buffered_final result.handshake_pending_len);
-                  join_draws d #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
+                  join_draws d (SZ.v local_fuel) #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                     #'st0 #st_network #st_final
                     2 (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
                   result
                 }
                 BS.DriveExhausted -> {
                   local_draws draws BL.LocalNotReady HandshakeExhausted;
-                  close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
+                  close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                     #'st0 #st_network
                     2 (SZ.v fuel) HandshakeExhausted;
                   ({
@@ -1087,7 +1099,7 @@ fn rec drive_handshake
                 }
                 _ -> {
                   local_draws draws BL.LocalNotReady HandshakeStepFailed;
-                  close_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
+                  close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history) #draws
                     #'st0 #st_network
                     2 (SZ.v fuel) HandshakeStepFailed;
                   ({
@@ -1099,7 +1111,7 @@ fn rec drive_handshake
               }
             }
             BL.LocalTransportFailed -> {
-              close_local_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
+              close_local_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
                 #'st0 #st_local BL.LocalTransportFailed (SZ.v fuel) HandshakeTransportFailed;
               ({
                 handshake_status = HandshakeTransportFailed;
@@ -1107,7 +1119,7 @@ fn rec drive_handshake
               })
             }
             _ -> {
-              close_local_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #st_local local (SZ.v fuel) HandshakeStepFailed;
+              close_local_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 #st_local local (SZ.v fuel) HandshakeStepFailed;
               ({
                 handshake_status = HandshakeStepFailed;
                 handshake_pending_len = buffered_len;
@@ -1152,7 +1164,7 @@ fn run_indexed
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      current_handshake_indexed d 'received log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
+      current_handshake_indexed d (SZ.v local_fuel) 'received log 'credential_identity (O.private_material d.DS.buffered_driver_credentials)
         (Ghost.reveal 'history) (SZ.v fuel) result.handshake_status 'st0 st1
         'certificate_chain buffered_after result.handshake_pending_len **
       pts_to empty_payload 'empty_payload_bytes **
@@ -1171,7 +1183,7 @@ fn run_indexed
     'buffered buffered_len 'received);
   with model committed sent. _;
   if (fuel = 0sz) {
-    close_empty_draws d #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeExhausted;
+    close_empty_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #'st0 (SZ.v fuel) HandshakeExhausted;
     ({
       handshake_status = HandshakeExhausted;
       handshake_pending_len = buffered_len;
@@ -1205,19 +1217,19 @@ fn run_indexed
       local_fuel
       next_fuel;
     with st_final buffered_final.
-      assert (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (Ghost.reveal 'history)
+      assert (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity (O.private_material d.DS.buffered_driver_credentials) (Ghost.reveal 'history)
         (SZ.v next_fuel) result.handshake_status (CM.started_server_state 'st0) st_final
         'certificate_chain buffered_final result.handshake_pending_len);
     LP.append_l_nil (Ghost.reveal 'history);
-    rewrite (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity
+    rewrite (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity
       (O.private_material d.DS.buffered_driver_credentials) 'history
       (SZ.v next_fuel) result.handshake_status (CM.started_server_state 'st0) st_final
       'certificate_chain buffered_final result.handshake_pending_len)
-      as (current_handshake_indexed d (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity
+      as (current_handshake_indexed d (SZ.v local_fuel) (HT.received 'received (Ghost.reveal prefix)) log 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials) (List.append 'history [])
         (SZ.v next_fuel) result.handshake_status (CM.started_server_state 'st0) st_final
         'certificate_chain buffered_final result.handshake_pending_len);
-    join_draws d #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
+    join_draws d (SZ.v local_fuel) #'received #(Ghost.reveal prefix) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials)
       #(Ghost.reveal 'history) #[] #'st0 #(CM.started_server_state 'st0) #st_final
       1 (SZ.v next_fuel) (SZ.v fuel) result.handshake_status;
     result
@@ -1278,7 +1290,7 @@ fn run_traced
     'buffered buffered_len received);
   let result = run_indexed #log d empty_payload material_payload network_out network_out_len
     app_out app_out_len buffered_len local_fuel fuel;
-  forget_input_indices #log d (SZ.v fuel) result.handshake_status;
+  forget_input_indices #log d (SZ.v local_fuel) (SZ.v fuel) result.handshake_status;
   result
 }
 

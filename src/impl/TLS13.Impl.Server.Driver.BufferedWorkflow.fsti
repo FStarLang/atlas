@@ -84,6 +84,20 @@ let rec replay_status (fuel:nat) (after:CS.connection_state) (steps:list HT.step
     | HT.StoppedRefresh HT.RefreshSentinelCollision _ -> stop HandshakeSentinelCollision
     | HT.Network _ _ _ _ _ -> None
 
+let rec read_budget (fuel:nat) (steps:list HT.step) : GTot prop (decreases steps) =
+  match steps with
+  | [] -> True
+  | step::rest ->
+    (match step.HT.action with
+     | HT.Network _ _ _ _ result -> SZ.v (Ghost.reveal result.BN.completed_drive_read_fuel) == fuel
+     | _ -> True) /\
+    read_budget fuel rest
+
+val read_budget_append (fuel:nat) (left right:list HT.step)
+  : Lemma (read_budget fuel (List.append left right) <==>
+      (read_budget fuel left /\ read_budget fuel right))
+      (decreases left)
+
 let rec finished_draws (last:handshake_status) (draws:RT.trace) : Tot prop =
   match draws with
   | [] -> last <> HandshakeRandomFailed
@@ -130,7 +144,7 @@ let current_handshake
       SigTrace.source identity secret before after draws)
 
 let current_handshake_indexed
-  (d:DS.buffered_driver) (received:B.bytes)
+  (d:DS.buffered_driver) (read_fuel:nat) (received:B.bytes)
   (log:GR.ref RT.trace) (identity secret:B.bytes)
   (history:RT.trace) (fuel:nat) (last:handshake_status)
   (before after:CS.connection_state) (certificate_chain buffered:B.bytes) (buffered_len:SZ.t)
@@ -141,11 +155,11 @@ let current_handshake_indexed
       (2 * fuel) (last = HandshakeTransportFailed) (last = HandshakeOk) draws steps **
     pure (bounded_draws fuel last draws /\ selection_source before after draws /\
       SigTrace.source identity secret before after draws /\
-      replay_status fuel after steps == Some last)
+      replay_status fuel after steps == Some last /\ read_budget read_fuel steps)
 
 ghost fn forget_input_indices
-  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:handshake_status)
-  requires current_handshake_indexed d 'received log 'identity 'secret 'history fuel last 'before 'after
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (read_fuel fuel:nat) (last:handshake_status)
+  requires current_handshake_indexed d read_fuel 'received log 'identity 'secret 'history fuel last 'before 'after
     'certificate_chain 'buffered 'buffered_len
   ensures current_handshake d log 'identity 'secret 'history fuel last 'before 'after
     'certificate_chain 'buffered 'buffered_len
@@ -191,7 +205,7 @@ fn run_indexed
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      current_handshake_indexed d 'received log 'credential_identity
+      current_handshake_indexed d (SZ.v local_fuel) 'received log 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials)
         'history (SZ.v fuel) result.handshake_status 'st0 st1
         'certificate_chain buffered_after result.handshake_pending_len **

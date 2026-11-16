@@ -1260,6 +1260,12 @@ dispatch even if the last chunk completed a record. The theorem explicitly
 requires the installed handshake-reader relation, bounded inputs, and the
 per-read public transport policy. It does not yet compose the full CCS loop or
 derive a joint probability law for endpoint execution.
+The actual outer workflow now also retains `BufferedWorkflow.read_budget`:
+every network action uses the caller's `local_fuel` as its buffered-read
+budget. The same receipt survives the indexed connected-handshake and public
+accept wrappers, including failed and exhausted executions. Thus a composed
+public receive loop need not choose its read budget from a hidden execution
+journal. Unindexed compatibility wrappers may deliberately forget this receipt.
 The actual `can_receive_client_finished` query now characterizes its result in
 both directions: structural readiness (including transcript room and read
 sequence capacity) and the legal Finished event are necessary and sufficient.

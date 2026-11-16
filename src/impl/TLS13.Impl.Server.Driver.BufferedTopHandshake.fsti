@@ -32,7 +32,7 @@ let current_result (d:DS.top_server_driver) (log:GR.ref RT.trace)
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
       SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
 
-let current_result_indexed (d:DS.top_server_driver) (initial_received:B.bytes)
+let current_result_indexed (d:DS.top_server_driver) (read_fuel:nat) (initial_received:B.bytes)
   (log:GR.ref RT.trace) (history:RT.trace) (before after:CS.connection_state)
   (certificate_chain identity secret:B.bytes) (fuel:nat) (status:BW.handshake_status) : slprop =
   exists* (steps:list HT.step) draws.
@@ -42,7 +42,7 @@ let current_result_indexed (d:DS.top_server_driver) (initial_received:B.bytes)
       (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
     pure (HTO.execution before after identity secret (2 * fuel)
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
-      HT.reads_from initial_received steps /\
+      HT.reads_from initial_received steps /\ BW.read_budget read_fuel steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
       SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
 
@@ -59,7 +59,7 @@ fn run_connected_indexed
   returns status:BW.handshake_status
   ensures
     exists* st1.
-      current_result_indexed d 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
+      current_result_indexed d (SZ.v local_fuel) 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
         (O.private_material d.DS.top_server_driver_credentials)
         (SZ.v network_fuel) status **
       pure (

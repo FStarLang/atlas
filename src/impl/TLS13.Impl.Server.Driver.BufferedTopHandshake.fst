@@ -54,7 +54,7 @@ ghost fn close_current_result
 }
 
 ghost fn close_current_result_indexed
-  (#log:GR.ref RT.trace) (d:DS.top_server_driver) (#initial_received:B.bytes)
+  (#log:GR.ref RT.trace) (d:DS.top_server_driver) (read_fuel:nat) (#initial_received:B.bytes)
   (#history:RT.trace) (#before:CS.connection_state) (#after:CS.connection_state)
   (#identity:B.bytes) (#secret:B.bytes) (#steps:list HT.step) (#draws:RT.trace)
   (fuel:nat) (status:BW.handshake_status)
@@ -64,10 +64,10 @@ ghost fn close_current_result_indexed
       (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) **
     pure (HTO.execution before after identity secret (2 * fuel)
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
-      HT.reads_from initial_received steps /\
+      HT.reads_from initial_received steps /\ BW.read_budget read_fuel steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
       SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
-  ensures current_result_indexed d initial_received log history before after 'certificate_chain identity secret fuel status
+  ensures current_result_indexed d read_fuel initial_received log history before after 'certificate_chain identity secret fuel status
 {
   introduce exists* (events:list HT.step).
     exists* suffix.
@@ -77,11 +77,11 @@ ghost fn close_current_result_indexed
         (HT.sent before.CS.cs_wire_log.CL.raw_sent events) **
       pure (HTO.execution before after identity secret (2 * fuel)
         (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) suffix events /\
-        HT.reads_from initial_received events /\
+        HT.reads_from initial_received events /\ BW.read_budget read_fuel events /\
         BW.bounded_draws fuel status suffix /\ BW.selection_source before after suffix /\
         SigTrace.source identity secret before after suffix /\ BW.replay_status fuel after events == Some status)
     with steps;
-  fold (current_result_indexed d initial_received log history before after 'certificate_chain identity secret fuel status)
+  fold (current_result_indexed d read_fuel initial_received log history before after 'certificate_chain identity secret fuel status)
 }
 
 ghost fn forget_current_result
@@ -114,7 +114,7 @@ fn run_connected_indexed
   returns status:BW.handshake_status
   ensures
     exists* st1.
-      current_result_indexed d 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
+      current_result_indexed d (SZ.v local_fuel) 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
         (O.private_material d.DS.top_server_driver_credentials)
         (SZ.v network_fuel) status **
       pure (
@@ -237,7 +237,7 @@ fn run_connected_indexed
       network_fuel;
   with st1 buffered_after material_after network_out_after app_out_after.
     assert (
-      BW.current_handshake_indexed (DS.top_server_as_buffered d concrete_channel) 'received0 log 'credential_identity
+      BW.current_handshake_indexed (DS.top_server_as_buffered d concrete_channel) (SZ.v local_fuel) 'received0 log 'credential_identity
         (O.private_material d.DS.top_server_driver_credentials) 'history
         (SZ.v network_fuel) result.BW.handshake_status 'st0 st1
         'certificate_chain buffered_after result.BW.handshake_pending_len **
@@ -253,7 +253,7 @@ fn run_connected_indexed
       pts_to
         (V.vec_to_array d.top_server_driver_app_out)
         app_out_after);
-  unfold (BW.current_handshake_indexed (DS.top_server_as_buffered d concrete_channel) 'received0 log 'credential_identity
+  unfold (BW.current_handshake_indexed (DS.top_server_as_buffered d concrete_channel) (SZ.v local_fuel) 'received0 log 'credential_identity
     (O.private_material d.DS.top_server_driver_credentials) 'history
     (SZ.v network_fuel) result.BW.handshake_status 'st0 st1
     'certificate_chain buffered_after result.BW.handshake_pending_len);
@@ -286,7 +286,7 @@ fn run_connected_indexed
       as (Interrupted.top_after_write (result.BW.handshake_status <> BW.HandshakeTransportFailed)
         d st1 'certificate_chain 'credential_identity (HT.received 'received0 steps)
         (HT.sent 'st0.CS.cs_wire_log.CL.raw_sent steps));
-    close_current_result_indexed #log d #'received0 #'history #'st0 #st1 #'credential_identity
+    close_current_result_indexed #log d (SZ.v local_fuel) #'received0 #'history #'st0 #st1 #'credential_identity
       #(O.private_material d.DS.top_server_driver_credentials) #steps #draws
       (SZ.v network_fuel) result.BW.handshake_status;
     return result.BW.handshake_status;
@@ -347,7 +347,7 @@ fn run_connected_indexed
     (HT.received 'received0 steps)
     (HT.sent 'st0.CS.cs_wire_log.CL.raw_sent steps));
   Interrupted.keep_top_live d (result.BW.handshake_status <> BW.HandshakeTransportFailed);
-  close_current_result_indexed #log d #'received0 #'history #'st0 #st1 #'credential_identity
+  close_current_result_indexed #log d (SZ.v local_fuel) #'received0 #'history #'st0 #st1 #'credential_identity
     #(O.private_material d.DS.top_server_driver_credentials) #steps #draws
     (SZ.v network_fuel) result.BW.handshake_status;
   result.BW.handshake_status
@@ -373,7 +373,7 @@ fn run_connected_traced
 {
   let status = run_connected_indexed #log d local_fuel network_fuel;
   with st1. _;
-  unfold (current_result_indexed d 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
+  unfold (current_result_indexed d (SZ.v local_fuel) 'received0 log 'history 'st0 st1 'certificate_chain 'credential_identity
     (O.private_material d.DS.top_server_driver_credentials) (SZ.v network_fuel) status);
   with steps draws. _;
   close_current_result #log d #'history #'st0 #st1 #'credential_identity
