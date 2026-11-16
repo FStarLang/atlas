@@ -181,7 +181,7 @@ ghost fn close_empty_execution
       (last == LocalStepFailed ==> certificate_guard_failed st) /\
       (last == LocalUnsupported ==> unsupported st) /\
       (last == LocalNotReady /\ fuel > 0 ==>
-        not (TLS13.Impl.Server.Schedule.flight_available st)))
+        not (TLS13.Impl.Server.Schedule.local_available st)))
   ensures current_execution_indexed d 'model 'received 'committed log 'history st st 'certificate_chain identity secret
     'buffered 'buffered_len fuel last
 {
@@ -210,7 +210,7 @@ ghost fn widen_execution
   requires current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len small last **
     pure (small <= large /\ last <> LocalProcessed /\
-      (last == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available 'after)))
+      (last == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.local_available 'after)))
   ensures current_execution_indexed d 'model 'received 'committed log 'history 'before 'after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len large last
 {
@@ -607,8 +607,8 @@ fn process_ready_empty_local_action_once_indexed
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
         (status == LocalNotReady ==>
-          not (TLS13.Impl.Server.Schedule.flight_available 'st0) /\
-          not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
+          not (TLS13.Impl.Server.Schedule.local_available 'st0) /\
+          not (TLS13.Impl.Server.Schedule.local_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
@@ -1087,8 +1087,8 @@ fn process_ready_empty_local_action_once_traced
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
         (status == LocalNotReady ==>
-          not (TLS13.Impl.Server.Schedule.flight_available 'st0) /\
-          not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
+          not (TLS13.Impl.Server.Schedule.local_available 'st0) /\
+          not (TLS13.Impl.Server.Schedule.local_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {

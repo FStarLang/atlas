@@ -84,7 +84,7 @@ let execution
   (last == LocalProcessed ==> LT.successful steps /\ List.length steps == fuel) /\
   (last == LocalNotReady ==>
     LT.successful steps /\
-    (List.length steps == fuel \/ not (Schedule.flight_available after))) /\
+    (List.length steps == fuel \/ not (Schedule.local_available after))) /\
   (last == LocalStepFailed ==> not (LT.successful steps) \/ certificate_guard_failed after) /\
   (last == LocalUnsupported ==> unsupported after) /\
   List.length steps <= fuel /\ bounded_draws fuel last (LT.draws steps)
@@ -180,7 +180,7 @@ fn process_ready_empty_local_action_once_indexed
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
         (status == LocalNotReady ==>
-          not (Schedule.flight_available 'st0) /\ not (Schedule.flight_available st1)) /\
+          not (Schedule.local_available 'st0) /\ not (Schedule.local_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
@@ -254,7 +254,7 @@ fn process_ready_empty_local_action_once_traced
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
         (status == LocalNotReady ==>
-          not (Schedule.flight_available 'st0) /\ not (Schedule.flight_available st1)) /\
+          not (Schedule.local_available 'st0) /\ not (Schedule.local_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 

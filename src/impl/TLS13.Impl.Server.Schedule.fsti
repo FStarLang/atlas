@@ -18,6 +18,20 @@ let flight_available (st:CS.connection_state) : prop =
   Q.server_extensions_gate st \/ Q.server_certificate_gate st \/ Q.server_signing_gate st \/
   Q.server_verify_gate st \/ Q.server_finished_gate st
 
+let installation_available (st:CS.connection_state) : prop =
+  let control = st.cs_model.model_control in
+  let keys = st.cs_model.model_handshake.hs_keys in
+  (control == CS.ControlHandshaking CS.HsServerHelloSent /\
+    Some? keys.ks_handshake_secret /\
+    (keys.ks_server_handshake_traffic == None \/ keys.ks_client_handshake_traffic == None)) \/
+  (control == CS.ControlHandshaking CS.HsServerFinishedSent /\
+    Some? keys.ks_master_secret /\ keys.ks_server_application_traffic == None) \/
+  (control == CS.ControlHandshaking CS.HsClientFinishedReceived /\
+    Some? keys.ks_master_secret /\ keys.ks_client_application_traffic == None)
+
+let local_available (st:CS.connection_state) : prop =
+  flight_available st \/ installation_available st
+
 let flight_gate (st:CS.connection_state) (kind:ST.local_event_kind) : prop =
   match kind with
   | ST.LocalSendEncryptedExtensions -> Q.server_extensions_gate st
@@ -28,7 +42,7 @@ let flight_gate (st:CS.connection_state) (kind:ST.local_event_kind) : prop =
   | _ -> True
 
 let flight_decision (st:CS.connection_state) (action:ST.next_local_action) : prop =
-  (flight_available st ==> action.next_local_ready) /\
+  (local_available st ==> action.next_local_ready) /\
   (action.next_local_ready ==> flight_gate st action.next_local_kind)
 
 fn next_local_action

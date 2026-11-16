@@ -280,7 +280,7 @@ ghost fn summarize_local
   requires BL.current_execution_indexed d 'model 'received 'committed log 'history before after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len 1 local **
     pure (HT.selection_same before after /\
-      (local == BL.LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available before)))
+      (local == BL.LocalNotReady ==> not (TLS13.Impl.Server.Schedule.local_available before)))
   ensures local_source d 'received log 'identity 'secret 'history before after local 'certificate_chain 'buffered 'buffered_len
 {
   unfold (BL.current_execution_indexed d 'model 'received 'committed log 'history before after 'certificate_chain 'identity 'secret
