@@ -263,8 +263,12 @@ fn decode_network_buffer
            | L.NetworkBufferNeedMoreInput ->
              pure (
                WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
-               WS.parse_record_wire (Ghost.reveal 'raw_bytes) == None)
-           | L.NetworkBufferDecodeError -> emp
+               WS.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\
+               DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+                 (Ghost.reveal 'raw_bytes) == None)
+           | L.NetworkBufferDecodeError ->
+             pure (DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+               (Ghost.reveal 'raw_bytes) == None)
            | L.NetworkBufferOk decoded ->
             exists* raw_record_bytes fragment_bytes.
               V.pts_to decoded.L.decoded_buffer_raw_record raw_record_bytes **
@@ -277,7 +281,9 @@ fn decode_network_buffer
                     decoded.L.decoded_buffer_content_type
                     fragment_bytes
                     l
-                    m)) **
+                    m /\
+                    DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+                      (Ghost.reveal 'raw_bytes) == Some (SZ.v decoded.L.decoded_buffer_consumed_len, m))) **
                  pure (
                   exists ct msg.
                     L.content_type_matches
@@ -289,6 +295,8 @@ fn decode_network_buffer
                   (Ghost.reveal fragment_bytes)
                   l)
                | None ->
+                 pure (DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+                   (Ghost.reveal 'raw_bytes) == None) **
                  pure (forall (ct:T.content_type).
                   L.content_type_matches
                     decoded.L.decoded_buffer_content_type

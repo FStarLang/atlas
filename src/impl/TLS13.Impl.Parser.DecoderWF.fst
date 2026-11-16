@@ -54,6 +54,58 @@ let protected_input_rejected (state:R.direction_state) (input:B.bytes) : prop =
     else False
   | _ -> False
 
+let supported_header (input:B.bytes) : bool =
+  if B.length input < 5 then false
+  else
+    let b0 = Seq.index input 0 in
+    let b1 = Seq.index input 1 in
+    let b2 = Seq.index input 2 in
+    let length = 256 * U8.v (Seq.index input 3) + U8.v (Seq.index input 4) in
+    b1 = 0x03uy && (b2 = 0x03uy || (b0 = 0x16uy && b2 = 0x01uy)) &&
+    length <= 16640 &&
+    (b0 = 0x14uy || b0 = 0x15uy || b0 = 0x16uy || b0 = 0x17uy)
+
+let message_allowed (protected canonical:bool) (outer:T.content_type) (message:M.tls_message) : bool =
+  if protected then not (CS.network_message_is_cleartext CL.Received message)
+  else
+    match message with
+    | M.TlsHandshake (M.ClientHello _) -> outer = T.Handshake
+    | M.TlsHandshake (M.ServerHello _) | M.TlsHandshake M.HelloRetryRequest ->
+      canonical && outer = T.Handshake
+    | M.TlsChangeCipherSpec -> canonical && outer = T.Change_cipher_spec
+    | _ -> false
+
+let plaintext_message (protected canonical:bool) (outer:T.content_type) (pt:M.plaintext)
+  : GTot (option M.tls_message) =
+  match WS.parse_tls_message pt.M.content_type pt.M.fragment with
+  | Some message -> if message_allowed protected canonical outer message then Some message else None
+  | None -> None
+
+let buffered_message (state:R.direction_state) (input:B.bytes) : GTot (option (nat & M.tls_message)) =
+  if not (supported_header input) then None
+  else
+    match WS.parse_record_wire input with
+    | Some (outer, fragment, consumed) ->
+      if consumed <= B.length input && B.length input >= 5 then
+        let protected = outer = T.Application_data in
+        let plaintext =
+          if protected then protected_plaintext state (Seq.slice input 0 consumed)
+          else Some {M.content_type=outer; M.fragment=fragment} in
+        (match plaintext with
+         | Some pt ->
+           (match plaintext_message protected (Seq.index input 2 = 0x03uy) outer pt with
+            | Some message -> Some (consumed, message)
+            | None -> None)
+         | None -> None)
+      else None
+    | None -> None
+
+let buffered_message_rejected (state:R.direction_state) (input:B.bytes)
+  : Lemma
+      (requires protected_input_rejected state input)
+      (ensures buffered_message state input == None)
+  = match WS.parse_record_wire input with | Some (outer, _, _) -> () | None -> ()
+
 let buffer_not_rejected (state:R.direction_state) (input prefix:B.bytes) (protected:bool)
   : Lemma
       (requires B.length prefix <= B.length input /\
@@ -91,6 +143,74 @@ let lemma_content_type_matches_injective (wire:U8.t) (c1 c2:T.content_type)
     (requires L.content_type_matches wire c1 /\ L.content_type_matches wire c2)
     (ensures c1 == c2)
 = ()
+
+#push-options "--z3rlimit 10 --fuel 2 --ifuel 1"
+let fragment_type (wire:U8.t) : T.content_type =
+  if wire = 0x14uy then T.Change_cipher_spec
+  else if wire = 0x15uy then T.Alert
+  else if wire = 0x16uy then T.Handshake
+  else if wire = 0x17uy then T.Application_data
+  else T.Invalid
+
+let fragment_type_matches (wire:U8.t) (ct:T.content_type)
+  : Lemma
+      (requires L.content_type_matches wire ct)
+      (ensures fragment_type wire == ct)
+  = ()
+
+let protected_plaintext_exact
+  (st:CS.connection_state) (raw:B.bytes) (wire:U8.t) (fragment:B.bytes)
+  : Lemma
+      (requires CT.protected_decoder_fragment_relation st wire fragment raw /\
+        (exists cipher. WS.parse_record raw == Some (T.Application_data, cipher, B.length raw)) /\
+        Some? (protected_plaintext st.CS.cs_model.CS.model_record.CS.record_read raw))
+      (ensures protected_plaintext st.CS.cs_model.CS.model_record.CS.record_read raw ==
+        Some {M.content_type=fragment_type wire; M.fragment=fragment})
+  =
+  WS.lemma_parse_record_implies_parse_record_wire raw;
+  match WS.parse_record raw with
+  | Some (_, cipher, _) ->
+    (match R.open_record st.CS.cs_model.CS.model_record.CS.record_read (CT.record_header_aad raw) cipher with
+     | Some (opened, _) ->
+       (match WS.parse_plaintext opened with
+        | Some pt ->
+          assert (CT.decoder_fragment_matches_plaintext wire fragment pt);
+          fragment_type_matches wire pt.M.content_type;
+          Seq.lemma_eq_elim fragment pt.M.fragment
+        | None -> ())
+     | None -> ())
+  | None -> ()
+
+let buffered_fragment
+  (st:CS.connection_state) (input raw fragment:B.bytes) (wire:U8.t) (protected:bool)
+  : Lemma
+      (requires supported_header input /\ B.length input >= 5 /\
+        B.length raw <= B.length input /\ Seq.equal raw (Seq.slice input 0 (B.length raw)) /\
+        (exists outer cipher.
+          WS.parse_record_wire raw == Some (outer, cipher, B.length raw) /\
+          (protected <==> outer == T.Application_data)) /\
+        CT.decoder_fragment_relation st wire fragment raw /\
+        (protected ==>
+          Some? (protected_plaintext st.CS.cs_model.CS.model_record.CS.record_read raw) /\
+          (exists cipher. WS.parse_record raw == Some (T.Application_data, cipher, B.length raw))))
+      (ensures L.content_type_matches wire (fragment_type wire) /\
+        buffered_message st.CS.cs_model.CS.model_record.CS.record_read input ==
+        (match plaintext_message protected (Seq.index input 2 = 0x03uy)
+          (if protected then T.Application_data else fragment_type wire)
+          {M.content_type=fragment_type wire; M.fragment=fragment} with
+         | Some message -> Some (B.length raw, message)
+         | None -> None))
+  =
+  Seq.lemma_eq_elim raw (Seq.slice input 0 (B.length raw));
+  match WS.parse_record_wire raw with
+  | Some (outer, cipher, _) ->
+    RV.lemma_parse_record_wire_from_prefix input outer cipher (B.length raw);
+    if protected then protected_plaintext_exact st raw wire fragment
+    else (
+      fragment_type_matches wire outer;
+      Seq.lemma_eq_elim fragment cipher)
+  | None -> ()
+#pop-options
 
 (* parse_tls_message is deterministic and content_type_matches is injective in
    the byte, so wire_parse_success pins a unique message. *)
@@ -163,6 +283,24 @@ let cleartext_consistent (content_type:U8.t) (l:L.tls_message) : bool =
   | L.LTlsHandshake L.LHelloRetryRequest -> U8.eq content_type 0x16uy
   | L.LTlsChangeCipherSpec -> U8.eq content_type 0x14uy
   | _ -> false
+
+#push-options "--z3rlimit 10 --fuel 2 --ifuel 1"
+let lemma_message_allowed_exact
+  (protected canonical:bool) (outer:T.content_type)
+  (content_type:U8.t) (fragment:B.bytes) (l:L.tls_message) (m:M.tls_message)
+  : Lemma
+      (requires CT.parsed_message_wire_success_for content_type fragment l m /\
+        (not protected ==> L.content_type_matches content_type outer))
+      (ensures WS.parse_tls_message (fragment_type content_type) fragment == Some m /\
+        message_allowed protected canonical outer m ==
+        (if protected then not (l_is_received_cleartext l)
+         else cleartext_consistent content_type l && (canonical || l_is_client_hello l)))
+  =
+  let ct = ID.indefinite_description_ghost T.content_type
+    (fun ct -> L.content_type_matches content_type ct /\
+      WS.parse_tls_message ct fragment == Some m) in
+  fragment_type_matches content_type ct
+#pop-options
 
 let lemma_cleartext_consistent_implies
   (content_type:U8.t) (outer_ct:T.content_type)

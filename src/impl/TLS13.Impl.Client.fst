@@ -23,6 +23,7 @@ module L = TLS13.Impl.Messages
 module M = TLS13.Messages
 module Sem = TLS13.Wire.Semantics
 module P = TLS13.Impl.Parser
+module DW = TLS13.Impl.Parser.DecoderWF
 module SC = TLS13.Impl.Serializer.Common
 module Seq = FStar.Seq
 module X = TLS13.X509.Spec
@@ -2038,6 +2039,43 @@ fn process_tls_record
   }
 }
 
+ghost fn forget_buffered_message_receipt
+  (parsed:option L.tls_message) (content_type:U8.t) (consumed:SZ.t)
+  (#st:erased CS.connection_state) (#input:erased B.bytes) (#fragment:erased B.bytes)
+  requires
+    (match parsed with
+     | Some l ->
+       (exists* m.
+         L.is_valid_tls_message l m **
+         pure (CT.parsed_message_wire_success_for content_type fragment l m /\
+           DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input ==
+             Some (SZ.v consumed, m))) **
+       pure (exists ct msg.
+         L.content_type_matches content_type ct /\ WS.parse_tls_message ct fragment == Some msg) **
+       pure (CT.parsed_message_wire_success content_type fragment l)
+     | None ->
+       pure (DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input == None) **
+       pure (forall (ct:T.content_type).
+         L.content_type_matches content_type ct ==> WS.parse_tls_message ct fragment == None))
+  ensures
+    (match parsed with
+     | Some l ->
+       (exists* m.
+         L.is_valid_tls_message l m **
+         pure (CT.parsed_message_wire_success_for content_type fragment l m)) **
+       pure (exists ct msg.
+         L.content_type_matches content_type ct /\ WS.parse_tls_message ct fragment == Some msg) **
+       pure (CT.parsed_message_wire_success content_type fragment l)
+     | None ->
+       pure (forall (ct:T.content_type).
+         L.content_type_matches content_type ct ==> WS.parse_tls_message ct fragment == None))
+{
+  match parsed {
+    Some l -> { with m. assert (L.is_valid_tls_message l m); () }
+    None -> { () }
+  }
+}
+
 // The record-transition primitive: decode one record off the front of `raw`
 // and take the single semantic step it induces.  Private since Phase 9 -- the
 // only client receive primitive in `TLS13.Impl.Client.fsti` is
@@ -2233,6 +2271,9 @@ fn process_network_bytes
       with raw_record_bytes fragment_bytes.
         assert (V.pts_to decoded_buffer.L.decoded_buffer_raw_record raw_record_bytes **
                 V.pts_to decoded_buffer.L.decoded_buffer_fragment fragment_bytes);
+      forget_buffered_message_receipt decoded_buffer.L.decoded_buffer_parsed
+        decoded_buffer.L.decoded_buffer_content_type decoded_buffer.L.decoded_buffer_consumed_len
+        #'st0 #'raw_bytes #fragment_bytes;
       V.to_array_pts_to decoded_buffer.L.decoded_buffer_raw_record;
       V.to_array_pts_to decoded_buffer.L.decoded_buffer_fragment;
       let resp =

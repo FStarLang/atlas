@@ -8427,7 +8427,9 @@ fn build_decoded_buffer_ok
        (exists* m.
          L.is_valid_tls_message l m **
          pure (CT.parsed_message_wire_success_for
-           content_type (Ghost.reveal fragment_bytes) l m)) **
+           content_type (Ghost.reveal fragment_bytes) l m /\
+           DW.buffered_message st0.CS.cs_model.CS.model_record.CS.record_read
+             (Ghost.reveal raw_bytes) == Some (SZ.v consumed_len, m))) **
        pure (
          exists ct msg.
            L.content_type_matches content_type ct /\
@@ -8435,6 +8437,8 @@ fn build_decoded_buffer_ok
        pure (CT.parsed_message_wire_success
          content_type (Ghost.reveal fragment_bytes) l)
      | None ->
+       pure (DW.buffered_message st0.CS.cs_model.CS.model_record.CS.record_read
+         (Ghost.reveal raw_bytes) == None) **
        pure (forall (ct:T.content_type).
          L.content_type_matches content_type ct ==>
          WS.parse_tls_message ct (Ghost.reveal fragment_bytes) == None)) **
@@ -8479,8 +8483,12 @@ fn build_decoded_buffer_ok
      | L.NetworkBufferNeedMoreInput ->
        pure (
          WS.record_prefix_incomplete (Ghost.reveal raw_bytes) /\
-         WS.parse_record_wire (Ghost.reveal raw_bytes) == None)
-     | L.NetworkBufferDecodeError -> emp
+         WS.parse_record_wire (Ghost.reveal raw_bytes) == None /\
+         DW.buffered_message st0.CS.cs_model.CS.model_record.CS.record_read
+           (Ghost.reveal raw_bytes) == None)
+     | L.NetworkBufferDecodeError ->
+       pure (DW.buffered_message st0.CS.cs_model.CS.model_record.CS.record_read
+         (Ghost.reveal raw_bytes) == None)
      | L.NetworkBufferOk decoded ->
       exists* raw_record_bytes2 fragment_bytes2.
         V.pts_to decoded.L.decoded_buffer_raw_record raw_record_bytes2 **
@@ -8493,7 +8501,9 @@ fn build_decoded_buffer_ok
               decoded.L.decoded_buffer_content_type
               fragment_bytes2
               l
-              m)) **
+              m /\
+              DW.buffered_message st0.CS.cs_model.CS.model_record.CS.record_read
+                (Ghost.reveal raw_bytes) == Some (SZ.v decoded.L.decoded_buffer_consumed_len, m))) **
            pure (
             exists ct msg.
               L.content_type_matches
@@ -8505,6 +8515,8 @@ fn build_decoded_buffer_ok
             (Ghost.reveal fragment_bytes2)
             l)
          | None ->
+           pure (DW.buffered_message st0.CS.cs_model.CS.model_record.CS.record_read
+             (Ghost.reveal raw_bytes) == None) **
            pure (forall (ct:T.content_type).
             L.content_type_matches
               decoded.L.decoded_buffer_content_type
@@ -8591,8 +8603,12 @@ fn decode_network_buffer
            | L.NetworkBufferNeedMoreInput ->
              pure (
                WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
-               WS.parse_record_wire (Ghost.reveal 'raw_bytes) == None)
-           | L.NetworkBufferDecodeError -> emp
+               WS.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\
+               DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+                 (Ghost.reveal 'raw_bytes) == None)
+           | L.NetworkBufferDecodeError ->
+             pure (DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+               (Ghost.reveal 'raw_bytes) == None)
            | L.NetworkBufferOk decoded ->
             exists* raw_record_bytes fragment_bytes.
               V.pts_to decoded.L.decoded_buffer_raw_record raw_record_bytes **
@@ -8605,7 +8621,9 @@ fn decode_network_buffer
                     decoded.L.decoded_buffer_content_type
                     fragment_bytes
                     l
-                    m)) **
+                    m /\
+                    DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+                      (Ghost.reveal 'raw_bytes) == Some (SZ.v decoded.L.decoded_buffer_consumed_len, m))) **
                  pure (
                   exists ct msg.
                     L.content_type_matches
@@ -8617,6 +8635,8 @@ fn decode_network_buffer
                   (Ghost.reveal fragment_bytes)
                   l)
                | None ->
+                 pure (DW.buffered_message 'st0.CS.cs_model.CS.model_record.CS.record_read
+                   (Ghost.reveal 'raw_bytes) == None) **
                  pure (forall (ct:T.content_type).
                   L.content_type_matches
                     decoded.L.decoded_buffer_content_type
@@ -8699,6 +8719,8 @@ fn decode_network_buffer
            else if b0 = 0x15uy then T.Alert
            else if b0 = 0x16uy then T.Handshake
            else T.Application_data);
+        RVD.lemma_parse_record_wire_from_prefix (Ghost.reveal 'raw_bytes) outer_ct
+          (Seq.slice (Ghost.reveal raw_record_bytes) 5 (5 + SZ.v flen)) (SZ.v consumed_len);
         if (b0 = 0x17uy) {
           assert (pure (b2 = 0x03uy));
           DW.lemma_parse_record_buffer_prefix (Ghost.reveal 'raw_bytes)
@@ -8724,6 +8746,8 @@ fn decode_network_buffer
             }
             Some df -> {
               with payload_bytes. assert (V.pts_to df.df_payload payload_bytes);
+              DW.buffered_fragment (Ghost.reveal 'st0) (Ghost.reveal 'raw_bytes)
+                (Ghost.reveal raw_record_bytes) payload_bytes df.df_ct true;
               V.to_array_pts_to df.df_payload;
               let parsed = parse_tls_message df.df_ct (V.vec_to_array df.df_payload) df.df_len;
               V.to_vec_pts_to df.df_payload;
@@ -8735,8 +8759,10 @@ fn decode_network_buffer
                     df.df_payload df.df_len None 'st0 'raw_bytes
                 }
                 Some l -> {
+                  with m. assert (L.is_valid_tls_message l m);
+                  DW.lemma_message_allowed_exact true (b2 = 0x03uy) T.Application_data
+                    df.df_ct payload_bytes l m;
                   if (not (DW.l_is_received_cleartext l)) {
-                    with m. assert (L.is_valid_tls_message l m);
                     DW.lemma_mk_protected_network_input_wf
                       (reveal 'st0) df.df_ct payload_bytes (Ghost.reveal raw_record_bytes)
                       (Seq.slice (Ghost.reveal raw_record_bytes) 5 (5 + SZ.v flen)) l m;
@@ -8759,6 +8785,8 @@ fn decode_network_buffer
             alloc_copy_slice (V.vec_to_array raw_record_vec) consumed_len 5sz flen;
           with fragment_bytes. assert (V.pts_to fragment_vec fragment_bytes);
           V.to_vec_pts_to raw_record_vec;
+          DW.buffered_fragment (Ghost.reveal 'st0) (Ghost.reveal 'raw_bytes)
+            (Ghost.reveal raw_record_bytes) fragment_bytes b0 false;
           V.to_array_pts_to fragment_vec;
           let parsed = parse_tls_message b0 (V.vec_to_array fragment_vec) flen;
           V.to_vec_pts_to fragment_vec;
@@ -8770,12 +8798,14 @@ fn decode_network_buffer
                 fragment_vec flen None 'st0 'raw_bytes
             }
             Some l -> {
+              with m. assert (L.is_valid_tls_message l m);
+              DW.lemma_message_allowed_exact false (b2 = 0x03uy) outer_ct
+                b0 fragment_bytes l m;
               if (DW.cleartext_consistent b0 l) {
                 if (b2 = 0x03uy) {
                   DW.lemma_parse_record_buffer_prefix (Ghost.reveal 'raw_bytes)
                     (Ghost.reveal raw_record_bytes) (SZ.v flen);
                   WS.lemma_parse_record_implies_parse_record_wire (Ghost.reveal raw_record_bytes);
-                  with m. assert (L.is_valid_tls_message l m);
                   assert (pure (DW.received_cleartext_record_compatible
                     (Ghost.reveal raw_record_bytes) outer_ct fragment_bytes m));
                   DW.lemma_mk_cleartext_network_input_wf_consistent
@@ -8784,7 +8814,6 @@ fn decode_network_buffer
                     fragment_vec flen (Some l) 'st0 'raw_bytes
                 } else {
                   if (DW.l_is_client_hello l) {
-                    with m. assert (L.is_valid_tls_message l m);
                     DW.lemma_l_client_hello_compatible
                       (Ghost.reveal raw_record_bytes) outer_ct fragment_bytes b0 l m;
                     assert (pure (DW.received_cleartext_record_compatible

@@ -63,3 +63,23 @@ val rejected_prefix (limit:nat) (alg:C.aead_alg) (sequence:nat)
         f (E.from_bytes (Seq.slice input 0 consumed)) (E.encode traffic) == None)
       (ensures DW.protected_input_rejected
         (Records.traffic_state R.Handshake alg sequence traffic) input)
+
+type message_decoder = TLS.Types.bytes -> TLS.Secrets.secret -> Tot (option (nat & M.tls_message))
+
+let decode_message (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (input:B.bytes)
+  : GTot (option (nat & M.tls_message)) =
+  DW.buffered_message (Records.traffic_state R.Handshake alg sequence traffic) input
+
+let message_realizes (limit:nat) (alg:C.aead_alg) (sequence:nat) (f:message_decoder) : prop =
+  forall (input:TLS.Types.bytes) (traffic:SSProve.Word.word 256).
+    L.length input <= limit ==>
+      f input traffic == decode_message alg sequence (E.decode traffic) (E.to_bytes input)
+
+val message_concrete (limit:nat) (alg:C.aead_alg) (sequence:nat)
+  : GTot (f:message_decoder{message_realizes limit alg sequence f})
+
+val message_correspondence (limit:nat) (alg:C.aead_alg) (sequence:nat)
+  (f:message_decoder{message_realizes limit alg sequence f})
+  (input:B.bytes{B.length input <= limit}) (traffic:C.secret)
+  : Lemma
+      (f (E.from_bytes input) (E.encode traffic) == decode_message alg sequence traffic input)

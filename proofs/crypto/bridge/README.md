@@ -1223,8 +1223,17 @@ returns `DecodeError`, consumes no logical input, emits no bytes, and makes the
 exact local-failure transition. The receipt still retains the physical read
 chunks; read exhaustion takes precedence over processing newly complete input.
 This covers failed opening and unsupported inner plaintext, not every malformed
-message or dispatcher failure. Complete failure-aware controller correspondence
-remains unfinished.
+message or dispatcher failure.
+The buffered decoder now also retains its exact `buffered_message` result:
+either the first record's consumed length and parsed message, or `None`.
+This model includes malformed headers, failed opening, unsupported inner content
+types, message-parse failure, protected/cleartext consistency, and the restriction
+of legacy-0301 records to ClientHello. An incomplete input also has result `None`;
+the separate exact readiness classifier distinguishes it from conclusive failure.
+`RecordRead.message_concrete` realizes this model as a total bounded function of
+buffered bytes and the supplied traffic key. The actual Pulse parser proves the
+same result without changing its runtime branches. Complete failure-aware
+dispatcher and outer-controller correspondence remains unfinished.
 The actual `can_receive_client_finished` query now characterizes its result in
 both directions: structural readiness (including transcript room and read
 sequence capacity) and the legal Finished event are necessary and sufficient.
