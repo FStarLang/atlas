@@ -89,7 +89,8 @@ let rec cut_processed (budget:nat) (before:CS.connection_state) (steps:list HT.s
 
 let rec replay_processed (fuel:nat) (after:CS.connection_state) (front rest:list HT.step)
   : Lemma
-      (requires processed front /\ L.length front <= fuel)
+      (requires processed front /\ L.length front <= fuel /\
+        Some? (Workflow.replay_status fuel after (L.append front rest)))
       (ensures Workflow.replay_status fuel after (L.append front rest) ==
         Workflow.replay_status (fuel - L.length front) after rest)
       (decreases front)

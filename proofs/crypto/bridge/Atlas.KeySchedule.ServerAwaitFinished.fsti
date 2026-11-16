@@ -14,6 +14,7 @@ module L = FStar.List.Tot
 module ST = TLS13.Impl.Server.Types
 module M = TLS13.Messages
 module CL = TLS13.ConnectionLog
+module Finished = Atlas.KeySchedule.FinishedTransition
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -93,4 +94,19 @@ val accepted (before after:CS.connection_state) (response:ST.server_buffer_respo
         let consumed = ST.server_network_consumed_prefix response input in
         CS.legal_connection_delta before (ST.received_message_delta message consumed) after /\
         (not (CS.network_message_is_cleartext CL.Received message) ==>
-          ST.server_protected_record_decode_correct before consumed message)))
+          ST.server_protected_record_decode_correct before consumed message) /\
+        (before.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent ==>
+          (match message with
+          | M.TlsHandshake (M.Finished fin) -> Finished.client_received before after fin
+          | _ -> True))))
+
+val terminal (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_status)
+  (before after:CS.connection_state) (steps:list HT.step)
+  : Lemma
+      (requires not (Workflow.entry_active before) /\
+        HT.follows identity secret before after steps /\
+        Workflow.replay_status fuel after steps == Some last)
+      (ensures steps == [] /\ after == before /\
+        last == (if fuel = 0 then Workflow.HandshakeExhausted
+          else if CS.ControlApplicationData? before.cs_model.model_control
+          then Workflow.HandshakeOk else Workflow.HandshakeStepFailed))

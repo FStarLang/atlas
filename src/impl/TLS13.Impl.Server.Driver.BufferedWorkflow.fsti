@@ -41,6 +41,11 @@ noeq type handshake_result = {
   handshake_pending_len: SZ.t;
 }
 
+let entry_active (before:CS.connection_state) : bool =
+  match before.cs_model.model_control with
+  | CS.ControlApplicationData | CS.ControlFailed _ -> false
+  | _ -> true
+
 let rec replay_status (fuel:nat) (after:CS.connection_state) (steps:list HT.step)
   : Tot (option handshake_status) (decreases steps) =
   if fuel = 0 then (if List.isEmpty steps then Some HandshakeExhausted else None)
@@ -51,6 +56,7 @@ let rec replay_status (fuel:nat) (after:CS.connection_state) (steps:list HT.step
      | CS.ControlFailed _ -> Some HandshakeStepFailed
      | _ -> None)
   | step::rest ->
+    if not (entry_active step.HT.before) then None else
     let stop last = if List.isEmpty rest then Some last else None in
     match step.HT.action with
     | HT.StartServer -> replay_status (fuel - 1) after rest

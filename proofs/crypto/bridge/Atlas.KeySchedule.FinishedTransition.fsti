@@ -63,29 +63,31 @@ val received (limit:nat) (p:P.primitives{R.agrees limit p}) (f:F.builder{F.reali
              (CS.negotiated_aead_alg before.cs_model.model_handshake)
              (E.decode m.server_application))))
 
+let client_received (before after:CS.connection_state) (fin:G.finished) : prop =
+  after.cs_model.model_control == CS.ControlApplicationData /\
+  after.cs_model.model_config == before.cs_model.model_config /\
+  after.cs_model.model_record.record_write == before.cs_model.model_record.record_write /\
+  after.cs_model.model_handshake.hs_client_finished == Some fin /\
+  after.cs_model.model_handshake.hs_transcript ==
+    B.append before.cs_model.model_handshake.hs_transcript (W.serialize_handshake (M.Finished fin)) /\
+  (match before.cs_model.model_handshake.hs_keys.ks_master_secret,
+         before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic with
+   | Some master, Some client ->
+     H.verify_finished client.CS.traffic_secret (C.sha256 before.cs_model.model_handshake.hs_transcript) fin /\
+     (let alg = CS.negotiated_aead_alg before.cs_model.model_handshake in
+      let traffic = K.client_application_traffic_secret master
+        (C.sha256 before.cs_model.model_handshake.hs_transcript) in
+      after.cs_model.model_handshake.hs_keys ==
+        {before.cs_model.model_handshake.hs_keys with
+          ks_client_application_traffic=Some (CS.traffic_key_material_for_secret alg traffic)} /\
+      after.cs_model.model_record.record_read ==
+        Records.traffic_state (CS.traffic_record_epoch CS.TrafficApplication) alg 0 traffic)
+   | _, _ -> False)
+
 val received_client (before after:CS.connection_state) (delta:CS.connection_delta) (fin:G.finished)
   : Lemma
       (requires before.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent /\
         delta.delta_event == CS.ConnNetworkEvent
           {CL.message_direction=CL.Received; CL.message_value=M.TlsHandshake (M.Finished fin)} /\
         CS.legal_connection_delta before delta after)
-      (ensures
-        after.cs_model.model_control == CS.ControlApplicationData /\
-        after.cs_model.model_config == before.cs_model.model_config /\
-        after.cs_model.model_record.record_write == before.cs_model.model_record.record_write /\
-        after.cs_model.model_handshake.hs_client_finished == Some fin /\
-        after.cs_model.model_handshake.hs_transcript ==
-          B.append before.cs_model.model_handshake.hs_transcript (W.serialize_handshake (M.Finished fin)) /\
-        (match before.cs_model.model_handshake.hs_keys.ks_master_secret,
-               before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic with
-         | Some master, Some client ->
-           H.verify_finished client.CS.traffic_secret (C.sha256 before.cs_model.model_handshake.hs_transcript) fin /\
-           (let alg = CS.negotiated_aead_alg before.cs_model.model_handshake in
-            let traffic = K.client_application_traffic_secret master
-              (C.sha256 before.cs_model.model_handshake.hs_transcript) in
-            after.cs_model.model_handshake.hs_keys ==
-              {before.cs_model.model_handshake.hs_keys with
-                ks_client_application_traffic=Some (CS.traffic_key_material_for_secret alg traffic)} /\
-            after.cs_model.model_record.record_read ==
-              Records.traffic_state (CS.traffic_record_epoch CS.TrafficApplication) alg 0 traffic)
-         | _, _ -> False))
+      (ensures client_received before after fin)

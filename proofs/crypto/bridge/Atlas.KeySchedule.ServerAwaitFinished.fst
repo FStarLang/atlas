@@ -17,6 +17,7 @@ module Seq = FStar.Seq
 module M = TLS13.Messages
 module CL = TLS13.ConnectionLog
 module CT = TLS13.Impl.Client.Types
+module Finished = Atlas.KeySchedule.FinishedTransition
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -96,4 +97,13 @@ let accepted before after response input network app =
       (if CS.network_message_is_cleartext CL.Received message then True
        else ST.server_protected_record_decode_correct before consumed message)) in
   assert (ST.legal_network_response before after response.response message consumed network app);
+  (match before.cs_model.model_control, message with
+   | CS.ControlHandshaking CS.HsServerFinishedSent, M.TlsHandshake (M.Finished fin) ->
+     Finished.received_client before after (ST.received_message_delta message consumed) fin
+   | _, _ -> ());
   message
+
+let terminal identity secret fuel last before after steps =
+  match steps with
+  | [] -> ()
+  | step::_ -> assert (not (Workflow.entry_active step.before))

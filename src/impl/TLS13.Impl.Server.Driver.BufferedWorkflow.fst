@@ -88,23 +88,27 @@ let rec append_finished
     if Some? event.RT.value then append_finished tail rest last
     else ()
 
-let local_fragment (local:BL.local_status) (steps:list HT.step) : prop =
+let local_fragment (before:CS.connection_state) (local:BL.local_status) (steps:list HT.step) : prop =
   match steps with
-  | [step] -> (match step.HT.action with | HT.Local actual _ -> actual == local | _ -> False)
+  | [step] -> step.HT.before == before /\
+    (match step.HT.action with | HT.Local actual _ -> actual == local | _ -> False)
   | _ -> False
 
-let flight_fragment (flight:BH.server_flight_result) (steps:list HT.step) : prop =
+let flight_fragment (before:CS.connection_state) (flight:BH.server_flight_result) (steps:list HT.step) : prop =
   match steps with
-  | [step] -> (match step.HT.action with | HT.Flight actual _ _ -> actual == flight | _ -> False)
+  | [step] -> step.HT.before == before /\
+    (match step.HT.action with | HT.Flight actual _ _ -> actual == flight | _ -> False)
   | _ -> False
 
 let iteration (steps:list HT.step) : prop =
   match steps with
   | [step] ->
+    entry_active step.HT.before /\
     (match step.HT.action with
      | HT.StartServer | HT.Local BL.LocalProcessed _ | HT.Flight BH.ServerFlightOk _ _ -> True
      | _ -> False)
   | [local; network] ->
+    entry_active local.HT.before /\
     (match local.HT.action, network.HT.action with
      | HT.Local BL.LocalNotReady _, HT.Network _ _ _ _ result ->
        BS.DriveYield? result.BN.completed_drive_outcome \/ BS.DriveProgress? result.BN.completed_drive_outcome
@@ -270,7 +274,7 @@ let local_source
       (local = BL.LocalTransportFailed)
       (local = BL.LocalProcessed || local = BL.LocalNotReady) draws events **
     pure (BL.bounded_draws 1 local draws /\ SigTrace.source identity secret before after draws /\
-      local_fragment local events)
+      local_fragment before local events)
 
 ghost fn summarize_local
   (#log:GR.ref RT.trace)
@@ -310,7 +314,7 @@ ghost fn summarize_local
       (local = BL.LocalTransportFailed)
       (local = BL.LocalProcessed || local = BL.LocalNotReady) (LT.draws steps) events **
     pure (BL.bounded_draws 1 local (LT.draws steps) /\
-      SigTrace.source 'identity 'secret before after (LT.draws steps) /\ local_fragment local events)
+      SigTrace.source 'identity 'secret before after (LT.draws steps) /\ local_fragment before local events)
     with [s];
   introduce exists* (draws:RT.trace).
     (exists* (events:list HT.step).
@@ -319,7 +323,7 @@ ghost fn summarize_local
       (local = BL.LocalTransportFailed)
       (local = BL.LocalProcessed || local = BL.LocalNotReady) draws events **
     pure (BL.bounded_draws 1 local draws /\ SigTrace.source 'identity 'secret before after draws /\
-      local_fragment local events))
+      local_fragment before local events))
     with (LT.draws steps);
   fold (local_source d 'received log 'identity 'secret 'history before after local 'certificate_chain 'buffered 'buffered_len);
 }
@@ -334,7 +338,7 @@ ghost fn close_local_draws
   (fuel:nat)
   (last:handshake_status)
   requires local_source d 'received log identity secret 'history before after local 'certificate_chain 'buffered 'buffered_len **
-           pure (1 <= fuel /\ last <> HandshakeRandomFailed /\
+           pure (entry_active before /\ 1 <= fuel /\ last <> HandshakeRandomFailed /\
              local <> BL.LocalProcessed /\ local <> BL.LocalNotReady /\
              (local <> BL.LocalTransportFailed ==> last == HandshakeStepFailed) /\
              (last = HandshakeTransportFailed <==> local = BL.LocalTransportFailed) /\
@@ -404,7 +408,7 @@ ghost fn record_flight
   ensures exists* events.
     HC.journal d 'received before after 'certificate_chain identity secret 'buffered 'buffered_len 1
     (flight = BH.ServerFlightTransportFailed) (flight = BH.ServerFlightOk)
-    [event] events ** pure (flight_fragment flight events)
+    [event] events ** pure (flight_fragment before flight events)
 {
   unfold (BH.current_flight_indexed d 'model 'received 'committed before after 'certificate_chain identity 'buffered 'buffered_len flight);
   with output. _;
@@ -427,7 +431,7 @@ ghost fn record_flight
   introduce exists* (events:list HT.step).
     HC.journal d 'received before after 'certificate_chain identity secret 'buffered 'buffered_len 1
       (flight = BH.ServerFlightTransportFailed) (flight = BH.ServerFlightOk)
-      [event] events ** pure (flight_fragment flight events)
+      [event] events ** pure (flight_fragment before flight events)
     with [s];
 }
 
@@ -690,6 +694,7 @@ fn rec drive_handshake
           handshake_pending_len = buffered_len;
         })
       } else {
+        assert (pure (entry_active 'st0));
         let client_hello_ready =
           (snapshot.CR.snapshot_control_tag = 1uy) &&
           (snapshot.CR.snapshot_handshake_stage_tag = 13uy);

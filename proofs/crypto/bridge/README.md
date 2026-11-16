@@ -1189,6 +1189,11 @@ the transcript through server Finished, installed at sequence zero, and only
 then is client Finished appended. Server application write keys are preserved.
 No separate client-application installation or Finished-verification iteration
 is charged for this existing atomic receive transition.
+The actual outer workflow's replay receipt also retains its terminal entry
+guard. `ServerAwaitFinished.terminal` therefore rules out any journal suffix
+after application mode or failure: remaining fuel zero reports exhaustion;
+positive remaining fuel reports success or protocol failure respectively.
+The successful receive witness directly carries the atomic Finished result.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
