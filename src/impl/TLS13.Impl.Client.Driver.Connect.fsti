@@ -23,7 +23,24 @@ module HTO = TLS13.Impl.Client.HandshakeTrace.Output
 module HT = TLS13.Impl.Client.HandshakeTrace
 module CL = TLS13.ConnectionLog
 module Cleanup = TLS13.Impl.Client.Driver.Cleanup
+module Workflow = TLS13.Impl.Client.HandshakeTrace.Workflow
 open TLS13.Impl.Client.Driver.State
+
+let completion (before after:CS.connection_state) (history final_history:RT.trace)
+  (fuel:nat) (status:driver_workflow_status) (last:option driver_workflow_status)
+  (steps:list HT.step) : prop =
+  match last with
+  | None ->
+    steps == [] /\ before == after /\ history == final_history /\
+    status == DriverWorkflowStepFailed
+  | Some inner ->
+    Workflow.replay_status fuel after steps == Some inner /\
+    (if inner = DriverWorkflowOk then
+      (status == DriverWorkflowOk \/ status == DriverWorkflowStepFailed) /\
+      (status == DriverWorkflowOk <==>
+        client_driver_received_no_read_ahead after (HT.received B.empty steps) /\
+        CS.application_record_keys_installed_for_role CS.ClientEndpoint after.CS.cs_model)
+    else status == inner)
 
 let traced_outputs (hist:MR.mref CI.io_history_preorder)
   (before after:CS.connection_state) (history final_history:RT.trace)
@@ -54,7 +71,8 @@ let current_result_indexed (d:client_driver) (before after:CS.connection_state)
     pure (HTO.execution before after history final_history (2 * fuel)
       (not (HT.complete steps)) (status = DriverWorkflowOk) steps /\
       HT.reads_from B.empty steps /\
-      (not (HT.complete steps) ==> status == DriverWorkflowStepFailed))
+      (not (HT.complete steps) ==> status == DriverWorkflowStepFailed) /\
+      (exists last. completion before after history final_history fuel status last steps))
 
 let current_result (d:client_driver) (before after:CS.connection_state)
   (history final_history:RT.trace) (fuel:nat) (status:driver_workflow_status) : slprop =
@@ -62,7 +80,8 @@ let current_result (d:client_driver) (before after:CS.connection_state)
     current_outcome d before after received (HT.sent before.CS.cs_wire_log.CL.raw_sent steps) status **
     pure (HTO.execution before after history final_history (2 * fuel)
       (not (HT.complete steps)) (status = DriverWorkflowOk) steps /\
-      (not (HT.complete steps) ==> status == DriverWorkflowStepFailed))
+      (not (HT.complete steps) ==> status == DriverWorkflowStepFailed) /\
+      (exists last. completion before after history final_history fuel status last steps))
 
 fn run_indexed
   (#log:GR.ref RT.trace)

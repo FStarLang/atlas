@@ -48,10 +48,12 @@ fn application_keys_match (st: record_state) (key: array U8.t) (alg: C.aead_alg)
   ensures is_record_state st 's **
           pts_to key 'key_bytes **
           pts_to iv 'iv_bytes **
-          pure (ok ==>
+          pure (ok <==>
             's.R.alg == alg /\
             's.R.key == Some (C.logical_key alg 'key_bytes) /\
-            's.R.static_iv == Some (Ghost.reveal 'iv_bytes))
+            's.R.static_iv == Some (Ghost.reveal 'iv_bytes) /\
+            B.length 'key_bytes == 32 /\
+            Seq.equal 'key_bytes (C.pad_key_32 (C.logical_key alg 'key_bytes)))
 
 fn has_seal_keys (st: record_state)
   requires is_record_state st 's

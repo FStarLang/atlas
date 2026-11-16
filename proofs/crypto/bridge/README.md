@@ -1325,9 +1325,20 @@ partial writes, conclusive read failures and inner exhaustion remain distinct
 from successful continuation. Named journal recording, resumption and joining
 retain the same exact list throughout composition.
 This is a scheduler receipt, not yet public replay of client local or
-coalesced protected-handshake processing. Compatibility wrappers deliberately
-forget it, and retaining it through public Connect cleanup remains separate
-work.
+coalesced protected-handshake processing. The indexed and traced Connect
+wrappers retain it through cleanup as `Connect.completion`: a failed TCP
+connection has an empty journal and unchanged state/entropy; otherwise the
+receipt gives the exact inner scheduler result. Non-successful inner results
+are preserved. An inner success becomes public success iff all physical
+input has been consumed and both application record directions match the
+stored traffic material; otherwise Connect closes and reports failure.
+The pending-length equation is derived from actual buffered ownership, not
+assumed. The actual application-key query now characterizes both its positive
+and negative results. Its underlying record comparison also accounts for
+canonical 32-byte storage: matching only the logical AES-128 key prefix does
+not suffice when the padding differs. These are execution receipts, not a
+probability law for TCP connection establishment or a public client controller.
+Unindexed Core compatibility wrappers may deliberately forget the receipt.
 The actual server outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public

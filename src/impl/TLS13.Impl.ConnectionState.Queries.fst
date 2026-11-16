@@ -6610,13 +6610,40 @@ fn server_application_record_keys_installed_runtime
   }
 }
 
+let lemma_traffic_key_material_match_query
+  (present:bool) (secret:B.bytes) (alg:CryptoSpec.aead_alg) (key iv:B.bytes)
+  (spec:option CS.traffic_key_material)
+  : Lemma
+      (requires B.length key == 32 /\
+        (if present then
+          match spec with
+          | Some m ->
+            Seq.equal secret m.CS.traffic_secret /\
+            m.CS.traffic_alg == alg /\
+            Seq.equal key (CryptoSpec.pad_key_32 m.CS.traffic_key) /\
+            Seq.equal iv m.CS.traffic_iv
+          | None -> False
+        else spec == None))
+      (ensures (present <==> Some? spec) /\
+        (present ==>
+          spec == Some {
+            CS.traffic_secret = secret;
+            CS.traffic_alg = alg;
+            CS.traffic_key = CryptoSpec.logical_key alg key;
+            CS.traffic_iv = iv
+          } /\
+          Seq.equal key (CryptoSpec.pad_key_32 (CryptoSpec.logical_key alg key))))
+  =
+  if present then
+    lemma_traffic_key_material_match_present_of_some present secret alg key iv spec
+
 fn client_application_record_keys_installed_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             CS.application_record_keys_installed_for_role
               CS.ClientEndpoint
               st0.CS.cs_model)
@@ -6686,6 +6713,19 @@ fn client_application_record_keys_installed_runtime
     read_keys_match &&
     write_keys_match;
 
+  lemma_traffic_key_material_match_query
+    client_app_present_w client_app_secret client_app_alg client_app_key client_app_iv
+    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_application_traffic;
+  lemma_traffic_key_material_match_query
+    server_app_present_w server_app_secret server_app_alg server_app_key server_app_iv
+    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_application_traffic;
+  assert_norm (CS.traffic_label_for_endpoint_direction CS.ClientEndpoint CS.TrafficRead ==
+    CS.ServerTraffic);
+  assert_norm (CS.traffic_label_for_endpoint_direction CS.ClientEndpoint CS.TrafficWrite ==
+    CS.ClientTraffic);
+  assert (pure (ok <==> CS.application_record_keys_installed_for_role
+    CS.ClientEndpoint st0.CS.cs_model));
+
   fold (traffic_key_material_exactly
     c.handshake.keys.server_application_traffic
     st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_application_traffic);
@@ -6700,27 +6740,6 @@ fn client_application_record_keys_installed_runtime
   fold (connection_model_exactly c st0.CS.cs_model);
   fold (connection_exactly c st0);
   if ok {
-    lemma_traffic_key_material_match_present_of_some
-      client_app_present_w
-      client_app_secret
-      client_app_alg
-      client_app_key
-      client_app_iv
-      st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_application_traffic;
-    lemma_traffic_key_material_match_present_of_some
-      server_app_present_w
-      server_app_secret
-      server_app_alg
-      server_app_key
-      server_app_iv
-      st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_application_traffic;
-    assert_norm (CS.traffic_label_for_endpoint_direction CS.ClientEndpoint CS.TrafficRead ==
-      CS.ServerTraffic);
-    assert_norm (CS.traffic_label_for_endpoint_direction CS.ClientEndpoint CS.TrafficWrite ==
-      CS.ClientTraffic);
-    assert (pure (CS.application_record_keys_installed_for_role
-      CS.ClientEndpoint
-      st0.CS.cs_model));
     ok
   } else {
     ok

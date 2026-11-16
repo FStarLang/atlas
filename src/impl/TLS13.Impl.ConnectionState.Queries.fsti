@@ -1182,7 +1182,7 @@ fn client_application_record_keys_installed_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             CS.application_record_keys_installed_for_role
               CS.ClientEndpoint
               st0.CS.cs_model)
