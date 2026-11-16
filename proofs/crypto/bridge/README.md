@@ -1312,10 +1312,22 @@ newly complete input. Its `pending` result is the accumulated input before
 processing, not the driver's buffer after consumption. The theorem requires
 the explicit per-operation read budget and causal read policy; it does not
 assume an exact decoded message or a successful handshake. The client outer
-loop currently passes its remaining outer fuel to each buffered read (unlike
-the server's fixed local-read budget). Recovering that decreasing budget and
-the exact outer return from the actual client journal, and modeling coalesced
-protected-handshake processing and internal draining, remain separate work.
+loop passes its remaining outer fuel to each buffered read (unlike the
+server's fixed local-read budget). `Client.HandshakeTrace.Workflow.replay_status`
+now records that decreasing budget and the exact outer return. The actual
+indexed Pulse loop produces this receipt over its current-owned, named
+journal. Each successful local action is followed by the actual internal
+`Drained` action; an empty local probe followed by a network operation also
+costs one outer iteration. Zero outer fuel takes precedence over application
+readiness, and application readiness requires an empty protected-handshake
+buffer, with the actual buffer query proved in both directions. Failed and
+partial writes, conclusive read failures and inner exhaustion remain distinct
+from successful continuation. Named journal recording, resumption and joining
+retain the same exact list throughout composition.
+This is a scheduler receipt, not yet public replay of client local or
+coalesced protected-handshake processing. Compatibility wrappers deliberately
+forget it, and retaining it through public Connect cleanup remains separate
+work.
 The actual server outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public

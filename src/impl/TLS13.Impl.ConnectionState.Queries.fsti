@@ -120,7 +120,7 @@ fn protected_handshake_buffer_empty_runtime
   requires connection_exactly c st0
   returns empty:bool
   ensures connection_exactly c st0 **
-          pure (empty ==>
+          pure (empty <==>
             CS.protected_handshake_buffer_empty st0.CS.cs_model)
 
 fn get_key_schedule_snapshot

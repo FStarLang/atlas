@@ -43,6 +43,7 @@ module GR = Pulse.Lib.GhostReference
 module HTO = TLS13.Impl.Client.HandshakeTrace.Output
 module HT = TLS13.Impl.Client.HandshakeTrace
 module HC = TLS13.Impl.Client.HandshakeTrace.Current
+module Workflow = TLS13.Impl.Client.HandshakeTrace.Workflow
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
 module CI = Common.ChannelImplementation
 module RTrace = TLS13.Impl.Client.RandomTrace
@@ -363,9 +364,9 @@ fn run_indexed
                true 'history final_history;
              with st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
                assert (
-                 HC.io_outputs td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
-                   (2 * SZ.v fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
-                   (result.driver_workflow_status = DriverWorkflowOk) **
+                 Workflow.current td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
+                   (SZ.v fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+                   result.driver_workflow_status **
                  pts_to
                    (V.vec_to_array d.client_driver_empty_payload)
                    empty_payload **
@@ -387,10 +388,14 @@ fn run_indexed
                  pts_to
                    (V.vec_to_array d.client_driver_app_out)
                    app_out_bytes);
-             unfold (HC.io_outputs td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
+             unfold (Workflow.current td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
+               (SZ.v fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
+               result.driver_workflow_status);
+             with steps. _;
+             unfold (HC.io_journal td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
                (2 * SZ.v fuel) (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
-               (result.driver_workflow_status = DriverWorkflowOk));
-             with steps model committed. _;
+               (result.driver_workflow_status = DriverWorkflowOk) steps);
+             with model committed. _;
              V.to_vec_pts_to d.client_driver_empty_payload;
              V.to_vec_pts_to d.client_driver_network_out;
              V.to_vec_pts_to d.client_driver_auth_leaf_der;

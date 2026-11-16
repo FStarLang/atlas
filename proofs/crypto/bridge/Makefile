@@ -24,6 +24,7 @@ SOURCES := $(wildcard *.fst *.fsti) \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.Driver.Interrupted.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.ActionTrace.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.HandshakeTrace.fst \
+	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.HandshakeTrace.Workflow.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.HandshakeTrace.Output.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Client.HandshakeTrace.Current.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.Interrupted.fst \

@@ -267,7 +267,7 @@ let lemma_protected_handshake_buffer_empty_from_lengths
         model.CS.model_handshake.CS.hs_buffers.CS.hb_encrypted_server_handshake_parsed ==
           SZ.v parsed_len)
       (ensures
-        (SZ.eq fragment_len 0sz && SZ.eq parsed_len 0sz) ==>
+        (SZ.eq fragment_len 0sz && SZ.eq parsed_len 0sz) <==>
           CS.protected_handshake_buffer_empty model)
 =
   if SZ.eq fragment_len 0sz && SZ.eq parsed_len 0sz
@@ -283,7 +283,7 @@ fn protected_handshake_buffer_empty_runtime
   requires connection_exactly c st0
   returns empty:bool
   ensures connection_exactly c st0 **
-          pure (empty ==>
+          pure (empty <==>
             CS.protected_handshake_buffer_empty st0.CS.cs_model)
 {
   unfold (connection_exactly c st0);
@@ -309,7 +309,7 @@ fn protected_handshake_buffer_empty_runtime
     st0.CS.cs_model
     fragment_len
     parsed_len;
-  assert (pure (empty ==>
+  assert (pure (empty <==>
     CS.protected_handshake_buffer_empty st0.CS.cs_model));
   fold (sized_bytes_exactly
     c.handshake.buffers.encrypted_server_handshake_bytes
