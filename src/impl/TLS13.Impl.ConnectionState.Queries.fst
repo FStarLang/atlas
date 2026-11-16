@@ -1930,7 +1930,7 @@ fn can_receive_client_finished_pre
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerFinishedSent /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint /\
@@ -1939,6 +1939,8 @@ fn can_receive_client_finished_pre
               st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_handshake_traffic /\
             Some?
               st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_master_secret /\
+            Some?
+              st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_application_traffic /\
             B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 36 <=
               max_transcript_len /\
             U64.fits (st0.CS.cs_model.CS.model_record.CS.record_read.R.seq + 1) /\
@@ -1994,9 +1996,9 @@ fn can_receive_client_finished_pre
     | None -> true
     | Some _ -> false);
   assert (pure (stored == stored_fin));
-  assert (pure (no_fin ==> stored == None));
-  assert (pure (no_fin ==> stored_fin == None));
-  assert (pure (no_fin ==>
+  assert (pure (no_fin <==> stored == None));
+  assert (pure (no_fin <==> stored_fin == None));
+  assert (pure (no_fin <==>
     st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished == None));
 
   with client_hs_present.
@@ -2009,6 +2011,8 @@ fn can_receive_client_finished_pre
     assert (V.pts_to c.handshake.keys.client_handshake_traffic.traffic_iv client_hs_iv);
   let has_client_handshake_keys = !c.handshake.keys.client_handshake_traffic.present;
   assert (pure (has_client_handshake_keys == client_hs_present));
+  assert (pure (has_client_handshake_keys <==> Some?
+    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_handshake_traffic));
 
   with master_present.
     assert (Box.pts_to c.handshake.keys.master_secret.present master_present);
@@ -2016,6 +2020,8 @@ fn can_receive_client_finished_pre
     assert (V.pts_to c.handshake.keys.master_secret.secret master_secret_bytes);
   let has_master = !c.handshake.keys.master_secret.present;
   assert (pure (has_master == master_present));
+  assert (pure (has_master <==> Some?
+    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_master_secret));
 
   let seq_ok = Rec.can_advance_seq c.records.read;
 
@@ -2031,11 +2037,17 @@ fn can_receive_client_finished_pre
   let max_start = SZ.sub max_len 36sz;
   let transcript_room = sizet_lte_plain current_transcript_len max_start;
   lemma_sizet_lte_plain current_transcript_len max_start;
+  assert (pure (transcript_room <==>
+    B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 36 <= max_transcript_len));
 
   with server_app_present.
     assert (Box.pts_to c.handshake.keys.server_application_traffic.present server_app_present);
   let has_server_app_write = !c.handshake.keys.server_application_traffic.present;
   assert (pure (has_server_app_write == server_app_present));
+  assert (pure (has_server_app_write <==> Some?
+    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_application_traffic));
+  assert (pure ((tag_ok /\ stage_ok) <==>
+    st0.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedSent));
 
   let ok = role_ok && tag_ok && stage_ok && no_fin && has_client_handshake_keys && has_master && has_server_app_write && seq_ok && transcript_room;
 
@@ -2118,7 +2130,7 @@ fn client_finished_mac_matches
   returns ok: bool
   ensures connection_exactly c st0 **
           IM.is_valid_finished lfin (Ghost.reveal fin) **
-          pure (ok ==>
+          pure (ok <==>
             (match st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_handshake_traffic with
              | Some hs ->
                H.verify_finished hs.CS.traffic_secret
@@ -2197,8 +2209,8 @@ fn client_finished_mac_matches
   V.to_array_pts_to lfin.IM.finished_verify_data;
   let ok = Crypto.equal32 expected_verify_data (V.vec_to_array lfin.IM.finished_verify_data);
   V.to_vec_pts_to lfin.IM.finished_verify_data;
-  assert (pure (ok ==> Seq.equal expected_verify_data_bytes received_verify_data));
-  assert (pure (ok ==> Seq.equal
+  assert (pure (ok <==> Seq.equal expected_verify_data_bytes received_verify_data));
+  assert (pure (ok <==> Seq.equal
     (Sem.finished_verify_data (Ghost.reveal fin))
     (K.finished_verify_data
       hs_secret
@@ -2231,7 +2243,7 @@ fn can_receive_client_finished
   returns ok: bool
   ensures connection_exactly c st0 **
           IM.is_valid_finished lfin (Ghost.reveal fin) **
-          pure (ok ==> st0.CS.cs_model.CS.model_control ==
+          pure (ok <==> st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerFinishedSent /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_client_finished == None /\

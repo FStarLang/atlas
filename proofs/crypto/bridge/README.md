@@ -1225,6 +1225,15 @@ chunks; read exhaustion takes precedence over processing newly complete input.
 This covers failed opening and unsupported inner plaintext, not every malformed
 message or dispatcher failure. Complete failure-aware controller correspondence
 remains unfinished.
+The actual `can_receive_client_finished` query now characterizes its result in
+both directions: structural readiness (including transcript room and read
+sequence capacity) and the legal Finished event are necessary and sufficient.
+Its private MAC comparison also retains the negative result.
+`Finished.check` is a total public comparison against the existing bounded
+Finished builder; `check_wire` and `check_finished` prove exact wire matching
+and equivalence to Atlas's Finished verification for any supplied 256-bit key.
+These facts do not assume raw-input legality or replace the remaining
+buffered-decoder and dispatcher correspondence.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

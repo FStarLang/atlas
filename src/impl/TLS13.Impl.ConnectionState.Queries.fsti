@@ -483,7 +483,7 @@ fn can_receive_client_finished
   returns ok: bool
   ensures connection_exactly c st0 **
           IM.is_valid_finished lfin (Ghost.reveal fin) **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerFinishedSent /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint /\

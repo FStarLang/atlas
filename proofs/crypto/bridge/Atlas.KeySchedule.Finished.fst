@@ -11,6 +11,8 @@ module F = Atlas.KeySchedule.Finite
 module CP = Atlas.KeySchedule.Checkpoints
 module G = TLS13.Wire.Generated.Handshake
 module R = TLS13.Wire.Spec.Reveal.Handshake
+module RF = TLS13.Wire.Spec.Reveal.Finished
+module SP = FStar.Seq.Properties
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -39,6 +41,29 @@ let length before key =
 let correspondence limit f before key =
   E.bytes_inverse before;
   E.decode_encode key
+
+let check_wire limit f before key message =
+  correspondence limit f before key;
+  E.bytes_inverse before;
+  E.bytes_inverse message;
+  E.bytes_roundtrip (f (E.from_bytes before) (E.encode key));
+  E.bytes_inverse (B.append before message);
+  let expected = W.serialize_handshake (M.Finished (K.finished_verify_data key (C.sha256 before))) in
+  if check f (E.from_bytes before) (E.encode key) (E.from_bytes message) then
+    SP.lemma_append_inj before expected before message;
+  if Seq.equal message expected then Seq.lemma_eq_elim message expected
+
+let check_finished limit f before key fin =
+  check_wire limit f before key (W.serialize_handshake (M.Finished fin));
+  let expected = K.finished_verify_data key (C.sha256 before) in
+  let header = B.of_list [20uy; 0uy; 0uy; 32uy] in
+  RF.lemma_serialize_finished_reveal fin;
+  RF.lemma_serialize_finished_reveal expected;
+  Seq.lemma_eq_elim (W.serialize_handshake (M.Finished fin)) (B.append header fin);
+  Seq.lemma_eq_elim (W.serialize_handshake (M.Finished expected)) (B.append header expected);
+  if Seq.equal (B.append header fin) (B.append header expected) then
+    SP.lemma_append_inj header fin header expected;
+  if Seq.equal fin expected then Seq.lemma_eq_elim fin expected
 
 let serialized_correspondence limit f before key wire =
   E.bytes_inverse before

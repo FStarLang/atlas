@@ -12,6 +12,9 @@ module CH = TLS13.Wire.Generated.ClientHello
 module SH = TLS13.Wire.Generated.ServerHello
 module D = Atlas.KeySchedule.Derivations
 module P = TLS.Crypto
+module H = TLS13.Handshake.Spec
+module GFin = TLS13.Wire.Generated.Finished
+module Seq = FStar.Seq
 
 let append (before:B.bytes) (key:B.bytes) : GTot B.bytes =
   B.append before (W.serialize_handshake (M.Finished (K.finished_verify_data key (C.sha256 before))))
@@ -34,6 +37,25 @@ val length (before:B.bytes) (key:B.bytes)
 val correspondence (limit:nat) (f:builder{realizes limit f})
   (before:B.bytes{B.length before <= limit}) (key:C.secret)
   : Lemma (E.to_bytes (f (E.from_bytes before) (E.encode key)) == append before key)
+
+let check (f:builder) (before:TLS.Types.bytes) (key:TLS.Secrets.secret)
+  (message:TLS.Types.bytes) : bool =
+  f before key =
+    E.from_bytes (B.append (E.to_bytes before) (E.to_bytes message))
+
+val check_wire (limit:nat) (f:builder{realizes limit f})
+  (before:B.bytes{B.length before <= limit}) (key:C.secret) (message:B.bytes)
+  : Lemma
+      (check f (E.from_bytes before) (E.encode key) (E.from_bytes message) <==>
+        Seq.equal message
+          (W.serialize_handshake (M.Finished (K.finished_verify_data key (C.sha256 before)))))
+
+val check_finished (limit:nat) (f:builder{realizes limit f})
+  (before:B.bytes{B.length before <= limit}) (key:C.secret) (fin:GFin.finished)
+  : Lemma
+      (check f (E.from_bytes before) (E.encode key)
+          (E.from_bytes (W.serialize_handshake (M.Finished fin))) <==>
+        H.verify_finished key (C.sha256 before) fin)
 
 val serialized_correspondence (limit:nat) (f:builder{realizes limit f})
   (before:B.bytes{B.length before <= limit}) (key:SSProve.Word.word 256) (wire:B.bytes)
