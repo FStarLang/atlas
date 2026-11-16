@@ -161,11 +161,18 @@ let successful_status (chain:Flight.chain) (identity secret:B.bytes)
   =
   Replay.prefix_available chain identity secret signer hello epoch alg traffic config before after steps
 
+let completed_budget (budget count:nat)
+  : Lemma
+      (requires budget <= 5 /\ count <= budget /\ count == 5)
+      (ensures budget == 5)
+  = ()
+
 let observed_prefix chain identity secret signer hello epoch alg traffic config fuel last budget before after steps
     f write index initial =
   execution chain identity secret signer hello epoch alg traffic config fuel last budget before after steps;
   cut_correct budget identity secret before after steps (E.to_bytes initial) B.empty;
   let part = cut budget before steps in
+  assert (L.length part.local_steps <= budget);
   let result = Sampling.recorded_journal chain identity secret signer hello epoch alg 0 traffic config
     before part.middle f budget part.last write index initial part.local_steps in
   let sample = ID.indefinite_description_ghost (option Signing.nonce)
@@ -173,7 +180,15 @@ let observed_prefix chain identity secret signer hello epoch alg traffic config 
       Replay.prefix_inputs sample part.local_steps /\
       result == Sampling.observed f budget write index initial (E.from_bytes hello) (E.encode traffic) sample /\
       result.output.status == Replay.prefix_status budget
-        (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.local_steps) in
+        (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.local_steps /\
+      (result.output.status == Write.Finished ==>
+        L.length part.local_steps == 5 /\
+        (exists signature. Flight.signing_result chain signer 4096 sample hello == Some signature /\
+          Replay.completed_state chain hello signature epoch alg 0 traffic before part.middle))) in
+  if result.output.status = Write.Finished then (
+    assert (L.length part.local_steps == 5);
+    completed_budget budget (L.length part.local_steps)
+  );
   Sampling.exhausted chain signer alg 0 f budget write index initial (E.from_bytes hello) (E.encode traffic) sample;
   if result.output.status = Write.NotReady || result.output.status = Write.FuelExhausted then (
     successful_status chain identity secret signer hello epoch alg traffic config

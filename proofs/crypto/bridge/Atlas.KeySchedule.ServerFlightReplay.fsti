@@ -325,6 +325,17 @@ val signing_prefix (chain:F.chain) (identity secret:B.bytes)
            signing.after.cs_model.model_control ==
              CS.ControlHandshaking CS.HsServerEncryptedFlightSent))
 
+[@@"opaque_to_smt"]
+let completed_state (chain:F.chain) (hello:B.bytes) (signature:F.signature)
+  (epoch:Record.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
+  (before after:CS.connection_state) : GTot prop =
+  let signed = B.append hello (F.suffix chain signature) in
+  retained before after /\
+  after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent /\
+  after.cs_model.model_record.record_write == Records.traffic_state epoch alg (sequence+4) traffic /\
+  after.cs_model.model_handshake.hs_transcript ==
+    B.append signed (W.serialize_handshake (M.Finished (K.finished_verify_data traffic (C.sha256 signed))))
+
 val flight_packets (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
   (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)
@@ -351,7 +362,11 @@ val flight_packets (chain:F.chain) (identity secret:B.bytes)
            verify.LT.before == signing.after /\ finished.LT.before == verify.LT.after
          | _, _ -> False))
       (ensures Write.server_packets (commands chain signer 4096 sample alg sequence hello traffic)
-        (extensions::certificate::signing::rest))
+        (extensions::certificate::signing::rest) /\
+        (match F.signing_result chain signer 4096 sample hello, rest with
+         | Some signature, [_;finished] ->
+           completed_state chain hello signature epoch alg sequence traffic extensions.before finished.LT.after
+         | _, _ -> True))
 
 let rec prefix_inputs (sample:option S.nonce) (steps:list LT.step) : Tot prop =
   match steps with
@@ -360,6 +375,25 @@ let rec prefix_inputs (sample:option S.nonce) (steps:list LT.step) : Tot prop =
     (step.kind == ST.LocalSignCertificateVerify ==>
       step.entropy == [{RT.width=32; RT.value=sample}]) /\
     prefix_inputs sample rest
+
+val completed_journal (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes) (sample:option S.nonce) (epoch:Record.epoch)
+  (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (config:CS.server_config)
+  (before after:CS.connection_state) (steps:list LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.follows identity secret before after steps /\ LT.ordered steps /\ LT.successful steps /\
+        prefix_inputs sample steps /\ at_phase 0 before /\
+        before.cs_model.model_config.config_server == Some config /\ config.server_certificate_chain == chain /\
+        before.cs_model.model_record.record_write == Records.traffic_state epoch alg sequence traffic /\
+        before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+          Some (CS.traffic_key_material_for_secret alg traffic) /\
+        before.cs_model.model_handshake.hs_transcript == hello /\
+        L.length steps == L.length (commands chain signer 4096 sample alg sequence hello traffic))
+      (ensures L.length steps == 5 /\
+        (exists signature. F.signing_result chain signer 4096 sample hello == Some signature /\
+          completed_state chain hello signature epoch alg sequence traffic before after))
 
 val recorded_sample (position:phase) (identity secret:B.bytes)
   (before after:CS.connection_state)

@@ -8,6 +8,7 @@ module L = FStar.List.Tot
 module B = TLS13.Bytes
 module S = Atlas.KeySchedule.Signing
 module LT = TLS13.Impl.Server.LocalTrace
+module RT = TLS13.Crypto.RandomTrace
 module ST = TLS13.Impl.Server.Types
 module Server = TLS13.Impl.Server
 module Auth = TLS13.Impl.Server.Auth
@@ -354,6 +355,7 @@ let flight_packets chain identity secret signer hello sample epoch alg sequence 
     Write.packets_cons cert certificate [sign] [signing];
     Write.packets_cons ee extensions [cert;sign] [certificate;signing]
   | Some signature, [verify;finished] ->
+    reveal_opaque (`%completed_state) completed_state;
     next_kind 3 identity verify;
     verify_step signature identity secret epoch alg (sequence+2) traffic verify;
     advance_phase 3 identity secret verify;
@@ -374,6 +376,77 @@ let flight_packets chain identity secret signer hello sample epoch alg sequence 
     Write.packets_cons cert certificate [sign;cv;fin] [signing;verify;finished];
     Write.packets_cons ee extensions [cert;sign;cv;fin] [certificate;signing;verify;finished]
   | _, _ -> ()
+
+let signing_source (identity secret:B.bytes) (sample:option S.nonce)
+  (extensions certificate signing:LT.step) (rest:list LT.step) (after:CS.connection_state)
+  : Lemma
+      (requires LT.follows identity secret extensions.before after (extensions::certificate::signing::rest) /\
+        LT.successful (extensions::certificate::signing::rest) /\
+        prefix_inputs sample (extensions::certificate::signing::rest) /\ at_phase 0 extensions.before)
+      (ensures LT.valid identity secret extensions /\ LT.valid identity secret certificate /\
+        LT.valid identity secret signing /\ LT.ordered [extensions;certificate;signing] /\
+        certificate.before == extensions.after /\ signing.before == certificate.after /\
+        signing.response.ST.status == ST.StepOk /\
+        signing.entropy == [{RT.width=32; RT.value=sample}] /\
+        LT.follows identity secret signing.after after rest)
+  =
+    assert (LT.follows identity secret certificate.LT.before after (certificate::signing::rest));
+    assert (LT.follows identity secret signing.LT.before after (signing::rest));
+    assert (LT.successful (certificate::signing::rest));
+    assert (LT.successful (signing::rest));
+    assert (prefix_inputs sample (certificate::signing::rest));
+    assert (prefix_inputs sample (signing::rest));
+    assert (LT.ordered [signing]);
+    assert (LT.ordered [certificate;signing]);
+    assert (LT.ordered [extensions;certificate;signing]);
+    advance_phase 0 identity secret extensions;
+    advance_phase 1 identity secret certificate;
+    next_kind 2 identity signing
+
+let length_three (first second third:LT.step) (rest:list LT.step)
+  : Lemma (L.length (first::second::third::rest) == 3 + L.length rest)
+  =
+  assert (L.length (third::rest) == 1 + L.length rest);
+  assert (L.length (second::third::rest) == 2 + L.length rest)
+
+let completed_shape (steps:list LT.step)
+  : Lemma
+      (requires L.length steps == 3 \/ L.length steps == 5)
+      (ensures (match steps with | [_;_;_] | [_;_;_;_;_] -> True | _ -> False))
+  =
+  assert (L.length ([] <: list LT.step) == 0);
+  match steps with
+  | [] -> ()
+  | [_] -> ()
+  | [_;_] -> ()
+  | first::second::third::rest ->
+    length_three first second third rest;
+    (match rest with
+     | [] -> ()
+     | [_] -> ()
+     | [_;_] -> ()
+     | fourth::fifth::sixth::tail ->
+       length_three fourth fifth sixth tail)
+
+let completed_journal chain identity secret signer hello sample epoch alg sequence traffic config before after steps =
+  command_count chain signer 4096 sample alg sequence hello traffic;
+  completed_shape steps;
+  match steps with
+  | [extensions;certificate;signing] ->
+    length_three extensions certificate signing [];
+    assert (F.signing_result chain signer 4096 sample hello == None);
+    signing_source identity secret sample extensions certificate signing [] after;
+    signing_prefix chain identity secret signer hello sample epoch alg sequence traffic config
+      extensions certificate signing
+  | [extensions;certificate;signing;verify;finished] ->
+    length_three extensions certificate signing [verify;finished];
+    assert (L.length steps == 5);
+    signing_source identity secret sample extensions certificate signing [verify;finished] after;
+    assert (LT.follows identity secret verify.LT.before after [verify;finished]);
+    assert (LT.follows identity secret finished.LT.before after [finished]);
+    flight_packets chain identity secret signer hello sample epoch alg sequence traffic config
+      extensions certificate signing [verify;finished]
+  | _ -> ()
 
 private let last_step (head:LT.step) (tail:list LT.step)
   : Lemma (requires L.length (head::tail) <= 1) (ensures tail == []) =

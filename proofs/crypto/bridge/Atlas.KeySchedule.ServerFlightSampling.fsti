@@ -169,7 +169,11 @@ val recorded_journal (chain:Flight.chain) (identity secret:B.bytes)
         Replay.prefix_inputs sample steps /\
         result == observed f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample /\
         result.output.status == Replay.prefix_status fuel
-          (L.length (Replay.commands chain signer 4096 sample alg sequence hello traffic)) steps)})
+          (L.length (Replay.commands chain signer 4096 sample alg sequence hello traffic)) steps /\
+        (result.output.status == Write.Finished ==>
+          L.length steps == 5 /\
+          (exists signature. Flight.signing_result chain signer 4096 sample hello == Some signature /\
+            Replay.completed_state chain hello signature epoch alg sequence traffic before after)))})
 
 val run_refines (rng:Random.source) (policy:Random.failure_policy) (history:RT.trace)
   (f:family) (fuel:nat) (write:Write.writer) (index:nat)

@@ -1124,6 +1124,13 @@ outcome matches the actual outer handshake return: transport failure, protocol
 failure, or fuel exhaustion, with no remaining mixed entries. A public
 `NotReady` outcome is impossible under the supported profile; a `Finished`
 outcome completes only this prefix and leaves the later handshake to continue.
+Completion takes exactly seven local actions and retains the actual
+`HsServerFinishedSent` state, unchanged handshake keys/configuration, write
+sequence four, and the transcript containing Finished computed with this
+execution's handshake traffic key. The successful signing witness comes from
+the same actual journal, not a caller-supplied flight. This receipt identifies
+the application-key derivation transcript without assuming that the later
+application installation or client Finished processing has occurred.
 Its sampling law is
 normalized and refines the ideal conditional source without conditioning on
 success. This is still a post-ServerHello prefix controller, not the complete

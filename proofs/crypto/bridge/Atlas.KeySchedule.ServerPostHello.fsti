@@ -89,13 +89,18 @@ val actual (chain:Flight.chain) (identity secret:B.bytes)
           part.flight.remaining == [] /\ last == Workflow.HandshakeStepFailed) /\
         (result.output.status == Write.FuelExhausted ==>
           part.flight.remaining == [] /\ last == Workflow.HandshakeExhausted) /\
+        (result.output.status == Write.Finished ==> fuel >= 7 /\ result.output.attempted == 7) /\
         (fuel <= 2 ==> last == Workflow.HandshakeExhausted /\ part.flight.remaining == []) /\
         (exists sample.
           result == observed f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample /\
           (fuel > 2 ==>
             Replay.prefix_inputs sample part.flight.local_steps /\
             result.output.status == Replay.prefix_status (protected_budget fuel)
-              (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.flight.local_steps))))
+              (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.flight.local_steps /\
+            (result.output.status == Write.Finished ==>
+              exists signature. Flight.signing_result chain signer 4096 sample hello == Some signature /\
+                Replay.completed_state chain hello signature (CS.traffic_record_epoch CS.TrafficHandshake)
+                  alg 0 traffic part.installations.middle part.flight.middle)))))
 
 val run_refines (rng:Random.source) (policy:Random.failure_policy) (history:RT.trace)
   (f:Sampling.family) (fuel:nat) (write:Write.writer) (index:nat)

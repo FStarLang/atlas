@@ -149,9 +149,13 @@ val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
           part.remaining == [] /\ last == Workflow.HandshakeStepFailed) /\
         (result.output.status == Write.FuelExhausted ==>
           budget < 5 /\ (budget == fuel ==> part.remaining == [] /\ last == Workflow.HandshakeExhausted)) /\
+        (result.output.status == Write.Finished ==> budget == 5 /\ L.length part.local_steps == 5) /\
         (exists sample.
           Replay.prefix_inputs sample part.local_steps /\
           result == Sampling.observed f budget write index initial
             (E.from_bytes hello) (E.encode traffic) sample /\
           result.output.status == Replay.prefix_status budget
-            (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.local_steps)))
+            (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.local_steps /\
+          (result.output.status == Write.Finished ==>
+            exists signature. Flight.signing_result chain signer 4096 sample hello == Some signature /\
+              Replay.completed_state chain hello signature epoch alg 0 traffic before part.middle))))
