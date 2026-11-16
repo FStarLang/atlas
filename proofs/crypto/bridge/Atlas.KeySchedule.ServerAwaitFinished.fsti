@@ -7,6 +7,10 @@ module BL = TLS13.Impl.Server.Driver.BufferedLocal
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
 module BS = Common.BufferedStream
 module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
+module Read = Atlas.KeySchedule.ReadReplay
+module E = Atlas.KeySchedule.Encoding
+module SZ = FStar.SizeT
+module L = FStar.List.Tot
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -54,3 +58,24 @@ val extract (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_status
               part.remaining == [] /\ last == Workflow.HandshakeStepFailed
             | _ -> False)
          | _ -> False)))
+
+val replay (more:Read.classifier) (read:Read.reader) (index:nat)
+  (received pending:TLS.Types.bytes) (before after:CS.connection_state)
+  (old_network network old_app app:B.bytes) (result:BN.completed_drive)
+  : Lemma
+      (requires Read.realizes more /\
+        Read.policy read index received pending (Ghost.reveal result.completed_drive_read_chunks) /\
+        BN.completed_drive_correct before after old_network network old_app app result /\
+        BN.completed_drive_input (E.to_bytes pending) result /\
+        Ghost.reveal result.completed_drive_read_start == E.to_bytes received)
+      (ensures
+        Read.run (SZ.v (Ghost.reveal result.completed_drive_read_fuel)) more read index received pending ==
+          {Read.received=E.from_bytes
+             (BS.received_after (Ghost.reveal result.completed_drive_read_start)
+               (Ghost.reveal result.completed_drive_read_chunks));
+           Read.pending=E.from_bytes
+             (BS.received_after (E.to_bytes pending) (Ghost.reveal result.completed_drive_read_chunks));
+           Read.chunks=L.map E.from_bytes (Ghost.reveal result.completed_drive_read_chunks);
+           Read.fuel_left=SZ.v (BS.drive_fuel_left result.completed_drive_outcome);
+           Read.status=(if BS.DriveExhausted? result.completed_drive_outcome
+             then Read.ReadExhausted else Read.InputReady)})

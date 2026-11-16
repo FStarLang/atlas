@@ -227,6 +227,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerInstallationPrefix` | Extracts the exact zero-, one-, or two-installation prefix from the actual mixed journal and remaining outer fuel. Proves silent exhaustion at fuel zero/one, or protected-flight entry at fuel two or more. |
 | `Atlas.KeySchedule.ServerPostHello` | Public controller for the two silent installations followed by the bounded protected flight. Proves exact actual-prefix bytes, action count, entropy, recovered signing source and local replay status; preserves all mass under the explicit conditional RNG law. |
 | `Atlas.KeySchedule.ServerAwaitFinished` | Extracts the next actual empty local probe and network operation after application installation, retaining causal input receipts and exact outer fuel/failure accounting. |
+| `Atlas.KeySchedule.ReadReplay` | Public bounded read controller with a verified TLS-header classifier. Replays authorized actual chunks under a per-read public transport policy, including empty reads and exhaustion before processing newly received input. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1166,6 +1167,19 @@ read-start history, authorized chunks, processed input, and remaining read
 receipt. Yield continues with fuel minus one; rejection and read exhaustion
 retain their terminal outer statuses and empty suffixes. `application_reads`
 preserves the physical read index across the preceding entirely local prefix.
+`ReadReplay.run` models the bounded inner read loop. Its concrete header
+classifier agrees with `record_prefix_incomplete`, and the actual buffered
+decoder now proves both directions: it requests more input exactly when that
+public predicate holds. The server processing adapters preserve this fact,
+including malformed-header and decryption failures. The generic traced reader
+also retains positive remaining read fuel for every conclusive result.
+`ServerAwaitFinished.replay` uses these actual receipts to establish exact
+public replay of received bytes, pending input, individual chunks and remaining
+fuel under a per-read transport policy. Empty reads remain in the journal;
+exhaustion can occur with a newly completed record still unprocessed. Public
+`InputReady` means ready to classify/process, not authenticated or accepted:
+protocol rejection remains a separate terminal outer result. This deterministic
+per-operation correspondence does not supply a joint causal transport law.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

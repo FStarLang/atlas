@@ -10,6 +10,10 @@ module BN = TLS13.Impl.Server.Driver.BufferedNetwork
 module BS = Common.BufferedStream
 module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
 module ID = FStar.IndefiniteDescription
+module Read = Atlas.KeySchedule.ReadReplay
+module E = Atlas.KeySchedule.Encoding
+module SZ = FStar.SizeT
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -69,3 +73,12 @@ let extract identity secret fuel last before after steps received =
           Some {network; remaining}
         | _ -> false_elim ()
     | _ -> false_elim ()
+
+let replay more read index received pending before after old_network network old_app app result =
+  let chunks = Ghost.reveal result.BN.completed_drive_read_chunks in
+  (match result.completed_drive_outcome with
+   | BS.DriveYield network _ _ _ | BS.DriveReject network _ _ ->
+     Seq.lemma_eq_elim (BN.result_input network) (BS.received_after (E.to_bytes pending) chunks)
+   | _ -> ());
+  Read.journal (SZ.v (Ghost.reveal result.completed_drive_read_fuel))
+    (SZ.v (BS.drive_fuel_left result.completed_drive_outcome)) more read index received pending chunks
