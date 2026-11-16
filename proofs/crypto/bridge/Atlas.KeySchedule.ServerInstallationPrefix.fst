@@ -69,13 +69,22 @@ let pair_cut (before:CS.connection_state) (first second:HT.step) (remaining:list
       Prefix.remaining=remaining; Prefix.middle=second.after; Prefix.last=BL.LocalProcessed });
   assert (L.append [first_local] [second_local] == [first_local;second_local])
 
+let no_empty_return (fuel:nat{fuel > 0}) (after:CS.connection_state)
+  : Lemma
+      (requires CS.ControlHandshaking? after.cs_model.model_control)
+      (ensures Workflow.replay_status fuel after [] == None)
+  =
+  match after.cs_model.model_control with
+  | CS.ControlHandshaking _ -> ()
+  | _ -> ()
+
 let extract identity secret traffic fuel last before after steps =
   let budget = if fuel < 2 then fuel else 2 in
   Prefix.cut_correct budget identity secret before after steps
     before.cs_wire_log.raw_sent before.cs_wire_log.raw_received;
   if fuel = 0 then ()
   else match steps with
-  | [] -> ()
+  | [] -> no_empty_return fuel after
   | first::rest ->
     let first_local = next identity secret first in
     Install.frame identity secret first_local;
@@ -83,7 +92,7 @@ let extract identity secret traffic fuel last before after steps =
     assert (Workflow.replay_status (fuel-1) after rest == Some last);
     if fuel = 1 then ()
     else match rest with
-    | [] -> ()
+    | [] -> no_empty_return (fuel-1) after
     | second::remaining ->
       let remaining_fuel : nat = fuel-2 in
       assert (budget == 2);
@@ -91,3 +100,19 @@ let extract identity secret traffic fuel last before after steps =
       assert (Workflow.replay_status remaining_fuel after remaining == Some last);
       pair_cut before first second remaining first_local second_local;
       Install.handshake_pair identity secret first_local second_local traffic
+
+let application identity secret traffic fuel last before after steps =
+  let budget = if fuel = 0 then 0 else 1 in
+  Prefix.cut_correct budget identity secret before after steps
+    before.cs_wire_log.raw_sent before.cs_wire_log.raw_received;
+  if fuel = 0 then ()
+  else match steps with
+  | [] -> no_empty_return fuel after
+  | first::rest ->
+    let local = next identity secret first in
+    assert (Prefix.cut 1 before steps ==
+      { Prefix.front=[first]; Prefix.local_steps=[local]; Prefix.remaining=rest;
+        Prefix.middle=first.after; Prefix.last=BL.LocalProcessed });
+    assert (Workflow.replay_status (fuel-1) after rest == Some last);
+    Install.application_write identity secret local traffic;
+    Install.frame identity secret local

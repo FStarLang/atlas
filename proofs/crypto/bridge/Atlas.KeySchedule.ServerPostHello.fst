@@ -12,6 +12,11 @@ module E = Atlas.KeySchedule.Encoding
 module D = SSProve.Distribution
 module L = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
+module Install = Atlas.KeySchedule.ServerKeyInstallation
+module Replay = Atlas.KeySchedule.ServerFlightReplay
+module Flight = Atlas.KeySchedule.ServerFlight
+module Write = Atlas.KeySchedule.WriteReplay
+module ID = FStar.IndefiniteDescription
 
 open FStar.Real
 
@@ -49,6 +54,14 @@ let actual chain identity secret signer hello alg traffic config fuel last befor
       (CS.traffic_record_epoch CS.TrafficHandshake) alg traffic config
       (fuel-2) last (protected_budget fuel) part.installations.middle after part.installations.remaining
       f write (index+2) initial in
+    if result.output.status = Write.Finished then (
+      let signature = ID.indefinite_description_ghost Flight.signature
+        (fun signature -> Replay.completed_state chain hello signature
+          (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic
+          part.installations.middle part.flight.middle) in
+      Install.completed_pending chain hello signature (CS.traffic_record_epoch CS.TrafficHandshake)
+        alg 0 traffic part.installations.middle part.flight.middle
+    );
     with_installations 2 result
   )
 

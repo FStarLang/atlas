@@ -89,7 +89,14 @@ val actual (chain:Flight.chain) (identity secret:B.bytes)
           part.flight.remaining == [] /\ last == Workflow.HandshakeStepFailed) /\
         (result.output.status == Write.FuelExhausted ==>
           part.flight.remaining == [] /\ last == Workflow.HandshakeExhausted) /\
-        (result.output.status == Write.Finished ==> fuel >= 7 /\ result.output.attempted == 7) /\
+        (result.output.status == Write.Finished ==>
+          fuel >= 7 /\ result.output.attempted == 7 /\
+          Install.application_pending part.flight.middle /\
+          part.flight.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
+            before.cs_model.model_handshake.hs_keys.ks_master_secret /\
+          HT.follows identity secret part.flight.middle after part.flight.remaining /\
+          HT.ordered part.flight.remaining /\
+          (if fuel >= 7 then Workflow.replay_status (fuel-7) after part.flight.remaining == Some last else False)) /\
         (fuel <= 2 ==> last == Workflow.HandshakeExhausted /\ part.flight.remaining == []) /\
         (exists sample.
           result == observed f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample /\

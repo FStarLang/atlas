@@ -1098,7 +1098,7 @@ exact server write material and initial sequence zero. The read-side install
 preserves that write state. `from_server_hello` derives the pending installation
 state from the actual classical selection/derivation/canonical-send producer
 chain. `uninstalled_at_client_hello` proves that the initial protected-flight
-metadata and handshake traffic slots are empty by induction over legal state
+metadata and both handshake/application traffic slots are empty by induction over legal state
 reachability; the actual sender retains this reachability from its owned driver
 state. The mixed journal retains that chain for completed and partial
 ServerHello writes. Hybrid sends instead retain their selected hybrid group,
@@ -1131,6 +1131,18 @@ execution's handshake traffic key. The successful signing witness comes from
 the same actual journal, not a caller-supplied flight. This receipt identifies
 the application-key derivation transcript without assuming that the later
 application installation or client Finished processing has occurred.
+It also preserves the derived master secret and proves that application
+installation is pending. The completed prefix retains the actual remaining
+mixed journal and its outer return equation at fuel minus seven.
+`ServerInstallationPrefix.application` consumes that continuation: with no
+fuel it returns the actual exhaustion; otherwise it recovers the priority-selected,
+successful server application-write installation. This silent step preserves
+the transcript, physical histories, and handshake read state, installs exactly
+the scheduled application material with write sequence zero, and leaves no
+local action available before receiving client Finished. Its remaining-journal
+equation accounts for the additional iteration. The application material is
+related to the current state-machine key schedule, not an independently
+assumed installation result.
 Its sampling law is
 normalized and refines the ideal conditional source without conditioning on
 success. This is still a post-ServerHello prefix controller, not the complete

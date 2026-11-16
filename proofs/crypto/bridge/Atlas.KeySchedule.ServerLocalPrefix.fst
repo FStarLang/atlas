@@ -167,6 +167,21 @@ let completed_budget (budget count:nat)
       (ensures budget == 5)
   = ()
 
+let completed_status (chain:Flight.chain) (hello:B.bytes) (signature:Flight.signature)
+  (epoch:Record.epoch) (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
+  (identity secret:B.bytes) (before after:CS.connection_state) (steps:list LT.step)
+  (fuel:nat) (last:Local.local_status)
+  : Lemma
+      (requires Replay.completed_state chain hello signature epoch alg 0 traffic before after /\
+        before.cs_model.model_config.config_server == Some config /\ config.server_certificate_chain == chain /\
+        Local.execution before after identity secret fuel last steps /\
+        last <> Local.LocalNotReady /\ LT.successful steps /\ LT.complete steps)
+      (ensures last == Local.LocalProcessed)
+  =
+  reveal_opaque (`%Replay.completed_state) Replay.completed_state;
+  assert (not (Local.certificate_guard_failed after));
+  assert (not (Local.unsupported after))
+
 let observed_prefix chain identity secret signer hello epoch alg traffic config fuel last budget before after steps
     f write index initial =
   execution chain identity secret signer hello epoch alg traffic config fuel last budget before after steps;
@@ -187,7 +202,14 @@ let observed_prefix chain identity secret signer hello epoch alg traffic config 
           Replay.completed_state chain hello signature epoch alg 0 traffic before part.middle))) in
   if result.output.status = Write.Finished then (
     assert (L.length part.local_steps == 5);
-    completed_budget budget (L.length part.local_steps)
+    completed_budget budget (L.length part.local_steps);
+    completed_budget (L.length part.front) (L.length part.local_steps);
+    let signature = ID.indefinite_description_ghost Flight.signature
+      (fun signature -> Replay.completed_state chain hello signature epoch alg 0 traffic before part.middle) in
+    completed_status chain hello signature epoch alg traffic config identity secret
+      before part.middle part.local_steps budget part.last;
+    cut_processed budget before steps;
+    replay_processed fuel after part.front part.remaining
   );
   Sampling.exhausted chain signer alg 0 f budget write index initial (E.from_bytes hello) (E.encode traffic) sample;
   if result.output.status = Write.NotReady || result.output.status = Write.FuelExhausted then (

@@ -16,6 +16,7 @@ module M = TLS13.Messages
 module Reach = TLS13.Spec.StateMachine.Reachability
 module Lemmas = TLS13.ConnectionState.Lemmas
 module RTC = FStar.ReflexiveTransitiveClosure
+module Replay = Atlas.KeySchedule.ServerFlightReplay
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -90,6 +91,16 @@ let handshake_pair identity secret first second traffic =
   frame identity secret second;
   handshake_read_frame identity secret second
 
+let application_write identity secret step traffic =
+  next_kind identity secret step;
+  succeeds identity secret step;
+  let install = recorded identity secret step in
+  assert (CS.traffic_install_matches_key_schedule_for_role CS.ServerEndpoint
+    step.before.cs_model.model_handshake install.install_payload)
+
+let completed_pending chain hello signature epoch alg sequence traffic before after =
+  reveal_opaque (`%Replay.completed_state) Replay.completed_state
+
 let selected_frame (before after:CS.connection_state) (payload:B.bytes)
   : Lemma
       (requires uninstalled before /\ BH.selection_from_payload_correct before after payload)
@@ -103,6 +114,7 @@ let derived_frame (before after:CS.connection_state) (shared:C.x25519_shared_sec
   : Lemma
       (requires uninstalled before /\ after == CM.derived_shared_secret_state before shared)
       (ensures uninstalled after /\ Some? after.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        Some? after.cs_model.model_handshake.hs_keys.ks_master_secret /\
         after.cs_model.model_config == before.cs_model.model_config)
   = ()
 
@@ -111,6 +123,7 @@ let sent_frame (before after:CS.connection_state) (payload:B.bytes)
       (requires uninstalled before /\
         before.cs_model.model_config.config_role == CS.ServerEndpoint /\
         Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_master_secret /\
         BH.server_hello_from_payload_correct before after payload)
       (ensures pending after /\ after.cs_model.model_config == before.cs_model.model_config)
   = ()

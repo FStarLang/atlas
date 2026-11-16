@@ -149,7 +149,11 @@ val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
           part.remaining == [] /\ last == Workflow.HandshakeStepFailed) /\
         (result.output.status == Write.FuelExhausted ==>
           budget < 5 /\ (budget == fuel ==> part.remaining == [] /\ last == Workflow.HandshakeExhausted)) /\
-        (result.output.status == Write.Finished ==> budget == 5 /\ L.length part.local_steps == 5) /\
+        (result.output.status == Write.Finished ==>
+          budget == 5 /\ L.length part.local_steps == 5 /\ L.length part.front == 5 /\
+          part.last == Local.LocalProcessed /\
+          HT.follows identity secret part.middle after part.remaining /\ HT.ordered part.remaining /\
+          Workflow.replay_status (fuel-budget) after part.remaining == Some last) /\
         (exists sample.
           Replay.prefix_inputs sample part.local_steps /\
           result == Sampling.observed f budget write index initial
