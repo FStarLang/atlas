@@ -963,9 +963,10 @@ fn can_receive_certificate
   returns ok: bool
   ensures connection_exactly c st0 **
           IM.is_valid_certificate_msg lcert cert **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsEncryptedExtensionsReceived /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_certificate == None /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_leaf_der == None /\
             (Sem.certificate_entries (Ghost.reveal cert)) <> [] /\
@@ -1004,9 +1005,10 @@ fn can_receive_certificate_verify
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsCertificateValidated /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == None /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input == None /\
             Some? st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer /\
@@ -1045,9 +1047,10 @@ fn can_receive_server_finished
   returns ok: bool
   ensures connection_exactly c st0 **
           IM.is_valid_finished lfin (Ghost.reveal fin) **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsCertificateVerifyVerified /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_server_finished == None /\
             Some?
               st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_handshake_traffic /\

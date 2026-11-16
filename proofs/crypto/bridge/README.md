@@ -1345,8 +1345,16 @@ It reports `None` exactly when no unprocessed plaintext remains. Otherwise,
 models both semantic handshake parsing and the actual 16640-byte suffix cap.
 This is not an incompleteness theorem: malformed or unsupported handshake
 prefixes can also take that existing return path. Successful prefix parsing
-leaves only `StepOk` or `IllegalTransition`; their legality distinction still
-needs a separate dispatch receipt.
+leaves only `StepOk` or `IllegalTransition`. `StepOk` is now equivalent to
+`Client.pending_dispatch_ready`: the actual internal dispatcher accepts only
+Certificate, CertificateVerify and Finished, subject to its exact role, stage,
+storage-presence, transcript-room and read-sequence gates. Finished reception
+also checks the MAC; rejection is retained, not inferred from a one-sided
+success contract. Successful dispatch retains the exact `Client.pending_step`,
+including the parsed message, consumed length, original plaintext buffer and
+offset, and its actual state transition. Other parsed handshake kinds remain
+rejected. This single-operation receipt does not yet retain the bounded drain
+loop's stopping reason or fuel exhaustion.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including

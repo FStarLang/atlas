@@ -31,6 +31,49 @@ let connection_exactly (c:client) (st:CS.connection_state) : slprop =
 let connection_released (c:client) (st:CS.connection_state) : slprop =
   CR.connection_released c st
 
+let protected_drain_ready
+  (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat) : prop =
+  let model = st.CS.cs_model in
+  let hs = model.CS.model_handshake in
+  model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  FStar.UInt64.fits (model.CS.model_record.CS.record_read.R.seq + 1) /\
+  CS.legal_event model (CS.ConnNetworkEvent {
+    TLS13.ConnectionLog.message_direction = TLS13.ConnectionLog.Received;
+    TLS13.ConnectionLog.message_value = M.TlsHandshake msg;
+  }) /\
+  (match msg with
+   | M.Certificate cert ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsEncryptedExtensionsReceived /\
+     hs.CS.hs_certificate == None /\
+     hs.CS.hs_buffers.CS.hb_certificate_leaf_der == None /\
+     Sem.certificate_entries cert <> [] /\
+     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
+   | M.CertificateVerify _ ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsCertificateValidated /\
+     hs.CS.hs_certificate_verify == None /\
+     hs.CS.hs_buffers.CS.hb_certificate_verify_input == None /\
+     Some? hs.CS.hs_validated_peer /\
+     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
+   | M.Finished _ ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified /\
+     hs.CS.hs_server_finished == None /\
+     Some? hs.CS.hs_keys.CS.ks_server_handshake_traffic /\
+     Some? hs.CS.hs_keys.CS.ks_master_secret /\
+     B.length hs.CS.hs_transcript + 36 <= Bounds.max_transcript_len
+   | _ -> False)
+
+let pending_step (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat)
+  : CS.protected_handshake_step =
+  let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in
+  {
+    CS.protected_handshake_message = msg;
+    CS.protected_handshake_fragment = buffer.CS.hb_encrypted_server_handshake_bytes;
+    CS.protected_handshake_offset = buffer.CS.hb_encrypted_server_handshake_parsed;
+    CS.protected_handshake_consumed = consumed;
+    CS.protected_handshake_head = false;
+    CS.protected_handshake_buffering = false;
+  }
+
 noextract
 let next_local_action_internal_input_ready
   (st:CS.connection_state)
@@ -502,7 +545,13 @@ let pending_prefix (st:CS.connection_state) : GTot (option (M.handshake_msg & na
     WS.parse_handshake (Seq.slice input offset (B.length input))
   else None
 
-let pending_input_result (st:CS.connection_state) (result:option CT.client_response) : prop =
+let pending_dispatch_ready (st:CS.connection_state) : prop =
+  match pending_prefix st with
+  | Some (msg, consumed) -> protected_drain_ready st msg consumed
+  | None -> False
+
+let pending_input_result
+  (st after:CS.connection_state) (result:option CT.client_response) : prop =
   let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in
   let offset = buffer.CS.hb_encrypted_server_handshake_parsed in
   let length = B.length buffer.CS.hb_encrypted_server_handshake_bytes in
@@ -511,6 +560,13 @@ let pending_input_result (st:CS.connection_state) (result:option CT.client_respo
   | Some response ->
     offset < length /\
     (response.CT.status == CT.NeedMoreInput <==> pending_prefix st == None) /\
+    (response.CT.status == CT.StepOk <==> pending_dispatch_ready st) /\
+    (response.CT.status == CT.StepOk ==>
+      (match pending_prefix st with
+       | Some (msg, consumed) ->
+         CT.protected_handshake_step_correct st after response
+           (pending_step st msg consumed) B.empty B.empty B.empty
+       | None -> False)) /\
     (response.CT.status == CT.NeedMoreInput \/
      response.CT.status == CT.IllegalTransition \/ response.CT.status == CT.StepOk)
 
@@ -528,7 +584,7 @@ fn process_pending_protected_handshake
           pure (
             CT.pending_protected_handshake_result_correct
               'st0 st1 result /\
-            pending_input_result 'st0 result /\
+            pending_input_result 'st0 st1 result /\
             CT.client_end_to_end_invariant st1)
 
 fn process_local_event_traced

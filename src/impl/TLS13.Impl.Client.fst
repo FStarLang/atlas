@@ -1000,6 +1000,7 @@ fn try_buffer_protected_handshake_record
 fn try_process_protected_handshake_drain
   (c:client)
   (parsed:L.tls_message)
+  (#msg:erased M.handshake_msg)
   (consumed:SZ.t)
   (offset:SZ.t)
   (parsed_total:SZ.t)
@@ -1008,22 +1009,21 @@ fn try_process_protected_handshake_drain
   (pending_fragment:array U8.t)
   (pending_fragment_len:SZ.t)
   requires CR.connection_exactly c 'st0 **
-           (exists* msg.
-             L.is_valid_tls_message parsed (M.TlsHandshake msg) **
-             pure (
-               CT.parsed_message_wire_success_for
-                 0x16uy
-                 (Ghost.reveal 'message_fragment_bytes)
-                 parsed
-                 (M.TlsHandshake msg) /\
-               SZ.v offset <
-                 B.length (Ghost.reveal 'pending_fragment_bytes) /\
-               WS.parse_handshake
-                 (Seq.slice
-                   (Ghost.reveal 'pending_fragment_bytes)
-                   (SZ.v offset)
-                   (B.length (Ghost.reveal 'pending_fragment_bytes))) ==
-                 Some (msg, SZ.v consumed))) **
+           L.is_valid_tls_message parsed (M.TlsHandshake msg) **
+           pure (
+             CT.parsed_message_wire_success_for
+               0x16uy
+               (Ghost.reveal 'message_fragment_bytes)
+               parsed
+               (M.TlsHandshake msg) /\
+             SZ.v offset <
+               B.length (Ghost.reveal 'pending_fragment_bytes) /\
+             WS.parse_handshake
+               (Seq.slice
+                 (Ghost.reveal 'pending_fragment_bytes)
+                 (SZ.v offset)
+                 (B.length (Ghost.reveal 'pending_fragment_bytes))) ==
+               Some (Ghost.reveal msg, SZ.v consumed)) **
            pts_to empty 'empty_bytes **
            pts_to message_fragment 'message_fragment_bytes **
            pts_to pending_fragment 'pending_fragment_bytes **
@@ -1045,8 +1045,8 @@ fn try_process_protected_handshake_drain
     (match handled with
      | None ->
        CR.connection_exactly c 'st0 **
-       (exists* msg.
-         L.is_valid_tls_message parsed (M.TlsHandshake msg)) **
+       L.is_valid_tls_message parsed (M.TlsHandshake msg) **
+       pure (~(protected_drain_ready 'st0 msg (SZ.v consumed))) **
        pts_to empty 'empty_bytes **
        pts_to message_fragment 'message_fragment_bytes **
        pts_to pending_fragment 'pending_fragment_bytes
@@ -1057,17 +1057,16 @@ fn try_process_protected_handshake_drain
          pts_to message_fragment 'message_fragment_bytes **
          pts_to pending_fragment 'pending_fragment_bytes **
          pure (
-           (exists step.
-             CT.protected_handshake_step_correct
-               'st0 st1 resp step B.empty B.empty B.empty) /\
+           protected_drain_ready 'st0 msg (SZ.v consumed) /\
+           CT.protected_handshake_step_correct
+             'st0 st1 resp (pending_step 'st0 msg (SZ.v consumed))
+             B.empty B.empty B.empty /\
            CT.client_end_to_end_invariant st1))
 {
   Trace.emit Trace.client_protected_drain
     (SZ.sizet_to_uint64 offset)
     (SZ.sizet_to_uint64 consumed)
     (SZ.sizet_to_uint64 pending_fragment_len);
-  with msg. assert (
-    L.is_valid_tls_message parsed (M.TlsHandshake msg));
   match parsed {
     L.LTlsHandshake lhs -> {
       unfold
@@ -1082,7 +1081,7 @@ fn try_process_protected_handshake_drain
               (L.LCertificate lcert)
               msg);
           with cert. _;
-          assert (pure (msg == M.Certificate cert));
+          assert (pure (Ghost.reveal msg == M.Certificate cert));
           assert (pure (CT.parsed_message_wire_success_for
             0x16uy
             (Ghost.reveal 'message_fragment_bytes)
@@ -1182,7 +1181,7 @@ fn try_process_protected_handshake_drain
               (L.LCertificateVerify lcv)
               msg);
           with cv. _;
-          assert (pure (msg == M.CertificateVerify cv));
+          assert (pure (Ghost.reveal msg == M.CertificateVerify cv));
           assert (pure (CT.parsed_message_wire_success_for
             0x16uy
             (Ghost.reveal 'message_fragment_bytes)
@@ -1283,7 +1282,7 @@ fn try_process_protected_handshake_drain
               (L.LFinished lfin)
               msg);
           with fin. _;
-          assert (pure (msg == M.Finished fin));
+          assert (pure (Ghost.reveal msg == M.Finished fin));
           assert (pure (CT.parsed_message_wire_success_for
             0x16uy
             (Ghost.reveal 'message_fragment_bytes)
@@ -1378,6 +1377,8 @@ fn try_process_protected_handshake_drain
           }
         }
         lhs_other -> {
+          unfold (L.is_valid_handshake_msg lhs_other msg);
+          fold (L.is_valid_handshake_msg lhs_other msg);
           fold
             (L.is_valid_tls_message
               (L.LTlsHandshake lhs_other)
@@ -1393,18 +1394,7 @@ fn try_process_protected_handshake_drain
       }
     }
     parsed_other -> {
-      with returned_msg. assert (
-        L.is_valid_tls_message
-          parsed_other
-          (M.TlsHandshake returned_msg));
-      rewrite
-        (L.is_valid_tls_message
-          parsed_other
-          (M.TlsHandshake returned_msg))
-        as
-        (L.is_valid_tls_message
-          parsed
-          (M.TlsHandshake returned_msg));
+      assert (pure False);
       None #CT.client_response
     }
   }
@@ -2999,7 +2989,7 @@ fn process_pending_protected_handshake
           pure (
             CT.pending_protected_handshake_result_correct
               'st0 st1 result /\
-            pending_input_result 'st0 result /\
+            pending_input_result 'st0 st1 result /\
             CT.client_end_to_end_invariant st1)
 {
   let pending = CQ.copy_pending_protected_handshake c;
@@ -3068,6 +3058,7 @@ fn process_pending_protected_handshake
             try_process_protected_handshake_drain
               c
               parsed_prefix.L.parsed_handshake_message
+              #msg
               parsed_prefix.L.parsed_handshake_consumed
               snapshot.CR.pending_protected_parsed
               parsed_total
@@ -3079,10 +3070,6 @@ fn process_pending_protected_handshake
               snapshot.CR.pending_protected_fragment_len;
           match handled {
             None -> {
-              with returned_msg. assert (
-                L.is_valid_tls_message
-                  parsed_prefix.L.parsed_handshake_message
-                  (M.TlsHandshake returned_msg));
               L.free_tls_message
                 parsed_prefix.L.parsed_handshake_message;
               V.to_vec_pts_to
