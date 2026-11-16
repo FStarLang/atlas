@@ -16,6 +16,7 @@ module M = TLS13.Messages
 module CL = TLS13.ConnectionLog
 module Finished = Atlas.KeySchedule.FinishedTransition
 module T = TLS13.Types
+module G = TLS13.Wire.Generated.Finished
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -149,3 +150,16 @@ val accepted_read (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_
            part.remaining == [] /\ after == part.network.after /\
            last == (if fuel = 0 then Workflow.HandshakeExhausted
              else if M.TlsAlert? message then Workflow.HandshakeStepFailed else Workflow.HandshakeOk))))
+
+val completed (identity secret:B.bytes) (fuel:nat)
+  (before after:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  : Ghost G.finished
+      (requires waiting before /\ HT.follows identity secret before after steps /\
+        HT.ordered steps /\ HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some Workflow.HandshakeOk)
+      (ensures (fun fin ->
+        Finished.client_received before after fin /\
+        HT.draws steps == [] /\
+        after.cs_wire_log.raw_sent == before.cs_wire_log.raw_sent /\
+        2 <= L.length steps /\ L.length steps + 2 <= 2 * fuel))
+      (decreases fuel)

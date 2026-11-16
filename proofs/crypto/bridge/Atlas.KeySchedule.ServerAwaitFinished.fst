@@ -18,6 +18,7 @@ module M = TLS13.Messages
 module CL = TLS13.ConnectionLog
 module CT = TLS13.Impl.Client.Types
 module Finished = Atlas.KeySchedule.FinishedTransition
+module L = FStar.List.Tot
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -133,3 +134,29 @@ let accepted_read identity secret fuel last before after part =
        message
      | _ -> false_elim ())
   | _ -> false_elim ()
+
+let rec completed identity secret fuel before after steps received =
+  let part = extract identity secret fuel Workflow.HandshakeOk before after steps received in
+  match part with
+  | None -> false_elim ()
+  | Some part ->
+    match part.network.action with
+    | HT.Network _ _ _ _ result ->
+      (match result.BN.completed_drive_outcome with
+       | BS.DriveYield _ _ _ _ ->
+         assert (L.length ([] <: list HT.step) == 0);
+         assert (HT.draws [] == []);
+         assert (HT.draws steps == HT.draws part.remaining);
+         assert (L.length steps == 2 + L.length part.remaining);
+         assert (fuel >= 2);
+         let message = accepted_read identity secret (fuel-1) Workflow.HandshakeOk before after part in
+         (match message with
+          | M.TlsChangeCipherSpec ->
+            completed identity secret (fuel-1) part.network.after after part.remaining
+              (BS.received_after received (Ghost.reveal result.completed_drive_read_chunks))
+          | M.TlsHandshake (M.Finished fin) ->
+            assert (L.length steps == 2);
+            fin
+          | _ -> false_elim ())
+       | _ -> false_elim ())
+    | _ -> false_elim ()

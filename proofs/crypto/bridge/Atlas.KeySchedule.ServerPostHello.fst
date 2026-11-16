@@ -19,6 +19,7 @@ module Write = Atlas.KeySchedule.WriteReplay
 module ID = FStar.IndefiniteDescription
 module K = TLS13.Keys
 module C = TLS13.Crypto.Spec
+module Await = Atlas.KeySchedule.ServerAwaitFinished
 
 open FStar.Real
 
@@ -145,3 +146,36 @@ let application_reads fuel before steps received =
   Prefix.cut_reads (if fuel < 2 then fuel else 2) before steps received;
   Prefix.cut_reads (protected_budget fuel) part.installations.middle part.installations.remaining received;
   Prefix.cut_reads (if fuel <= 7 then 0 else 1) part.flight.middle part.flight.remaining received
+
+let application_partition (identity secret:B.bytes) (fuel:nat)
+  (before after:CS.connection_state) (steps:list HT.step)
+  : Lemma
+      (requires HT.follows identity secret before after steps /\ HT.ordered steps)
+      (ensures steps == L.append (application_front fuel before steps)
+        (application_cut fuel before steps).remaining)
+  =
+  let part = cut fuel before steps in
+  let app = application_cut fuel before steps in
+  Prefix.cut_correct (if fuel < 2 then fuel else 2) identity secret before after steps B.empty B.empty;
+  Prefix.cut_correct (protected_budget fuel) identity secret part.installations.middle after
+    part.installations.remaining B.empty B.empty;
+  Prefix.cut_correct (if fuel <= 7 then 0 else 1) identity secret part.flight.middle after
+    part.flight.remaining B.empty B.empty;
+  LP.append_assoc part.installations.front part.flight.front (L.append app.front app.remaining);
+  LP.append_assoc (front part) app.front app.remaining
+
+let completed chain identity secret signer hello alg traffic config fuel before after steps received
+    f write index initial =
+  let result = actual_application chain identity secret signer hello alg traffic config
+    fuel Workflow.HandshakeOk before after steps f write index initial in
+  match result.output.status with
+  | Write.Finished ->
+    let app = application_cut fuel before steps in
+    application_reads fuel before steps received;
+    let fin = Await.completed identity secret (fuel-8) app.middle after app.remaining received in
+    assert (fuel >= 10);
+    application_partition identity secret fuel before after steps;
+    draws_append (application_front fuel before steps) app.remaining;
+    LP.append_l_nil (HT.draws (application_front fuel before steps));
+    result, fin
+  | _ -> false_elim ()

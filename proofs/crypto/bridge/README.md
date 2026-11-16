@@ -1200,6 +1200,15 @@ TLS model), or an alert (failed model). Other messages are ruled out by the
 actual legal transition. Finished and alert cases have no remaining workflow
 actions, with the exact fuel-dependent outer return; ChangeCipherSpec preserves
 the waiting state. The consumed-prefix and protected-decoding evidence is kept.
+`ServerAwaitFinished.completed` extends this through any bounded sequence of
+compatibility CCS records. `ServerPostHello.completed` composes it with the
+actual eight-action prefix: a successful outer return yields a checked client
+Finished and both exact sequence-zero application record states, derived from
+the preserved master and the execution's transcript through server Finished.
+The entire continuation's entropy is exactly the prefix's signing entropy.
+Success requires at least ten outer iterations (eight local actions, one
+Finished receive, and positive remaining fuel to observe application mode).
+This is a conditional functional theorem, not a completed cryptographic bound.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

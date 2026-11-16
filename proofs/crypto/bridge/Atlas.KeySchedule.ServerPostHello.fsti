@@ -21,6 +21,8 @@ module K = TLS13.Keys
 module Records = Atlas.KeySchedule.Records
 module Schedule = TLS13.Impl.Server.Schedule
 module Await = Atlas.KeySchedule.ServerAwaitFinished
+module Finished = Atlas.KeySchedule.FinishedTransition
+module G = TLS13.Wire.Generated.Finished
 
 open FStar.Real
 
@@ -189,6 +191,10 @@ val actual_application (chain:Flight.chain) (identity secret:B.bytes)
         (result.output.status == Write.Finished ==>
           fuel >= 8 /\ result.output.attempted == 8 /\
           Await.waiting app.middle /\ Install.handshake_reader before app.middle /\
+          app.middle.cs_model.model_config == before.cs_model.model_config /\
+          CS.negotiated_aead_alg app.middle.cs_model.model_handshake == alg /\
+          app.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
+            before.cs_model.model_handshake.hs_keys.ks_master_secret /\
           not (Schedule.local_available app.middle) /\
           app.middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent /\
           app.middle.cs_model.model_handshake.hs_transcript == part.flight.middle.cs_model.model_handshake.hs_transcript /\
@@ -225,3 +231,47 @@ val application_reads (fuel:nat) (before:CS.connection_state) (steps:list HT.ste
   : Lemma
       (requires HT.reads_from received steps)
       (ensures HT.reads_from received (application_cut fuel before steps).remaining)
+
+val completed (chain:Flight.chain) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
+  (fuel:nat) (before after:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  (f:Sampling.family{Sampling.realizes chain signer alg 0 f})
+  (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
+  : Ghost (Sampling.outcome & G.finished)
+      (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        Install.pending before /\
+        before.cs_model.model_config.config_server == Some config /\ config.server_certificate_chain == chain /\
+        before.cs_model.model_handshake.hs_transcript == hello /\
+        CS.negotiated_aead_alg before.cs_model.model_handshake == alg /\
+        CS.expected_traffic_secret_for_role CS.ServerEndpoint before.cs_model.model_handshake
+          CS.TrafficHandshake CS.TrafficWrite == Some traffic /\
+        HT.follows identity secret before after steps /\ HT.ordered steps /\
+        HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some Workflow.HandshakeOk /\
+        E.to_bytes initial == before.cs_wire_log.raw_sent /\
+        Write.server_policy write (index+2) initial (cut fuel before steps).flight.local_steps)
+      (ensures (fun receipt ->
+        let result, fin = receipt in
+        let app = application_cut fuel before steps in
+        fuel >= 10 /\ result.output.status == Write.Finished /\ result.output.attempted == 8 /\
+        result.draws == HT.draws steps /\ HT.draws app.remaining == [] /\
+        E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) (application_front fuel before steps) /\
+        Install.handshake_reader before app.middle /\
+        Finished.client_received app.middle after fin /\
+        after.cs_model.model_config == before.cs_model.model_config /\
+        after.cs_wire_log.raw_sent == app.middle.cs_wire_log.raw_sent /\
+        (let master = Some?.v before.cs_model.model_handshake.hs_keys.ks_master_secret in
+         let transcript = app.middle.cs_model.model_handshake.hs_transcript in
+         let client = K.client_application_traffic_secret master (C.sha256 transcript) in
+         let server = K.server_application_traffic_secret master (C.sha256 transcript) in
+         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+           Some (CS.traffic_key_material_for_secret alg client) /\
+         after.cs_model.model_handshake.hs_keys.ks_server_application_traffic ==
+           Some (CS.traffic_key_material_for_secret alg server) /\
+         after.cs_model.model_record.record_read ==
+           Records.traffic_state (CS.traffic_record_epoch CS.TrafficApplication) alg 0 client /\
+         after.cs_model.model_record.record_write ==
+           Records.traffic_state (CS.traffic_record_epoch CS.TrafficApplication) alg 0 server) /\
+        (exists sample.
+          result == observed_application f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample)))

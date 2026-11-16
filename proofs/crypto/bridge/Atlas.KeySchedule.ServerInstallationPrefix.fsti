@@ -89,6 +89,7 @@ val application (identity secret:B.bytes) (traffic:C.secret)
          HT.received before.cs_wire_log.raw_received part.front == before.cs_wire_log.raw_received /\
          part.middle.cs_model.model_config == before.cs_model.model_config /\
          part.middle.cs_model.model_control == before.cs_model.model_control /\
+         part.middle.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
          part.middle.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
          part.middle.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
          Workflow.replay_status (fuel-budget) after part.remaining == Some last /\
