@@ -130,5 +130,9 @@ val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
         E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) part.front /\
         result.output.attempted == L.length part.local_steps /\
         result.draws == HT.draws part.front /\
-        (exists sample. result == Sampling.observed f budget write index initial
-          (E.from_bytes hello) (E.encode traffic) sample)))
+        (exists sample.
+          Replay.prefix_inputs sample part.local_steps /\
+          result == Sampling.observed f budget write index initial
+            (E.from_bytes hello) (E.encode traffic) sample /\
+          result.output.status == Replay.prefix_status budget
+            (L.length (Replay.commands chain signer 4096 sample alg 0 hello traffic)) part.local_steps)))

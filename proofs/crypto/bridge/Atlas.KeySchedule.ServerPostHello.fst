@@ -1,0 +1,76 @@
+module Atlas.KeySchedule.ServerPostHello
+
+module B = TLS13.Bytes
+module CS = TLS13.Spec.StateMachine
+module HT = TLS13.Impl.Server.HandshakeTrace
+module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
+module Prefix = Atlas.KeySchedule.ServerLocalPrefix
+module InstallPrefix = Atlas.KeySchedule.ServerInstallationPrefix
+module Sampling = Atlas.KeySchedule.ServerFlightSampling
+module Random = Atlas.KeySchedule.RandomTrace
+module E = Atlas.KeySchedule.Encoding
+module D = SSProve.Distribution
+module L = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
+
+open FStar.Real
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let zero_fuel (after:CS.connection_state) (steps:list HT.step) (last:Workflow.handshake_status)
+  : Lemma
+      (requires Workflow.replay_status 0 after steps == Some last)
+      (ensures steps == [] /\ last == Workflow.HandshakeExhausted)
+  = match steps with | [] -> () | _ -> ()
+
+let rec draws_append (left right:list HT.step)
+  : Lemma (HT.draws (L.append left right) == L.append (HT.draws left) (HT.draws right))
+      (decreases left)
+  =
+  match left with
+  | [] -> ()
+  | step::rest ->
+    draws_append rest right;
+    LP.append_assoc (HT.step_draws step.action) (HT.draws rest) (HT.draws right)
+
+let actual chain identity secret signer hello alg traffic config fuel last before after steps
+    f write index initial =
+  InstallPrefix.extract identity secret traffic fuel last before after steps;
+  let part = cut fuel before steps in
+  HT.sent_append (E.to_bytes initial) part.installations.front part.flight.front;
+  draws_append part.installations.front part.flight.front;
+  if fuel <= 2 then (
+    zero_fuel after part.installations.remaining last;
+    stopped fuel initial
+  ) else (
+    assert (Prefix.entry chain hello (CS.traffic_record_epoch CS.TrafficHandshake) alg traffic config
+      part.installations.middle);
+    let result = Prefix.observed_prefix chain identity secret signer hello
+      (CS.traffic_record_epoch CS.TrafficHandshake) alg traffic config
+      (fuel-2) last (protected_budget fuel) part.installations.middle after part.installations.remaining
+      f write (index+2) initial in
+    with_installations 2 result
+  )
+
+let run_refines rng policy history f fuel write index initial hello traffic =
+  if fuel > 2 then (
+    Sampling.run_refines rng policy history f (protected_budget fuel) write (index+2) initial hello traffic;
+    let actual = Sampling.run rng history f (protected_budget fuel) write (index+2) initial hello traffic in
+    let ideal = Sampling.run (Random.ideal_source policy) history f (protected_budget fuel)
+      write (index+2) initial hello traffic in
+    let law (test:Sampling.outcome -> Tot real)
+      : Lemma (D.expect (run rng history f fuel write index initial hello traffic) test ==
+          D.expect (run (Random.ideal_source policy) history f fuel write index initial hello traffic) test) =
+      let observe (result:Sampling.outcome) : Tot real = test (with_installations 2 result) in
+      D.expect_map_as actual (with_installations 2) test observe;
+      D.expect_map_as ideal (with_installations 2) test observe in
+    FStar.Classical.forall_intro law
+  )
+
+let run_normalized rng policy history f fuel write index initial hello traffic =
+  if fuel > 2 then (
+    Sampling.run_normalized rng policy history f (protected_budget fuel) write (index+2) initial hello traffic;
+    D.expect_map_as
+      (Sampling.run rng history f (protected_budget fuel) write (index+2) initial hello traffic)
+      (with_installations 2) (fun _ -> 1.0R) (fun _ -> 1.0R)
+  )
