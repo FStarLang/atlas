@@ -65,6 +65,16 @@ let rec checked_finished fuel ready write index initial commands =
         checked_finished (fuel-1) ready write (index+1) (extend initial observed.R.sent) tail
     )
 
+let rec checked_exhausted fuel ready write index initial commands =
+  match commands with
+  | [] -> ()
+  | command::tail ->
+    if fuel > 0 && ready index then (
+      let observed = R.observe_write command.wire (write index initial command.wire) in
+      if observed.R.complete && command.successful then
+        checked_exhausted (fuel-1) ready write (index+1) (extend initial observed.R.sent) tail
+    )
+
 let rec checked_gates fuel left right write index initial commands =
   match commands with
   | [] -> ()

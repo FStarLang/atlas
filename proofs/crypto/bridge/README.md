@@ -1119,7 +1119,12 @@ action, advances the public action index accordingly, and returns exhaustion
 without sampling when at most two iterations remain. The actual mixed journal
 gives exactly its transmitted prefix, local action count and entropy trace,
 including failed signing and partial writes. The recovered signing witness now
-also retains the local replay's terminal-status equation. Its sampling law is
+also retains the local replay's terminal-status equation. Every stopped public
+outcome matches the actual outer handshake return: transport failure, protocol
+failure, or fuel exhaustion, with no remaining mixed entries. A public
+`NotReady` outcome is impossible under the supported profile; a `Finished`
+outcome completes only this prefix and leaves the later handshake to continue.
+Its sampling law is
 normalized and refines the ideal conditional source without conditioning on
 success. This is still a post-ServerHello prefix controller, not the complete
 endpoint/controller correspondence or its joint DH/auxiliary-entropy law.

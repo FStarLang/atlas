@@ -133,6 +133,12 @@ val checked_finished (fuel:nat) (ready:gate) (write:writer) (index:nat)
       (run_checked fuel ready write index initial commands).attempted == L.length commands)
       (decreases commands)
 
+val checked_exhausted (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command)
+  : Lemma ((run_checked fuel ready write index initial commands).status == FuelExhausted ==>
+      fuel < L.length commands /\ (run_checked fuel ready write index initial commands).attempted == fuel)
+      (decreases fuel)
+
 val checked_gates (fuel:nat) (left right:gate) (write:writer) (index:nat)
   (initial:TLS.Types.bytes) (commands:list command)
   : Lemma

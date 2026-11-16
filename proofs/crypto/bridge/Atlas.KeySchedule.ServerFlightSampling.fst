@@ -119,6 +119,14 @@ let prepared chain signer alg sequence f fuel write index initial hello traffic 
     | _::_ -> ()
   )
 
+let exhausted chain signer alg sequence f fuel write index initial hello traffic sample =
+  Write.checked_exhausted fuel (Replay.ready_at (f sample).gates hello index)
+    write index initial ((f sample).packets hello traffic);
+  prepared chain signer alg sequence f fuel write index initial hello traffic sample;
+  match prepare f fuel write index initial hello traffic with
+  | Stopped _ -> ()
+  | Signing _ -> ()
+
 let journal chain identity secret signer hello sample epoch alg sequence traffic
     config before after steps f fuel last write index initial =
   Replay.checked_prefix_journal chain identity secret signer hello sample epoch alg sequence traffic

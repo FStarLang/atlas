@@ -82,6 +82,13 @@ val actual (chain:Flight.chain) (identity secret:B.bytes)
         E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) (front part) /\
         result.output.attempted == L.length part.installations.local_steps + L.length part.flight.local_steps /\
         result.draws == HT.draws (front part) /\
+        result.output.status <> Write.NotReady /\
+        (result.output.status == Write.TransportFailed ==>
+          part.flight.remaining == [] /\ last == Workflow.HandshakeTransportFailed) /\
+        (result.output.status == Write.ProtocolFailed ==>
+          part.flight.remaining == [] /\ last == Workflow.HandshakeStepFailed) /\
+        (result.output.status == Write.FuelExhausted ==>
+          part.flight.remaining == [] /\ last == Workflow.HandshakeExhausted) /\
         (fuel <= 2 ==> last == Workflow.HandshakeExhausted /\ part.flight.remaining == []) /\
         (exists sample.
           result == observed f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample /\

@@ -111,6 +111,18 @@ val execution (chain:Flight.chain) (identity secret:B.bytes)
          part.last <> Local.LocalNotReady /\
          Local.execution before part.middle identity secret budget part.last part.local_steps))
 
+val terminal (fuel:nat) (budget:nat{budget <= fuel}) (last:Workflow.handshake_status)
+  (before after:CS.connection_state) (steps:list HT.step)
+  : Lemma
+      (requires HT.ordered steps /\ Workflow.replay_status fuel after steps == Some last)
+      (ensures
+        (let part = cut budget before steps in
+         part.last <> Local.LocalProcessed /\ part.last <> Local.LocalNotReady ==>
+           part.remaining == [] /\
+           last == (if part.last == Local.LocalTransportFailed
+             then Workflow.HandshakeTransportFailed else Workflow.HandshakeStepFailed)))
+      (decreases budget)
+
 val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
   (signer:Signing.functions{Signing.realizes identity secret signer})
   (hello:B.bytes{B.length hello <= 16762}) (epoch:Record.epoch)
@@ -130,6 +142,13 @@ val observed_prefix (chain:Flight.chain) (identity secret:B.bytes)
         E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) part.front /\
         result.output.attempted == L.length part.local_steps /\
         result.draws == HT.draws part.front /\
+        result.output.status <> Write.NotReady /\
+        (result.output.status == Write.TransportFailed ==>
+          part.remaining == [] /\ last == Workflow.HandshakeTransportFailed) /\
+        (result.output.status == Write.ProtocolFailed ==>
+          part.remaining == [] /\ last == Workflow.HandshakeStepFailed) /\
+        (result.output.status == Write.FuelExhausted ==>
+          budget < 5 /\ (budget == fuel ==> part.remaining == [] /\ last == Workflow.HandshakeExhausted)) /\
         (exists sample.
           Replay.prefix_inputs sample part.local_steps /\
           result == Sampling.observed f budget write index initial

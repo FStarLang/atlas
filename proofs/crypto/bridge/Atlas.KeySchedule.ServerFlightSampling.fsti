@@ -106,6 +106,15 @@ val prepared (chain:Flight.chain) (signer:Signing.functions) (alg:C.aead_alg) (s
            (signed f fuel write index hello traffic first sample).output == expected /\
            3 <= expected.attempted))
 
+val exhausted (chain:Flight.chain) (signer:Signing.functions) (alg:C.aead_alg) (sequence:nat)
+  (f:family{realizes chain signer alg sequence f})
+  (fuel:nat) (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
+  (hello:TLS.Types.bytes{L.length hello <= 16762}) (traffic:SSProve.Word.word 256)
+  (sample:option Signing.nonce)
+  : Lemma
+      ((observed f fuel write index initial hello traffic sample).output.status == Write.FuelExhausted ==>
+        fuel < 5 /\ (observed f fuel write index initial hello traffic sample).output.attempted == fuel)
+
 val journal (chain:Flight.chain) (identity secret:B.bytes)
   (signer:Signing.functions{Signing.realizes identity secret signer})
   (hello:B.bytes{B.length hello <= 16762}) (sample:option Signing.nonce) (epoch:Record.epoch)
