@@ -222,6 +222,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.WriteReplay` | A bounded public write controller checks readiness before each action and distinguishes completion, exhausted fuel, non-readiness, partial writes, and protocol failure. Local receipts imply exact server-journal bytes, action count, and terminal status. |
 | `Atlas.KeySchedule.ServerFlightReplay` | Constructs the server's protected EE/Certificate/sign/CV/Finished command sequence from public hellos, a separate signing sample, and the current traffic output. Every replacement key gets its own Finished and record encryption; replay attempts at most five local actions. |
 | `Atlas.KeySchedule.ServerFlightSampling` | Delays the signing RNG call until the two unsigned sends complete with fuel remaining. Proves exact flight output and entropy-journal correspondence, and normalized conditional sampling under the explicit per-call law. |
+| `Atlas.KeySchedule.ServerLocalPrefix` | Extracts contiguous local actions from the actual mixed server journal, preserving physical output and entropy. Supported-profile readiness excludes an intervening network/refresh action before a successful incomplete protected flight. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1048,6 +1049,19 @@ sign again. `ServerFlightSampling.recorded_journal` uses that witness to
 construct a staged observation with the actual bytes, count, and entropy suffix,
 without a supplied nonce or `prefix_inputs` premise. This is a pathwise receipt,
 not a proof that the recovered sample has an independent distribution.
+The actual `BufferedWorkflow` uses one local action per outer iteration.
+Its mixed journal now retains the negative input readiness decision before
+network processing and the ClientHello-received control state before refresh.
+`ServerLocalPrefix.cut_correct` extracts a contiguous local prefix with exact
+physical sent-history and entropy equality, unchanged received history, and a
+linked remaining journal. `ServerFlightReplay.prefix_available` derives positive
+readiness from the supported chain/hello bounds and initial record sequence zero.
+Consequently, `ServerLocalPrefix.maximal` excludes a non-local next entry when a
+successful incomplete flight stops before its slice budget.
+`observed_prefix` composes the extracted journal with delayed signing replay
+without supplying a signing nonce. Its replay budget is the extracted outer
+prefix length, not a claim about the caller's original fuel. Exact whole-loop
+fuel/return classification and the joint endpoint probability law remain open.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

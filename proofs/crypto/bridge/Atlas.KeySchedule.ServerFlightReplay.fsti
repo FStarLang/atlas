@@ -414,6 +414,24 @@ val flight_prefix_readiness (chain:F.chain) (identity secret:B.bytes)
             ready_at gates (E.from_bytes hello) base (base + L.length steps)) /\
           not (Local.certificate_guard_failed after) /\ not (Local.unsupported after)))
 
+val prefix_available (chain:F.chain) (identity secret:B.bytes)
+  (signer:S.functions{S.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (epoch:Record.epoch)
+  (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
+  (before after:CS.connection_state) (steps:list LT.step)
+  : Lemma
+      (requires C.credential_signature_scheme identity == T.Ecdsa_secp256r1_sha256 /\
+        LT.follows identity secret before after steps /\ LT.ordered steps /\
+        L.length steps < 5 /\ LT.successful steps /\ at_phase 0 before /\
+        before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == chain /\
+        before.cs_model.model_record.record_write == Records.traffic_state epoch alg 0 traffic /\
+        before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+          Some (CS.traffic_key_material_for_secret alg traffic) /\
+        before.cs_model.model_handshake.hs_transcript == hello)
+      (ensures at_phase (L.length steps) after /\ Schedule.flight_available after /\
+        not (Local.certificate_guard_failed after) /\ not (Local.unsupported after))
+
 val prefix_journal (chain:F.chain) (identity secret:B.bytes)
   (signer:S.functions{S.realizes identity secret signer})
   (hello:B.bytes{B.length hello <= 16762}) (sample:option S.nonce) (epoch:Record.epoch)

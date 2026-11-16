@@ -26,12 +26,15 @@ open FStar.Real
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
-let length certificate_chain bytes =
+let unsigned_length certificate_chain =
   R.lemma_serialize_handshake_encrypted_extensions [];
   G.handshake_bytesize_eq (G.Body_encrypted_extensions []);
   EE.encryptedExtensions_bytesize_eqn [];
   EE.encryptedExtensions_list_bytesize_nil;
-  Send.lemma_mk_cert_witness_bytesize certificate_chain;
+  Send.lemma_mk_cert_witness_bytesize certificate_chain
+
+let length certificate_chain bytes =
+  unsigned_length certificate_chain;
   Send.lemma_serialize_handshake_certificate_verify_len (certificate_verify bytes)
 
 let concrete certificate_chain signer capacity sample =

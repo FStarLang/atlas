@@ -88,6 +88,10 @@ let run (rng:Random.source) (history:RT.trace) (capacity:nat)
   if capacity < 72 then D.Return None
   else D.map (sample_result f hello) (rng history 32)
 
+val unsigned_length (certificate_chain:chain)
+  : Lemma (B.length (unsigned certificate_chain) == 19 + B.length certificate_chain /\
+      B.length (W.serialize_handshake (M.EncryptedExtensions [])) == 6)
+
 val length (certificate_chain:chain) (bytes:signature)
   : Lemma (B.length (suffix certificate_chain bytes) ==
     27 + B.length certificate_chain + B.length bytes)

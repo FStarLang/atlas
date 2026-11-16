@@ -665,6 +665,31 @@ let flight_prefix_readiness chain identity secret signer hello sample epoch alg 
   );
   E.bytes_inverse hello
 
+private let bounded_readiness (chain:F.chain) (signer:S.functions) (sample:option S.nonce)
+  (hello:B.bytes{B.length hello <= 16762}) (position:phase)
+  : Lemma
+      (requires position >= 3 ==> Some? (F.signing_result chain signer 4096 sample hello))
+      (ensures readiness chain signer sample 0 hello position)
+=
+  F.unsigned_length chain;
+  match position with
+  | 0 -> ()
+  | 1 -> ()
+  | 2 -> ()
+  | _ ->
+    match F.signing_result chain signer 4096 sample hello with
+    | None -> ()
+    | Some signature -> F.length chain signature
+
+let prefix_available chain identity secret signer hello epoch alg traffic config before after steps =
+  let sample = recorded_sample 0 identity secret before after steps in
+  let gates = concrete_readiness chain signer sample 0 in
+  prefix_gates chain identity secret signer sample epoch alg 0 traffic hello config
+    0 before after steps gates 0;
+  bounded_readiness chain signer sample hello (L.length steps);
+  phase_readiness chain signer sample epoch alg 0 traffic hello config (L.length steps) after;
+  phase_supported (L.length steps) after
+
 let prefix_journal chain identity secret signer hello sample epoch alg sequence traffic
     config before after steps f fuel write index initial =
   flight_prefix_packets chain identity secret signer hello sample epoch alg sequence traffic

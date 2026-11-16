@@ -14,6 +14,7 @@ module CPI = Common.ProtocolImplementation
 module Sig = TLS13.Impl.Server.SignaturePreservation
 module SZ = FStar.SizeT
 module L = FStar.List.Tot
+module Schedule = TLS13.Impl.Server.Schedule
 
 noeq type action =
   | StartServer
@@ -39,14 +40,19 @@ let valid (identity secret:B.bytes) (s:step) : prop =
   | StartServer -> CM.can_start_server s.before /\ s.after == CM.started_server_state s.before
   | Local status steps ->
     BL.execution s.before s.after identity secret 1 status steps /\
+    (status == BL.LocalNotReady ==> not (Schedule.flight_available s.before)) /\
     selection_same s.before s.after
   | Flight status material output ->
+    s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
     BH.flight_output_correct s.before s.after status output /\
     BH.selection_payload_transition s.before s.after material /\ Sig.same s.before s.after
   | Network old_network network old_application application result ->
+    not (Schedule.flight_available s.before) /\
     BN.completed_drive_correct s.before s.after old_network network old_application application result /\
     selection_same s.before s.after /\ Sig.same s.before s.after
-  | StoppedRefresh event -> s.before == s.after /\ event.RT.width == 128
+  | StoppedRefresh event ->
+    s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+    s.before == s.after /\ event.RT.width == 128
 
 let step_draws (a:action) : RT.trace =
   match a with

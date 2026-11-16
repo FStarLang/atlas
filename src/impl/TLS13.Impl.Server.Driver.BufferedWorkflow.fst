@@ -216,7 +216,8 @@ ghost fn summarize_local
   (local:BL.local_status)
   requires BL.current_execution_indexed d 'model 'received 'committed log 'history before after 'certificate_chain 'identity 'secret
     'buffered 'buffered_len 1 local **
-    pure (HT.selection_same before after)
+    pure (HT.selection_same before after /\
+      (local == BL.LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available before)))
   ensures local_source d 'received log 'identity 'secret 'history before after local 'certificate_chain 'buffered 'buffered_len
 {
   unfold (BL.current_execution_indexed d 'model 'received 'committed log 'history before after 'certificate_chain 'identity 'secret
@@ -319,6 +320,7 @@ ghost fn record_flight
   (flight:BH.server_flight_result)
   requires BH.current_flight_indexed d 'model 'received 'committed before after 'certificate_chain identity 'buffered 'buffered_len flight **
     pure (BH.selection_payload_transition before after material /\ Sig.same before after /\
+      before.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
       event == { RT.width = 128; RT.value = Some material })
   ensures HC.io_outputs d 'received before after 'certificate_chain identity secret 'buffered 'buffered_len 1
     (flight = BH.ServerFlightTransportFailed) (flight = BH.ServerFlightOk)

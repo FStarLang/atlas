@@ -123,6 +123,17 @@ ghost fn observe_execution
     Interrupted.after_write (last <> LocalTransportFailed)
       d 'after 'certificate_chain 'identity 'buffered 'buffered_len
 
+val append_execution (before middle after:CS.connection_state) (identity secret:B.bytes)
+  (fuel1 fuel2:nat) (last:local_status) (left right:list LT.step)
+  : Lemma
+      (requires execution before middle identity secret fuel1 LocalProcessed left /\
+        execution middle after identity secret fuel2 last right)
+      (ensures execution before after identity secret (fuel1 + fuel2) last
+        (List.append left right) /\
+        LT.draws (List.append left right) == List.append (LT.draws left) (LT.draws right) /\
+        LT.sent before.CS.cs_wire_log.CL.raw_sent (List.append left right) ==
+          LT.sent middle.CS.cs_wire_log.CL.raw_sent right)
+
 let current_execution_indexed
   (d:DS.buffered_driver) (model:BT.phys_buffer) (received committed:B.bytes)
   (log:GR.ref RT.trace) (history:RT.trace)
@@ -168,7 +179,8 @@ fn process_ready_empty_local_action_once_indexed
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
-        (status == LocalNotReady ==> not (Schedule.flight_available st1)) /\
+        (status == LocalNotReady ==>
+          not (Schedule.flight_available 'st0) /\ not (Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 
@@ -241,7 +253,8 @@ fn process_ready_empty_local_action_once_traced
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
-        (status == LocalNotReady ==> not (Schedule.flight_available st1)) /\
+        (status == LocalNotReady ==>
+          not (Schedule.flight_available 'st0) /\ not (Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 

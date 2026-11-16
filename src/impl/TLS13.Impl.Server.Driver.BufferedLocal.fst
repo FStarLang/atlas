@@ -125,6 +125,24 @@ ghost fn observe_execution
   close_snapshot_execution #log d #'history #'before #'after #'identity #'secret #steps fuel last;
 }
 
+let append_execution (before middle after:CS.connection_state) (identity secret:B.bytes)
+  (fuel1 fuel2:nat) (last:local_status) (left right:list LT.step)
+  : Lemma
+      (requires execution before middle identity secret fuel1 LocalProcessed left /\
+        execution middle after identity secret fuel2 last right)
+      (ensures execution before after identity secret (fuel1 + fuel2) last
+        (List.append left right) /\
+        LT.draws (List.append left right) == List.append (LT.draws left) (LT.draws right) /\
+        LT.sent before.CS.cs_wire_log.CL.raw_sent (List.append left right) ==
+          LT.sent middle.CS.cs_wire_log.CL.raw_sent right)
+  =
+  LP.append_length left right;
+  LT.append identity secret before middle after left right;
+  LT.sent_complete identity secret before middle left;
+  LT.sent_append before.CS.cs_wire_log.CL.raw_sent left right;
+  append_finished (LT.draws left) (LT.draws right) last;
+  LP.append_length (LT.draws left) (LT.draws right)
+
 ghost fn close_execution
   (#log:GR.ref RT.trace) (d:DS.buffered_driver) (#history:RT.trace)
   (#before:CS.connection_state) (#after:CS.connection_state)
@@ -249,24 +267,6 @@ ghost fn record_dispatch
   close_execution #log d #'history #'before #'after #'identity #'secret #[step] 1
     (write_status resp written);
 }
-
-let append_execution (before middle after:CS.connection_state) (identity secret:B.bytes)
-  (fuel1 fuel2:nat) (last:local_status) (left right:list LT.step)
-  : Lemma
-      (requires execution before middle identity secret fuel1 LocalProcessed left /\
-        execution middle after identity secret fuel2 last right)
-      (ensures execution before after identity secret (fuel1 + fuel2) last
-        (List.append left right) /\
-        LT.draws (List.append left right) == List.append (LT.draws left) (LT.draws right) /\
-        LT.sent before.CS.cs_wire_log.CL.raw_sent (List.append left right) ==
-          LT.sent middle.CS.cs_wire_log.CL.raw_sent right)
-  =
-  LP.append_length left right;
-  LT.append identity secret before middle after left right;
-  LT.sent_complete identity secret before middle left;
-  LT.sent_append before.CS.cs_wire_log.CL.raw_sent left right;
-  append_finished (LT.draws left) (LT.draws right) last;
-  LP.append_length (LT.draws left) (LT.draws right)
 
 inline_for_extraction
 fn classify_write (#log:GR.ref RT.trace) (d:DS.buffered_driver) (result:BN.local_write_result)
@@ -606,7 +606,9 @@ fn process_ready_empty_local_action_once_indexed
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
-        (status == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
+        (status == LocalNotReady ==>
+          not (TLS13.Impl.Server.Schedule.flight_available 'st0) /\
+          not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
@@ -1084,7 +1086,9 @@ fn process_ready_empty_local_action_once_traced
       pure (
         B.length network_out_bytes == SZ.v network_out_len /\
         B.length app_out_bytes == SZ.v app_out_len /\
-        (status == LocalNotReady ==> not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
+        (status == LocalNotReady ==>
+          not (TLS13.Impl.Server.Schedule.flight_available 'st0) /\
+          not (TLS13.Impl.Server.Schedule.flight_available st1)) /\
         st1.CS.cs_model.CS.model_handshake.CS.hs_server_selection ==
           'st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection)
 {
