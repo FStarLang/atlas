@@ -6,6 +6,10 @@ module CM = TLS13.Impl.ConnectionState.Model
 module LT = TLS13.Impl.Server.LocalTrace
 module ST = TLS13.Impl.Server.Types
 module SZ = FStar.SizeT
+module Schedule = TLS13.Impl.Server.Schedule
+module C = TLS13.Crypto.Spec
+module Records = Atlas.KeySchedule.Records
+module Replay = Atlas.KeySchedule.ServerFlightReplay
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -23,6 +27,16 @@ val recorded (identity secret:B.bytes)
       CS.legal_event step.before.cs_model (CS.ConnLocalEvent (CS.LocalInstallTrafficKeysForRole install)) /\
       step.after == CM.installed_traffic_keys_for_role_state step.before install})
 
+val next_kind (identity secret:B.bytes) (step:LT.step)
+  : Lemma
+      (requires LT.valid identity secret step /\ Some? (Schedule.installation_kind step.before))
+      (ensures Some step.kind == Schedule.installation_kind step.before /\ installation step.kind)
+
+val silent (identity secret:B.bytes) (step:LT.step)
+  : Lemma
+      (requires LT.valid identity secret step /\ installation step.kind)
+      (ensures step.entropy == [] /\ step.response.network_out_len == 0sz /\ SZ.v step.written == 0)
+
 val frame (identity secret:B.bytes) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\ installation step.kind /\ step.response.status == ST.StepOk)
@@ -32,3 +46,47 @@ val frame (identity secret:B.bytes) (step:LT.step)
         step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
         step.after.cs_wire_log == step.before.cs_wire_log /\
         step.entropy == [] /\ step.response.network_out_len == 0sz /\ SZ.v step.written == 0)
+
+val handshake_write (identity secret:B.bytes) (step:LT.step) (traffic:C.secret)
+  : Lemma
+      (requires LT.valid identity secret step /\ step.kind == ST.LocalInstallServerHandshakeTrafficKeys /\
+        step.response.status == ST.StepOk /\
+        CS.expected_traffic_secret_for_role CS.ServerEndpoint step.before.cs_model.model_handshake
+          CS.TrafficHandshake CS.TrafficWrite == Some traffic)
+      (ensures
+        (let alg = CS.negotiated_aead_alg step.before.cs_model.model_handshake in
+         step.after.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+           Some (CS.traffic_key_material_for_secret alg traffic) /\
+         step.after.cs_model.model_record.record_write ==
+           Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))
+
+let pending (st:CS.connection_state) : prop =
+  let hs = st.cs_model.model_handshake in
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerHelloSent /\
+  Some? hs.hs_keys.ks_handshake_secret /\
+  hs.hs_keys.ks_client_handshake_traffic == None /\ hs.hs_keys.ks_server_handshake_traffic == None /\
+  hs.hs_encrypted_extensions == None /\ hs.hs_certificate == None /\ hs.hs_certificate_verify == None /\
+  not hs.hs_certificate_verify_verified /\
+  hs.hs_buffers.hb_certificate_leaf_der == None /\ hs.hs_buffers.hb_certificate_verify_input == None
+
+val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.secret)
+  : Lemma
+      (requires LT.valid identity secret first /\ LT.valid identity secret second /\
+        first.response.status == ST.StepOk /\ second.response.status == ST.StepOk /\
+        first.after == second.before /\ pending first.before /\
+        CS.expected_traffic_secret_for_role CS.ServerEndpoint first.before.cs_model.model_handshake
+          CS.TrafficHandshake CS.TrafficWrite == Some traffic)
+      (ensures
+        first.kind == ST.LocalInstallServerHandshakeTrafficKeys /\
+        second.kind == ST.LocalInstallClientHandshakeTrafficKeys /\
+        Replay.at_phase 0 second.after /\
+        second.after.cs_model.model_config == first.before.cs_model.model_config /\
+        second.after.cs_model.model_handshake.hs_transcript == first.before.cs_model.model_handshake.hs_transcript /\
+        second.after.cs_wire_log == first.before.cs_wire_log /\
+        first.entropy == [] /\ second.entropy == [] /\
+        (let alg = CS.negotiated_aead_alg first.before.cs_model.model_handshake in
+         second.after.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+           Some (CS.traffic_key_material_for_secret alg traffic) /\
+         second.after.cs_model.model_record.record_write ==
+           Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))

@@ -223,7 +223,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerFlightReplay` | Constructs the server's protected EE/Certificate/sign/CV/Finished command sequence from public hellos, a separate signing sample, and the current traffic output. Every replacement key gets its own Finished and record encryption; replay attempts at most five local actions. |
 | `Atlas.KeySchedule.ServerFlightSampling` | Delays the signing RNG call until the two unsigned sends complete with fuel remaining. Proves exact flight output and entropy-journal correspondence, and normalized conditional sampling under the explicit per-call law. |
 | `Atlas.KeySchedule.ServerLocalPrefix` | Extracts the protected flight from an actual mixed server journal, with exact physical output and entropy. The outer return receipt establishes its caller-supplied budget; supported-profile readiness excludes intervening network/refresh actions and negative readiness exits. |
-| `Atlas.KeySchedule.ServerKeyInstallation` | Recovers the exact legal role/epoch/direction installation and resulting state from a successful recorded local installation. Proves unchanged configuration, control, transcript and physical wire histories, with no entropy or transmitted bytes. |
+| `Atlas.KeySchedule.ServerKeyInstallation` | Recovers legal installation updates and their exact record keys. Two successful, priority-selected handshake installations establish protected-flight entry with write sequence zero. Failed installations also have no transmitted bytes or entropy. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1081,12 +1081,19 @@ cryptographic controller or a probability law for its complete execution.
 The scheduler's availability receipt also covers pending handshake and
 application key installations. Actual negative local decisions and the outer
 network gate retain their absence, preventing network processing while an
-installation is available. `ServerKeyInstallation.recorded` recovers the
+installation is available. The recorded action gate retains installation
+priority too: server handshake write keys precede client handshake read keys,
+which precede flight sends. `ServerKeyInstallation.recorded` recovers the
 actual legal installation and its exact state update from a successful local
 step, rather than accepting an externally supplied update equation. `frame`
 proves that this operation changes neither transcript nor wire histories and
-draws no randomness. Locating and composing these steps with the actual
-ServerHello producer and the protected-flight entry remains separate.
+draws no randomness; `silent` retains the no-I/O/no-entropy facts even on failure.
+`handshake_pair` derives both action kinds and the protected-flight entry state
+from two successful recorded steps with pending handshake keys, including the
+exact server write material and initial sequence zero. The read-side install
+preserves that write state. Connecting this pending state to the actual
+ServerHello producer, and accounting for early installation failures, remains
+separate from this successful-pair lemma.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

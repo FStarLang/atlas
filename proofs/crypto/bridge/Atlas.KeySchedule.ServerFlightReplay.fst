@@ -263,6 +263,21 @@ let finished_step identity secret epoch alg sequence traffic step =
      | _ -> ())
   | _ -> ()
 
+let certificate_verify_phase (before after:CS.connection_state)
+  (cv:TLS13.Wire.Generated.CertificateVerify.certificateVerify)
+  : Lemma
+      (requires at_phase 3 before /\
+        CS.step_model before.cs_model
+          (CS.ConnNetworkEvent { CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake (M.CertificateVerify cv) }) ==
+            Some after.cs_model)
+      (ensures at_phase 4 after)
+  =
+  assert (at_phase 4 after)
+  by (FStar.Tactics.norm [delta_only [
+        `%at_phase; `%CS.step_handshake_message; `%CS.with_handshake_stage;
+        `%CS.append_handshake_to_transcript; `%TLS13.Transcript.append]; iota; zeta];
+      FStar.Tactics.smt ())
+
 let advance_phase position identity secret step =
   next_kind position identity step;
   match position with
@@ -291,11 +306,7 @@ let advance_phase position identity secret step =
       (match network.CL.message_value with
        | M.TlsHandshake (M.CertificateVerify cv) ->
          assert (position == 3);
-         assert (at_phase 4 step.LT.after)
-         by (FStar.Tactics.norm [delta_only [
-               `%at_phase; `%CS.step_handshake_message; `%CS.with_handshake_stage;
-               `%CS.append_handshake_to_transcript; `%TLS13.Transcript.append]; iota; zeta];
-             FStar.Tactics.smt ())
+         certificate_verify_phase step.LT.before step.LT.after cv
        | M.TlsHandshake (M.Finished finished) ->
          assert (position == 4);
          protected_continuity step.LT.before step.LT.after (M.Finished finished)
