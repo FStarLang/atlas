@@ -28,6 +28,39 @@ module WS = TLS13.Wire.Spec
 
 #set-options "--fuel 1 --ifuel 2 --z3rlimit 30"
 
+#push-options "--z3rlimit 10"
+let inner_plaintext (input:B.bytes) : GTot (option M.plaintext) =
+  match WS.parse_plaintext input with
+  | Some pt -> if pt.M.content_type = T.Invalid then None else Some pt
+  | None -> None
+
+let opened_plaintext (state:R.direction_state) (aad cipher:B.bytes) : GTot (option M.plaintext) =
+  match R.open_record state aad cipher with
+  | Some (opened, _) -> inner_plaintext opened
+  | None -> None
+
+let protected_plaintext (state:R.direction_state) (wire:B.bytes) : GTot (option M.plaintext) =
+  match WS.parse_record wire with
+  | Some (T.Application_data, cipher, consumed) ->
+    if consumed = B.length wire then opened_plaintext state (CT.record_header_aad wire) cipher
+    else None
+  | _ -> None
+
+let inner_plaintext_supported (input:B.bytes)
+  : Lemma
+      (Some? (inner_plaintext input) <==>
+       (B.length input > 0 /\
+        (let b = U8.v (Seq.index input (B.length input - 1)) in
+         b = 0x14 \/ b = 0x15 \/ b = 0x16 \/ b = 0x17)))
+  = RV.lemma_parse_plaintext_supported input
+
+let opened_plaintext_short (state:R.direction_state) (aad cipher:B.bytes)
+  : Lemma
+      (requires B.length cipher < 16)
+      (ensures opened_plaintext state aad cipher == None)
+  = match state.R.key, state.R.static_iv with | _, _ -> ()
+#pop-options
+
 (* The content-type byte determines the decoded content type. *)
 let lemma_content_type_matches_injective (wire:U8.t) (c1 c2:T.content_type)
   : Lemma

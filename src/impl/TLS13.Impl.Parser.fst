@@ -7929,7 +7929,7 @@ fn decode_inner_plaintext
   returns r: option decoded_fragment
   ensures pts_to out 'opened_bytes **
           (match r with
-           | None -> emp
+           | None -> pure (DW.inner_plaintext (Ghost.reveal 'opened_bytes) == None)
            | Some df ->
              exists* payload_bytes.
                V.pts_to df.df_payload payload_bytes **
@@ -7941,10 +7941,12 @@ fn decode_inner_plaintext
                       U8.v df.df_ct == 0x16 \/ U8.v df.df_ct == 0x17) /\
                      (exists pt.
                        WS.parse_plaintext (Ghost.reveal 'opened_bytes) == Some pt /\
+                       DW.inner_plaintext (Ghost.reveal 'opened_bytes) == Some pt /\
                        L.content_type_matches df.df_ct pt.M.content_type /\
                        Seq.equal payload_bytes pt.M.fragment)))
 {
   Arr.pts_to_len out;
+  DW.inner_plaintext_supported (Ghost.reveal 'opened_bytes);
   if (SZ.lt 0sz opened_len) {
     let last_idx = opened_len `SZ.sub` 1sz;
     let last = out.(last_idx);
@@ -8023,7 +8025,9 @@ fn peek_decrypt_record
     CR.connection_exactly c st0 **
     pts_to raw raw_bytes **
     (match r with
-     | None -> emp
+     | None -> pure (DW.protected_plaintext
+         st0.CS.cs_model.CS.model_record.CS.record_read
+         (Ghost.reveal raw_bytes) == None)
      | Some df ->
        exists* payload_bytes.
          V.pts_to df.df_payload payload_bytes **
@@ -8032,12 +8036,18 @@ fn peek_decrypt_record
            V.length df.df_payload == SZ.v df.df_len /\
            B.length payload_bytes == SZ.v df.df_len /\
            SZ.v df.df_len <= 16640 /\
+           Some? (DW.protected_plaintext
+             st0.CS.cs_model.CS.model_record.CS.record_read
+             (Ghost.reveal raw_bytes)) /\
            CT.protected_decoder_fragment_relation
              (Ghost.reveal st0) df.df_ct payload_bytes (Ghost.reveal raw_bytes)))
 {
   Arr.pts_to_len raw;
   if (SZ.lt flen 16sz) {
     (* fragment too short to contain an AEAD tag — reject *)
+    DW.opened_plaintext_short st0.CS.cs_model.CS.model_record.CS.record_read
+      (CT.record_header_aad (Ghost.reveal raw_bytes))
+      (Seq.slice (Ghost.reveal raw_bytes) 5 (5 + SZ.v flen));
     None #decoded_fragment
   } else {
     let out_len = SZ.sub flen 16sz;
@@ -8045,6 +8055,7 @@ fn peek_decrypt_record
     let out_vec = V.alloc 0uy out_len;
     with aad_bytes. assert (V.pts_to aad_vec aad_bytes);
     assert (pure (Seq.equal aad_bytes (CT.record_header_aad (Ghost.reveal raw_bytes))));
+    Seq.lemma_eq_elim aad_bytes (CT.record_header_aad (Ghost.reveal raw_bytes));
     V.to_array_pts_to aad_vec;
     V.to_array_pts_to out_vec;
     (* Reach the read record-key state inside the connection. *)

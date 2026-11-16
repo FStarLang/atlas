@@ -144,6 +144,13 @@ val lemma_parse_plaintext_some (input:B.bytes)
           (b = 0x16 ==> pt.M.content_type == T.Handshake) /\
           (b = 0x17 ==> pt.M.content_type == T.Application_data))))
 
+val lemma_parse_plaintext_supported (input:B.bytes)
+  : Lemma
+      ((exists pt. WS.parse_plaintext input == Some pt /\ pt.M.content_type <> T.Invalid) <==>
+       (B.length input > 0 /\
+        (let b = U8.v (Seq.index input (B.length input - 1)) in
+         b = 0x14 \/ b = 0x15 \/ b = 0x16 \/ b = 0x17)))
+
 (* Reveal serialize_tls_message on a handshake message. *)
 val lemma_serialize_tls_message_handshake (hs:M.handshake_msg)
   : Lemma (WS.serialize_tls_message (M.TlsHandshake hs) ==

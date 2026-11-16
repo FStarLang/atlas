@@ -1209,6 +1209,14 @@ The entire continuation's entropy is exactly the prefix's signing entropy.
 Success requires at least ten outer iterations (eight local actions, one
 Finished receive, and positive remaining fuel to observe application mode).
 This is a conditional functional theorem, not a completed cryptographic bound.
+`RecordRead` supplies a total, bounded public protected-record decoder parameterized
+only by wire bytes and a 256-bit traffic key, with proved realization of record
+opening and the implementation's supported inner-plaintext filter. The actual
+inner decoder and protected-record peek retain both successful and rejected
+results against that model. In particular, the filter rejects the `Invalid`
+content type rather than treating a zero final byte as an accepted plaintext.
+Propagation of these failure receipts through the buffered message dispatcher
+and outer controller remains unfinished.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

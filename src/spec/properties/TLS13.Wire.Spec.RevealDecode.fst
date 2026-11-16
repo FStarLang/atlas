@@ -363,6 +363,27 @@ let lemma_parse_plaintext_some input =
      | _ -> None));
   ()
 
+#push-options "--z3rlimit 10"
+let lemma_parse_plaintext_supported input =
+  if B.length input = 0 then ()
+  else
+    let last = Seq.index input (B.length input - 1) in
+    assert (WS.content_type_of_byte last ==
+      (match U8.v last with
+       | 0 -> Some T.Invalid
+       | 0x14 -> Some T.Change_cipher_spec
+       | 0x15 -> Some T.Alert
+       | 0x16 -> Some T.Handshake
+       | 0x17 -> Some T.Application_data
+       | _ -> None));
+    match WS.parse_plaintext input with
+    | Some pt ->
+      if pt.M.content_type <> T.Invalid then
+        assert (exists supported. WS.parse_plaintext input == Some supported /\
+          supported.M.content_type <> T.Invalid)
+    | None -> ()
+#pop-options
+
 let lemma_serialize_tls_message_handshake hs = ()
 
 let lemma_serialize_tls_message_change_cipher_spec () = ()
