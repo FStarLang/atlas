@@ -15,6 +15,7 @@ module ST = TLS13.Impl.Server.Types
 module M = TLS13.Messages
 module CL = TLS13.ConnectionLog
 module Finished = Atlas.KeySchedule.FinishedTransition
+module T = TLS13.Types
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -84,6 +85,19 @@ val replay (more:Read.classifier) (read:Read.reader) (index:nat)
            Read.status=(if BS.DriveExhausted? result.completed_drive_outcome
              then Read.ReadExhausted else Read.InputReady)})
 
+let accepted_state (before after:CS.connection_state) (message:M.tls_message) : prop =
+  match message with
+  | M.TlsHandshake (M.Finished fin) -> Finished.client_received before after fin
+  | M.TlsChangeCipherSpec -> after.cs_model == before.cs_model
+  | M.TlsAlert alert -> after.cs_model == CS.fail_model before.cs_model (T.AlertError alert)
+  | _ -> False
+
+let accepted_message (before after:CS.connection_state) (consumed:B.bytes)
+  (message:M.tls_message) : prop =
+  CS.legal_connection_delta before (ST.received_message_delta message consumed) after /\
+  (not (CS.network_message_is_cleartext CL.Received message) ==>
+    ST.server_protected_record_decode_correct before consumed message)
+
 val accepted (before after:CS.connection_state) (response:ST.server_buffer_response)
   (input network app:B.bytes)
   : Ghost M.tls_message
@@ -92,13 +106,9 @@ val accepted (before after:CS.connection_state) (response:ST.server_buffer_respo
         ST.server_network_consumed_input_projection before after response input network app)
       (ensures (fun message ->
         let consumed = ST.server_network_consumed_prefix response input in
-        CS.legal_connection_delta before (ST.received_message_delta message consumed) after /\
-        (not (CS.network_message_is_cleartext CL.Received message) ==>
-          ST.server_protected_record_decode_correct before consumed message) /\
+        accepted_message before after consumed message /\
         (before.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent ==>
-          (match message with
-          | M.TlsHandshake (M.Finished fin) -> Finished.client_received before after fin
-          | _ -> True))))
+          accepted_state before after message)))
 
 val terminal (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_status)
   (before after:CS.connection_state) (steps:list HT.step)
@@ -110,3 +120,32 @@ val terminal (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_statu
         last == (if fuel = 0 then Workflow.HandshakeExhausted
           else if CS.ControlApplicationData? before.cs_model.model_control
           then Workflow.HandshakeOk else Workflow.HandshakeStepFailed))
+
+val accepted_read (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_status)
+  (before after:CS.connection_state) (part:read)
+  : Ghost M.tls_message
+      (requires waiting before /\ part.network.before == before /\
+        HT.valid identity secret part.network /\
+        HT.follows identity secret part.network.after after part.remaining /\
+        Workflow.replay_status fuel after part.remaining == Some last /\
+        (match part.network.action with
+         | HT.Network _ _ _ _ result -> BS.DriveYield? result.BN.completed_drive_outcome
+         | _ -> False))
+      (ensures (fun message ->
+        accepted_state before part.network.after message /\
+        (match part.network.action with
+         | HT.Network _ _ _ _ result ->
+           (match result.BN.completed_drive_outcome with
+            | BS.DriveYield network _ _ _ ->
+              let response = network.BN.buffered_network_read.BN.network_read_buffer_resp in
+              let input = Ghost.reveal network.BN.buffered_network_read.BN.network_read_prefix in
+              accepted_message before part.network.after
+                (ST.server_network_consumed_prefix response input) message
+            | _ -> False)
+         | _ -> False) /\
+        (match message with
+         | M.TlsChangeCipherSpec -> waiting part.network.after
+         | _ ->
+           part.remaining == [] /\ after == part.network.after /\
+           last == (if fuel = 0 then Workflow.HandshakeExhausted
+             else if M.TlsAlert? message then Workflow.HandshakeStepFailed else Workflow.HandshakeOk))))

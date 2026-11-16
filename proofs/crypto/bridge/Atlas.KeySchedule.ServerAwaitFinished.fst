@@ -87,6 +87,18 @@ let replay more read index received pending before after old_network network old
   Read.journal (SZ.v (Ghost.reveal result.completed_drive_read_fuel))
     (SZ.v (BS.drive_fuel_left result.completed_drive_outcome)) more read index received pending chunks
 
+let classify (before after:CS.connection_state) (message:M.tls_message) (consumed:B.bytes)
+  : Lemma
+      (requires before.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent /\
+        CS.legal_connection_delta before (ST.received_message_delta message consumed) after)
+      (ensures accepted_state before after message)
+  =
+  assert (CS.step_tls_message before.cs_model CL.Received message == Some after.cs_model);
+  match message with
+  | M.TlsHandshake (M.Finished fin) ->
+    Finished.received_client before after (ST.received_message_delta message consumed) fin
+  | _ -> ()
+
 let accepted before after response input network app =
   let consumed = ST.server_network_consumed_prefix response input in
   let message = ID.indefinite_description_ghost M.tls_message
@@ -97,13 +109,27 @@ let accepted before after response input network app =
       (if CS.network_message_is_cleartext CL.Received message then True
        else ST.server_protected_record_decode_correct before consumed message)) in
   assert (ST.legal_network_response before after response.response message consumed network app);
-  (match before.cs_model.model_control, message with
-   | CS.ControlHandshaking CS.HsServerFinishedSent, M.TlsHandshake (M.Finished fin) ->
-     Finished.received_client before after (ST.received_message_delta message consumed) fin
-   | _, _ -> ());
+  (match before.cs_model.model_control with
+   | CS.ControlHandshaking CS.HsServerFinishedSent -> classify before after message consumed
+   | _ -> ());
   message
 
 let terminal identity secret fuel last before after steps =
   match steps with
   | [] -> ()
   | step::_ -> assert (not (Workflow.entry_active step.before))
+
+let accepted_read identity secret fuel last before after part =
+  match part.network.action with
+  | HT.Network old_network output old_app app result ->
+    (match result.BN.completed_drive_outcome with
+     | BS.DriveYield network _ _ _ ->
+       let response = network.BN.buffered_network_read.BN.network_read_buffer_resp in
+       let input = Ghost.reveal network.BN.buffered_network_read.BN.network_read_prefix in
+       let message = accepted before part.network.after response input output app in
+       (match message with
+        | M.TlsChangeCipherSpec -> ()
+        | _ -> terminal identity secret fuel last part.network.after after part.remaining);
+       message
+     | _ -> false_elim ())
+  | _ -> false_elim ()

@@ -1194,6 +1194,12 @@ guard. `ServerAwaitFinished.terminal` therefore rules out any journal suffix
 after application mode or failure: remaining fuel zero reports exhaustion;
 positive remaining fuel reports success or protocol failure respectively.
 The successful receive witness directly carries the atomic Finished result.
+`ServerAwaitFinished.accepted_read` classifies every successful actual receive
+at this boundary: client Finished, compatibility ChangeCipherSpec (unchanged
+TLS model), or an alert (failed model). Other messages are ruled out by the
+actual legal transition. Finished and alert cases have no remaining workflow
+actions, with the exact fuel-dependent outer return; ChangeCipherSpec preserves
+the waiting state. The consumed-prefix and protected-decoding evidence is kept.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
