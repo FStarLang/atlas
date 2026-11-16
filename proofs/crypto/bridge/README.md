@@ -1245,7 +1245,21 @@ when dispatch rejects it, and the exact received-message transition on
 receipt to the accumulated pending input and physical read chunks.
 The predicate is opaque to SMT outside explicit consumers, so key-dependent
 decoding does not overwhelm unrelated transport and fuel arithmetic.
-Complete public dispatcher and outer-controller correspondence remains unfinished.
+`ServerInput.dispatch` is the corresponding total public dispatcher. It
+recomputes decoding and Finished verification from the supplied traffic key,
+wire input and transcript; its other inputs are sequence and three structural
+presence flags, not internal parent-secret values. `correspondence` proves its
+exact status and consumed length from the actual decoder receipt. In particular,
+the implementation supplies raw-delta legality; it is not an extra assumed
+property of the public Finished checker.
+`ServerInput.run` combines this dispatcher with the causal bounded read
+controller. `actual` proves equality to one actual buffered read, including
+physical received history, accumulated pending input, individual chunks,
+remaining read fuel, and the optional response. Read exhaustion suppresses
+dispatch even if the last chunk completed a record. The theorem explicitly
+requires the installed handshake-reader relation, bounded inputs, and the
+per-read public transport policy. It does not yet compose the full CCS loop or
+derive a joint probability law for endpoint execution.
 The actual `can_receive_client_finished` query now characterizes its result in
 both directions: structural readiness (including transcript room and read
 sequence capacity) and the legal Finished event are necessary and sufficient.
@@ -1253,9 +1267,8 @@ Its private MAC comparison also retains the negative result.
 `Finished.check` is a total public comparison against the existing bounded
 Finished builder; `check_wire` and `check_finished` prove exact wire matching
 and equivalence to Atlas's Finished verification for any supplied 256-bit key.
-These facts do not assume raw-input legality or replace the remaining
-public dispatcher correspondence; the actual decoder now supplies raw-input
-legality through its separate receipt.
+These facts do not assume raw-input legality; the actual decoder supplies it
+through its separate receipt when composing `ServerInput.correspondence`.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
