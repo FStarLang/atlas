@@ -11,6 +11,7 @@ module BT = Common.BufferedTCP
 module CS = TLS13.Spec.StateMachine
 module CT = TLS13.Impl.Client.Types
 module D = TLS13.Impl.Client.Drain
+module DR = TLS13.Impl.Client.DrainReplay
 module DS = TLS13.Impl.Client.Driver.State
 module Seq = FStar.Seq
 module SZ = FStar.SizeT
@@ -48,7 +49,7 @@ fn drain_pending_internal_indexed
     exists* st1.
       DS.buffered_driver_indexed d.DS.top_buffered_driver_core
         st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
-      pure (D.drained (Ghost.reveal 'st0) st1)
+      pure (D.drained (Ghost.reveal 'st0) st1 /\ DR.completed 'st0 st1)
 
 fn drain_pending_internal
   (d:DS.top_buffered_driver)
@@ -58,7 +59,7 @@ fn drain_pending_internal
   ensures
     exists* st1.
       DS.top_buffered_driver_exactly d st1 'buffered 'buffered_len **
-      pure (D.drained (Ghost.reveal 'st0) st1)
+      pure (D.drained (Ghost.reveal 'st0) st1 /\ DR.completed 'st0 st1)
 
 fn process_local_event_indexed
   (#log:GR.ref RT.trace)
@@ -289,6 +290,8 @@ let completed_drive_correct
     let buffer_resp =
       network.DS.buffered_network_read.DS.network_read_buffer_resp in
     not (W.record_prefix_incomplete (result_input network)) /\
+    DR.network st0 st1 buffer_resp (result_input network)
+      old_network_out network_out old_app_out app_out /\
     D.drained_network_bytes_end_to_end_correct
       st0
       st1
@@ -305,6 +308,8 @@ let completed_drive_correct
     let buffer_resp =
       network.DS.buffered_network_read.DS.network_read_buffer_resp in
     not (W.record_prefix_incomplete (result_input network)) /\
+    DR.network st0 st1 buffer_resp (result_input network)
+      old_network_out network_out old_app_out app_out /\
     D.drained_network_bytes_end_to_end_correct
       st0
       st1

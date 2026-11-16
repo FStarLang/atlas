@@ -1353,8 +1353,22 @@ also checks the MAC; rejection is retained, not inferred from a one-sided
 success contract. Successful dispatch retains the exact `Client.pending_step`,
 including the parsed message, consumed length, original plaintext buffer and
 offset, and its actual state transition. Other parsed handshake kinds remain
-rejected. This single-operation receipt does not yet retain the bounded drain
-loop's stopping reason or fuel exhaustion.
+rejected.
+`Client.DrainReplay` proves that every accepted internal message moves control
+outside the three dispatch entry stages: Certificate and CertificateVerify
+require local validation, while Finished atomically reaches
+`HsServerFinishedVerified`. Hence the actual drain makes one terminating probe,
+or one successful step followed by a terminating probe. Its existing 16384-call
+budget cannot be exhausted; this follows from the verified stage transitions,
+not an assumed message-size bound. The completion receipt retains the exact
+terminal `None`, `NeedMoreInput` or `IllegalTransition` result and distinguishes
+empty pending input from parser/cap or dispatch rejection. The indexed buffered
+adapter and actual `HandshakeTrace.Drained` journal entries retain this receipt.
+The in-record network-drain wrapper also retains `DrainReplay.network` for
+conclusive reads, tying the exact drain to the same intermediate coalesced-head
+transition. An incomplete outer record still returns without draining, and
+read-fuel exhaustion still suppresses processing altogether. Exact head-message
+dispatch and the public client receive controller remain separate work.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including

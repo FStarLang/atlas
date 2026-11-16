@@ -21,6 +21,7 @@ module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
 module D = TLS13.Impl.Client.Drain
+module DR = TLS13.Impl.Client.DrainReplay
 module DL = TLS13.Impl.Client.DrainLoop
 module DP = TLS13.Impl.Client.DrainProgress
 module V = Pulse.Lib.Vec
@@ -136,6 +137,10 @@ let result_valid
     after.endpoint_network_out
     before.endpoint_app_out
     after.endpoint_app_out /\
+  (buffer_resp.CT.response.CT.status <> CT.NeedMoreInput ==>
+    DR.network before.endpoint_connection after.endpoint_connection buffer_resp
+      (result_input result) before.endpoint_network_out after.endpoint_network_out
+      before.endpoint_app_out after.endpoint_app_out) /\
   (SZ.v buffer_resp.CT.response.CT.app_out_len > 0 ==>
    buffer_resp.CT.response.CT.status == CT.StepOk)
 
@@ -752,6 +757,11 @@ fn process
       network_out_bytes
       (Ghost.reveal st).endpoint_app_out
       app_out_bytes;
+    DR.network_intro
+      (Ghost.reveal st).endpoint_connection st1 st1d buffer_resp
+      (BT.pending (Ghost.reveal model))
+      (Ghost.reveal st).endpoint_network_out network_out_bytes
+      (Ghost.reveal st).endpoint_app_out app_out_bytes;
     MR.update
       e.endpoint_driver.top_buffered_driver_core.buffered_driver_progress
       st1d;
@@ -1097,7 +1107,7 @@ fn drain_pending_internal_indexed
     exists* st1.
       buffered_driver_indexed d.top_buffered_driver_core
         st1 'buffered 'buffered_len (Ghost.reveal model) (Ghost.reveal received) (Ghost.reveal committed) (Ghost.reveal sent) **
-      pure (D.drained (Ghost.reveal 'st0) st1)
+      pure (D.drained (Ghost.reveal 'st0) st1 /\ DR.completed 'st0 st1)
 {
   unfold (buffered_driver_indexed
     d.top_buffered_driver_core
@@ -1175,7 +1185,7 @@ fn drain_pending_internal
   returns _:unit
   ensures exists* st1.
     top_buffered_driver_exactly d st1 'buffered 'buffered_len **
-    pure (D.drained (Ghost.reveal 'st0) st1)
+    pure (D.drained (Ghost.reveal 'st0) st1 /\ DR.completed 'st0 st1)
 {
   unfold (top_buffered_driver_exactly d 'st0 'buffered 'buffered_len);
   unfold (buffered_driver_exactly

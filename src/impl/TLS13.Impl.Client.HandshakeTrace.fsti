@@ -8,6 +8,7 @@ module DS = TLS13.Impl.Client.Driver.State
 module AT = TLS13.Impl.Client.ActionTrace
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
 module D = TLS13.Impl.Client.Drain
+module DR = TLS13.Impl.Client.DrainReplay
 module RT = TLS13.Crypto.RandomTrace
 module BS = Common.BufferedStream
 module CPI = Common.ProtocolImplementation
@@ -32,7 +33,9 @@ let valid (s:step) : prop =
   | Local result network application ->
     AT.functional s.before s.after result network application /\
     AT.trace s.history s.before s.after result s.final_history
-  | Drained -> D.drained s.before s.after /\ s.final_history == s.history
+  | Drained ->
+    D.drained s.before s.after /\ DR.completed s.before s.after /\
+    s.final_history == s.history
   | Network old_network network old_application application result ->
     BN.completed_drive_correct s.before s.after old_network network old_application application result /\
     s.final_history == s.history
