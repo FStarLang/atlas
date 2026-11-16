@@ -16,6 +16,11 @@ module SZ = FStar.SizeT
 module L = FStar.List.Tot
 module Schedule = TLS13.Impl.Server.Schedule
 
+type refresh_stop =
+  | RefreshRandomFailed
+  | RefreshSelectionNotReady
+  | RefreshSentinelCollision
+
 noeq type action =
   | StartServer
   | Local: status:BL.local_status -> steps:list LT.step -> action
@@ -23,7 +28,7 @@ noeq type action =
       output:BH.flight_output -> action
   | Network: old_network:B.bytes -> network:B.bytes ->
       old_application:B.bytes -> application:B.bytes -> result:BN.completed_drive -> action
-  | StoppedRefresh: event:RT.event -> action
+  | StoppedRefresh: reason:refresh_stop -> event:RT.event -> action
 
 noeq type step = {
   before: CS.connection_state;
@@ -50,9 +55,10 @@ let valid (identity secret:B.bytes) (s:step) : prop =
     not (Schedule.flight_available s.before) /\
     BN.completed_drive_correct s.before s.after old_network network old_application application result /\
     selection_same s.before s.after /\ Sig.same s.before s.after
-  | StoppedRefresh event ->
+  | StoppedRefresh reason event ->
     s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
-    s.before == s.after /\ event.RT.width == 128
+    s.before == s.after /\ event.RT.width == 128 /\
+    (reason == RefreshRandomFailed <==> event.RT.value == None)
 
 let step_draws (a:action) : RT.trace =
   match a with
@@ -60,7 +66,7 @@ let step_draws (a:action) : RT.trace =
   | Local _ steps -> LT.draws steps
   | Flight _ material _ -> [{ RT.width = 128; RT.value = Some material }]
   | Network _ _ _ _ _ -> []
-  | StoppedRefresh event -> [event]
+  | StoppedRefresh _ event -> [event]
 
 let write_complete (a:action) : prop =
   match a with
@@ -74,7 +80,7 @@ let continuing (a:action) : prop =
   | Local status _ -> status == BL.LocalProcessed \/ status == BL.LocalNotReady
   | Flight status _ _ -> status == BH.ServerFlightOk
   | Network _ _ _ _ result -> BS.DriveYield? result.BN.completed_drive_outcome
-  | StoppedRefresh _ -> False
+  | StoppedRefresh _ _ -> False
 
 let step_sent (initial:B.bytes) (a:action) : B.bytes =
   match a with

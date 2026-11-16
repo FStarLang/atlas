@@ -55,7 +55,7 @@ let step_sent_complete identity secret s =
       (step_sent s.before.CS.cs_wire_log.CL.raw_sent s.action)
   | Network old_network network old_application application result ->
     network_sent s.before s.after old_network network old_application application result
-  | StoppedRefresh _ -> ()
+  | StoppedRefresh _ _ -> ()
 
 let rec sent_complete identity secret before after steps =
   match steps with

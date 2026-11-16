@@ -37,7 +37,7 @@ ghost fn close_current_result
     pure (HTO.execution before after identity secret (2 * fuel)
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
-      SigTrace.source identity secret before after draws)
+      SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
   ensures current_result d log history before after 'certificate_chain identity secret fuel status
 {
   introduce exists* (events:list HT.step).
@@ -48,7 +48,7 @@ ghost fn close_current_result
       pure (HTO.execution before after identity secret (2 * fuel)
         (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) suffix events /\
         BW.bounded_draws fuel status suffix /\ BW.selection_source before after suffix /\
-        SigTrace.source identity secret before after suffix)
+        SigTrace.source identity secret before after suffix /\ BW.replay_status fuel after events == Some status)
     with steps;
   fold (current_result d log history before after 'certificate_chain identity secret fuel status);
 }
@@ -66,7 +66,7 @@ ghost fn close_current_result_indexed
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
       HT.reads_from initial_received steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
-      SigTrace.source identity secret before after draws)
+      SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
   ensures current_result_indexed d initial_received log history before after 'certificate_chain identity secret fuel status
 {
   introduce exists* (events:list HT.step).
@@ -79,7 +79,7 @@ ghost fn close_current_result_indexed
         (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) suffix events /\
         HT.reads_from initial_received events /\
         BW.bounded_draws fuel status suffix /\ BW.selection_source before after suffix /\
-        SigTrace.source identity secret before after suffix)
+        SigTrace.source identity secret before after suffix /\ BW.replay_status fuel after events == Some status)
     with steps;
   fold (current_result_indexed d initial_received log history before after 'certificate_chain identity secret fuel status)
 }
@@ -257,13 +257,13 @@ fn run_connected_indexed
     (O.private_material d.DS.top_server_driver_credentials) 'history
     (SZ.v network_fuel) result.BW.handshake_status 'st0 st1
     'certificate_chain buffered_after result.BW.handshake_pending_len);
-  with draws. _;
-  unfold (HC.io_outputs (DS.top_server_as_buffered d concrete_channel) 'received0 'st0 st1
+  with draws steps. _;
+  unfold (HC.journal (DS.top_server_as_buffered d concrete_channel) 'received0 'st0 st1
     'certificate_chain 'credential_identity (O.private_material d.DS.top_server_driver_credentials)
     buffered_after result.BW.handshake_pending_len (2 * SZ.v network_fuel)
     (result.BW.handshake_status = BW.HandshakeTransportFailed)
-    (result.BW.handshake_status = BW.HandshakeOk) draws);
-  with steps model1 committed1. _;
+    (result.BW.handshake_status = BW.HandshakeOk) draws steps);
+  with model1 committed1. _;
   V.to_vec_pts_to d.top_server_driver_empty_payload;
   V.to_vec_pts_to d.top_server_driver_material_payload;
   V.to_vec_pts_to d.top_server_driver_network_out;

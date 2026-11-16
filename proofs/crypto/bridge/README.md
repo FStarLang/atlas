@@ -1061,7 +1061,19 @@ successful incomplete flight stops before its slice budget.
 `observed_prefix` composes the extracted journal with delayed signing replay
 without supplying a signing nonce. Its replay budget is the extracted outer
 prefix length, not a claim about the caller's original fuel. Exact whole-loop
-fuel/return classification and the joint endpoint probability law remain open.
+fuel/return classification is now retained separately; composing its budget
+with this flight slice and proving the joint endpoint probability law remain open.
+`BufferedWorkflow.replay_status` reconstructs the actual returned handshake
+status from the mixed journal, supplied outer fuel, and final control state.
+It preserves fuel-zero priority, charges a LocalNotReady/network pair as one
+iteration, and distinguishes a network driver's own exhaustion from exhausted
+outer fuel. Refresh receipts distinguish random failure, selection refusal,
+and sentinel collision. The actual loop proves this equation using
+`HandshakeTrace.Current.journal`, whose step witness is shared with current
+physical input/output ownership rather than hidden in a separate existential.
+The indexed and traced top-handshake adapters and public accept/cleanup receipt
+retain the equation. This is exact control-flow accounting, not yet a public
+cryptographic controller or a probability law for its complete execution.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

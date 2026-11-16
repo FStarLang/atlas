@@ -40,7 +40,7 @@ let ready_action position identity secret step =
   | HT.Local _ _ -> ()
   | HT.Flight _ _ _ -> ()
   | HT.Network _ _ _ _ _ -> ()
-  | HT.StoppedRefresh _ -> ()
+  | HT.StoppedRefresh _ _ -> ()
 
 let maximal chain identity secret signer hello epoch alg traffic config budget before after steps =
   cut_correct budget identity secret before after steps B.empty B.empty;

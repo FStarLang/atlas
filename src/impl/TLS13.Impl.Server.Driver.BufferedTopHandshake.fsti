@@ -30,7 +30,7 @@ let current_result (d:DS.top_server_driver) (log:GR.ref RT.trace)
     pure (HTO.execution before after identity secret (2 * fuel)
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
-      SigTrace.source identity secret before after draws)
+      SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
 
 let current_result_indexed (d:DS.top_server_driver) (initial_received:B.bytes)
   (log:GR.ref RT.trace) (history:RT.trace) (before after:CS.connection_state)
@@ -44,7 +44,7 @@ let current_result_indexed (d:DS.top_server_driver) (initial_received:B.bytes)
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
       HT.reads_from initial_received steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
-      SigTrace.source identity secret before after draws)
+      SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
 
 fn run_connected_indexed
   (#log:GR.ref RT.trace)

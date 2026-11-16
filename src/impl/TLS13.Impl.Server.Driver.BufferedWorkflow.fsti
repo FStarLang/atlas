@@ -23,6 +23,9 @@ module CI = Common.ChannelImplementation
 module MR = Pulse.Lib.MonotonicGhostRef
 module HTO = TLS13.Impl.Server.HandshakeTrace.Output
 module HC = TLS13.Impl.Server.HandshakeTrace.Current
+module HT = TLS13.Impl.Server.HandshakeTrace
+module BL = TLS13.Impl.Server.Driver.BufferedLocal
+module BS = Common.BufferedStream
 
 type handshake_status =
   | HandshakeOk
@@ -37,6 +40,43 @@ noeq type handshake_result = {
   handshake_status: handshake_status;
   handshake_pending_len: SZ.t;
 }
+
+let rec replay_status (fuel:nat) (after:CS.connection_state) (steps:list HT.step)
+  : Tot (option handshake_status) (decreases steps) =
+  if fuel = 0 then (if List.isEmpty steps then Some HandshakeExhausted else None)
+  else match steps with
+  | [] ->
+    (match after.cs_model.model_control with
+     | CS.ControlApplicationData -> Some HandshakeOk
+     | CS.ControlFailed _ -> Some HandshakeStepFailed
+     | _ -> None)
+  | step::rest ->
+    let stop last = if List.isEmpty rest then Some last else None in
+    match step.HT.action with
+    | HT.StartServer -> replay_status (fuel - 1) after rest
+    | HT.Local BL.LocalProcessed _ -> replay_status (fuel - 1) after rest
+    | HT.Local BL.LocalNotReady _ ->
+      (match rest with
+       | network::tail ->
+         (match network.HT.action with
+          | HT.Network _ _ _ _ result ->
+            (match result.BN.completed_drive_outcome with
+             | BS.DriveYield _ _ _ _ | BS.DriveProgress _ _ _ ->
+               replay_status (fuel - 1) after tail
+             | BS.DriveExhausted ->
+               if List.isEmpty tail then Some HandshakeExhausted else None
+             | _ -> if List.isEmpty tail then Some HandshakeStepFailed else None)
+          | _ -> None)
+       | [] -> None)
+    | HT.Local BL.LocalTransportFailed _ -> stop HandshakeTransportFailed
+    | HT.Local _ _ -> stop HandshakeStepFailed
+    | HT.Flight BH.ServerFlightOk _ _ -> replay_status (fuel - 1) after rest
+    | HT.Flight BH.ServerFlightTransportFailed _ _ -> stop HandshakeTransportFailed
+    | HT.Flight _ _ _ -> stop HandshakeStepFailed
+    | HT.StoppedRefresh HT.RefreshRandomFailed _ -> stop HandshakeRandomFailed
+    | HT.StoppedRefresh HT.RefreshSelectionNotReady _ -> stop HandshakeSelectionNotReady
+    | HT.StoppedRefresh HT.RefreshSentinelCollision _ -> stop HandshakeSentinelCollision
+    | HT.Network _ _ _ _ _ -> None
 
 let rec finished_draws (last:handshake_status) (draws:RT.trace) : Tot prop =
   match draws with
@@ -89,12 +129,13 @@ let current_handshake_indexed
   (history:RT.trace) (fuel:nat) (last:handshake_status)
   (before after:CS.connection_state) (certificate_chain buffered:B.bytes) (buffered_len:SZ.t)
   : slprop =
-  exists* draws.
+  exists* draws steps.
     GR.pts_to log (List.append history draws) **
-    HC.io_outputs d received before after certificate_chain identity secret buffered buffered_len
-      (2 * fuel) (last = HandshakeTransportFailed) (last = HandshakeOk) draws **
+    HC.journal d received before after certificate_chain identity secret buffered buffered_len
+      (2 * fuel) (last = HandshakeTransportFailed) (last = HandshakeOk) draws steps **
     pure (bounded_draws fuel last draws /\ selection_source before after draws /\
-      SigTrace.source identity secret before after draws)
+      SigTrace.source identity secret before after draws /\
+      replay_status fuel after steps == Some last)
 
 ghost fn forget_input_indices
   (#log:GR.ref RT.trace) (d:DS.buffered_driver) (fuel:nat) (last:handshake_status)
