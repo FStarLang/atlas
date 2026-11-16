@@ -226,6 +226,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerKeyInstallation` | Recovers legal installation updates and their exact record keys. Ready installations succeed without I/O or entropy; two priority-selected handshake installations establish protected-flight entry with write sequence zero. |
 | `Atlas.KeySchedule.ServerInstallationPrefix` | Extracts the exact zero-, one-, or two-installation prefix from the actual mixed journal and remaining outer fuel. Proves silent exhaustion at fuel zero/one, or protected-flight entry at fuel two or more. |
 | `Atlas.KeySchedule.ServerPostHello` | Public controller for the two silent installations followed by the bounded protected flight. Proves exact actual-prefix bytes, action count, entropy, recovered signing source and local replay status; preserves all mass under the explicit conditional RNG law. |
+| `Atlas.KeySchedule.ServerAwaitFinished` | Extracts the next actual empty local probe and network operation after application installation, retaining causal input receipts and exact outer fuel/failure accounting. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1154,6 +1155,19 @@ installation changes only the public action count, not wire bytes or entropy.
 The extended controller preserves the exact stopped outer returns and
 remaining fuel, and its conditional sampling law remains normalized and
 refines the ideal source without conditioning on success.
+The client-handshake read key and sequence-zero read record are now derived
+from the actual handshake secret and ServerHello transcript, then preserved
+through every protected send, signing, and application-write installation.
+`ServerAwaitFinished.extract` uses this receive-boundary state to recover
+the next actual empty `LocalNotReady` probe and network operation, rather than
+assuming that a receive occurred. Zero outer fuel exhausts without either
+entry. Otherwise the pair consumes one outer iteration and retains the actual
+read-start history, authorized chunks, processed input, and remaining read
+receipt. Yield continues with fuel minus one; rejection and read exhaustion
+retain their terminal outer statuses and empty suffixes. `application_reads`
+preserves the physical read index across the preceding entirely local prefix.
+This does not yet identify the network input as an honest client's Finished
+or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
 endpoint/controller correspondence or its joint DH/auxiliary-entropy law.
 `WriteReplay.server_packets` separates these content proofs from the

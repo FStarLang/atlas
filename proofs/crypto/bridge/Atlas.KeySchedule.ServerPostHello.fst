@@ -40,6 +40,15 @@ let rec draws_append (left right:list HT.step)
     draws_append rest right;
     LP.append_assoc (HT.step_draws step.action) (HT.draws rest) (HT.draws right)
 
+let reader_frame (origin before after:CS.connection_state)
+  : Lemma
+      (requires Install.handshake_reader origin before /\
+        after.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
+        after.cs_model.model_record.record_read == before.cs_model.model_record.record_read)
+      (ensures Install.handshake_reader origin after)
+  = ()
+
 let actual chain identity secret signer hello alg traffic config fuel last before after steps
     f write index initial =
   InstallPrefix.extract identity secret traffic fuel last before after steps;
@@ -62,7 +71,8 @@ let actual chain identity secret signer hello alg traffic config fuel last befor
           (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic
           part.installations.middle part.flight.middle) in
       Install.completed_pending chain hello signature (CS.traffic_record_epoch CS.TrafficHandshake)
-        alg 0 traffic part.installations.middle part.flight.middle
+        alg 0 traffic part.installations.middle part.flight.middle;
+      reader_frame before part.installations.middle part.flight.middle
     );
     with_installations 2 result
   )
@@ -104,7 +114,8 @@ let actual_application chain identity secret signer hello alg traffic config fue
       (Some?.v before.cs_model.model_handshake.hs_keys.ks_master_secret)
       (C.sha256 part.flight.middle.cs_model.model_handshake.hs_transcript) in
     InstallPrefix.application identity secret application remaining_fuel last part.flight.middle after
-      part.flight.remaining (E.to_bytes result.output.sent)
+      part.flight.remaining (E.to_bytes result.output.sent);
+    reader_frame before part.flight.middle app.middle
   ) else (
     assert (part.flight.remaining == []);
     assert (app.front == [] /\ app.local_steps == [] /\ app.remaining == [])
@@ -128,3 +139,9 @@ let run_application_normalized rng policy history f fuel write index initial hel
   D.expect_map_as
     (run rng history f fuel write index initial hello traffic)
     (with_application fuel) (fun _ -> 1.0R) (fun _ -> 1.0R)
+
+let application_reads fuel before steps received =
+  let part = cut fuel before steps in
+  Prefix.cut_reads (if fuel < 2 then fuel else 2) before steps received;
+  Prefix.cut_reads (protected_budget fuel) part.installations.middle part.installations.remaining received;
+  Prefix.cut_reads (if fuel <= 7 then 0 else 1) part.flight.middle part.flight.remaining received

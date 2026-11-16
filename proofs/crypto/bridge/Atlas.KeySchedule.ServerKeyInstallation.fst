@@ -17,6 +17,7 @@ module Reach = TLS13.Spec.StateMachine.Reachability
 module Lemmas = TLS13.ConnectionState.Lemmas
 module RTC = FStar.ReflexiveTransitiveClosure
 module Replay = Atlas.KeySchedule.ServerFlightReplay
+module K = TLS13.Keys
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -66,6 +67,11 @@ let handshake_write identity secret step traffic =
   assert (CS.traffic_install_matches_key_schedule_for_role CS.ServerEndpoint
     step.before.cs_model.model_handshake install.install_payload)
 
+let handshake_read identity secret step traffic =
+  let install = recorded identity secret step in
+  assert (CS.traffic_install_matches_key_schedule_for_role CS.ServerEndpoint
+    step.before.cs_model.model_handshake install.install_payload)
+
 let handshake_read_frame (identity secret:B.bytes) (step:LT.step)
   : Lemma
       (requires LT.valid identity secret step /\ step.kind == ST.LocalInstallClientHandshakeTrafficKeys /\
@@ -89,6 +95,10 @@ let handshake_pair identity secret first second traffic =
   succeeds identity secret second;
   let second_install = recorded identity secret second in
   frame identity secret second;
+  let client = K.client_handshake_traffic_secret
+    (Some?.v first.before.cs_model.model_handshake.hs_keys.ks_handshake_secret)
+    (C.sha256 first.before.cs_model.model_handshake.hs_transcript) in
+  handshake_read identity secret second client;
   handshake_read_frame identity secret second
 
 let application_write identity secret step traffic =

@@ -1,0 +1,71 @@
+module Atlas.KeySchedule.ServerAwaitFinished
+
+module B = TLS13.Bytes
+module CS = TLS13.Spec.StateMachine
+module HT = TLS13.Impl.Server.HandshakeTrace
+module LT = TLS13.Impl.Server.LocalTrace
+module ST = TLS13.Impl.Server.Types
+module BL = TLS13.Impl.Server.Driver.BufferedLocal
+module BN = TLS13.Impl.Server.Driver.BufferedNetwork
+module BS = Common.BufferedStream
+module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
+module ID = FStar.IndefiniteDescription
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let no_local_step (identity secret:B.bytes) (step:LT.step)
+  : Lemma (requires waiting step.before /\ LT.valid identity secret step) (ensures False)
+  =
+  let chain = ID.indefinite_description_ghost B.bytes
+    (fun chain -> ST.server_local_event_input_ready_with_credentials
+      step.before step.kind B.empty chain identity) in
+  match step.kind with
+  | ST.LocalStartServer
+  | ST.LocalSelectServerParameters
+  | ST.LocalDeriveSharedSecret
+  | ST.LocalInstallClientHandshakeTrafficKeys
+  | ST.LocalInstallServerHandshakeTrafficKeys
+  | ST.LocalInstallClientApplicationTrafficKeys
+  | ST.LocalInstallServerApplicationTrafficKeys
+  | ST.LocalSignCertificateVerify
+  | ST.LocalVerifyClientFinished
+  | ST.LocalDeliverApplicationData
+  | ST.LocalSendServerHello
+  | ST.LocalSendEncryptedExtensions
+  | ST.LocalSendCertificate
+  | ST.LocalSendCertificateVerify
+  | ST.LocalSendServerFinished
+  | ST.LocalSendApplicationData
+  | ST.LocalSendCloseNotify
+  | ST.LocalSendKeyUpdate
+  | ST.LocalSendKeyUpdateRequested
+  | ST.LocalFail -> ()
+
+let local_result (identity secret:B.bytes) (before after:CS.connection_state)
+  (last:BL.local_status) (steps:list LT.step)
+  : Lemma
+      (requires waiting before /\ BL.execution before after identity secret 1 last steps /\
+        (last == BL.LocalUnsupported ==> BL.unsupported before))
+      (ensures after == before /\ steps == [] /\ last == BL.LocalNotReady)
+  =
+  match steps with
+  | [] -> assert (not (BL.unsupported before))
+  | step::_ -> no_local_step identity secret step
+
+let extract identity secret fuel last before after steps received =
+  if fuel = 0 then None
+  else match steps with
+  | [] -> false_elim ()
+  | first::rest ->
+    match first.action with
+    | HT.Local status local_steps ->
+      local_result identity secret before first.after status local_steps;
+      match rest with
+      | [] -> false_elim ()
+      | network::remaining ->
+        match network.action with
+        | HT.Network old_network output old_app app result ->
+          HT.network_sent before network.after old_network output old_app app result;
+          Some {network; remaining}
+        | _ -> false_elim ()
+    | _ -> false_elim ()

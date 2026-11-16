@@ -41,6 +41,14 @@ let rec cut_correct budget identity secret before after steps initial_sent initi
         ) else LP.append_l_nil (LT.draws local_steps)
       | _ -> ()
 
+let rec cut_reads budget before steps received =
+  if budget > 0 then match steps with
+  | [] -> ()
+  | step::rest ->
+    match step.action with
+    | HT.Local Local.LocalProcessed _ -> cut_reads (budget-1) step.after rest received
+    | _ -> ()
+
 let ready_action position identity secret step =
   match step.HT.action with
   | HT.StartServer -> ()

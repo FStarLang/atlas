@@ -63,6 +63,12 @@ val cut_correct (budget:nat) (identity secret:B.bytes)
            (match part.remaining with | [] -> True | next::_ -> not (HT.Local? next.action)))))
       (decreases budget)
 
+val cut_reads (budget:nat) (before:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  : Lemma
+      (requires HT.reads_from received steps)
+      (ensures HT.reads_from received (cut budget before steps).remaining)
+      (decreases budget)
+
 val ready_action (position:Replay.phase) (identity secret:B.bytes) (step:HT.step)
   : Lemma
       (requires HT.valid identity secret step /\ Replay.at_phase position step.before /\

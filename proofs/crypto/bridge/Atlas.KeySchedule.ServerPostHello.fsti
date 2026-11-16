@@ -20,6 +20,7 @@ module L = FStar.List.Tot
 module K = TLS13.Keys
 module Records = Atlas.KeySchedule.Records
 module Schedule = TLS13.Impl.Server.Schedule
+module Await = Atlas.KeySchedule.ServerAwaitFinished
 
 open FStar.Real
 
@@ -95,6 +96,7 @@ val actual (chain:Flight.chain) (identity secret:B.bytes)
         (result.output.status == Write.Finished ==>
           fuel >= 7 /\ result.output.attempted == 7 /\
           Install.application_pending part.flight.middle /\
+          Install.handshake_reader before part.flight.middle /\
           part.flight.middle.cs_model.model_config == before.cs_model.model_config /\
           CS.negotiated_aead_alg part.flight.middle.cs_model.model_handshake == alg /\
           part.flight.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
@@ -186,6 +188,7 @@ val actual_application (chain:Flight.chain) (identity secret:B.bytes)
           app.remaining == [] /\ last == Workflow.HandshakeExhausted) /\
         (result.output.status == Write.Finished ==>
           fuel >= 8 /\ result.output.attempted == 8 /\
+          Await.waiting app.middle /\ Install.handshake_reader before app.middle /\
           not (Schedule.local_available app.middle) /\
           app.middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent /\
           app.middle.cs_model.model_handshake.hs_transcript == part.flight.middle.cs_model.model_handshake.hs_transcript /\
@@ -217,3 +220,8 @@ val run_application_normalized (rng:Random.source) (policy:Random.failure_policy
   : Lemma
       (requires Random.per_call rng policy)
       (ensures D.mass (run_application rng history f fuel write index initial hello traffic) == 1.0R)
+
+val application_reads (fuel:nat) (before:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  : Lemma
+      (requires HT.reads_from received steps)
+      (ensures HT.reads_from received (application_cut fuel before steps).remaining)

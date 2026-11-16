@@ -60,6 +60,7 @@ val extract (identity secret:B.bytes) (traffic:C.secret)
          (fuel < 2 ==> part.remaining == [] /\ after == part.middle /\ last == Workflow.HandshakeExhausted) /\
          (fuel >= 2 ==>
            Replay.at_phase 0 part.middle /\
+           Install.handshake_reader before part.middle /\
            Install.application_uninstalled part.middle /\
            (let alg = CS.negotiated_aead_alg before.cs_model.model_handshake in
             part.middle.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==

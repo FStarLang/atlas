@@ -13,6 +13,7 @@ module Replay = Atlas.KeySchedule.ServerFlightReplay
 module BH = TLS13.Impl.Server.Driver.BufferedHandshake
 module T = TLS13.Types
 module Reach = TLS13.Spec.StateMachine.Reachability
+module K = TLS13.Keys
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -71,6 +72,30 @@ val handshake_write (identity secret:B.bytes) (step:LT.step) (traffic:C.secret)
          step.after.cs_model.model_record.record_write ==
            Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))
 
+val handshake_read (identity secret:B.bytes) (step:LT.step) (traffic:C.secret)
+  : Lemma
+      (requires LT.valid identity secret step /\ step.kind == ST.LocalInstallClientHandshakeTrafficKeys /\
+        step.response.status == ST.StepOk /\
+        CS.expected_traffic_secret_for_role CS.ServerEndpoint step.before.cs_model.model_handshake
+          CS.TrafficHandshake CS.TrafficRead == Some traffic)
+      (ensures
+        (let alg = CS.negotiated_aead_alg step.before.cs_model.model_handshake in
+         step.after.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic ==
+           Some (CS.traffic_key_material_for_secret alg traffic) /\
+         step.after.cs_model.model_record.record_read ==
+           Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))
+
+let handshake_reader (origin current:CS.connection_state) : GTot prop =
+  match origin.cs_model.model_handshake.hs_keys.ks_handshake_secret with
+  | None -> False
+  | Some handshake ->
+    let alg = CS.negotiated_aead_alg origin.cs_model.model_handshake in
+    let traffic = K.client_handshake_traffic_secret handshake (C.sha256 origin.cs_model.model_handshake.hs_transcript) in
+    current.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic ==
+      Some (CS.traffic_key_material_for_secret alg traffic) /\
+    current.cs_model.model_record.record_read ==
+      Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic
+
 let uninstalled (st:CS.connection_state) : prop =
   let hs = st.cs_model.model_handshake in
   hs.hs_keys.ks_client_handshake_traffic == None /\ hs.hs_keys.ks_server_handshake_traffic == None /\
@@ -107,6 +132,7 @@ val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.s
         second.kind == ST.LocalInstallClientHandshakeTrafficKeys /\
         first.response.status == ST.StepOk /\ second.response.status == ST.StepOk /\
         Replay.at_phase 0 second.after /\
+        handshake_reader first.before second.after /\
         application_uninstalled second.after /\
         second.after.cs_model.model_handshake.hs_keys.ks_master_secret ==
           first.before.cs_model.model_handshake.hs_keys.ks_master_secret /\
@@ -145,6 +171,8 @@ val completed_pending (chain:Atlas.KeySchedule.ServerFlight.chain) (hello:B.byte
         before.cs_model.model_config.config_role == CS.ServerEndpoint /\
         Replay.completed_state chain hello signature epoch alg sequence traffic before after)
       (ensures application_pending after /\
+        after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
+        after.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
         after.cs_model.model_config == before.cs_model.model_config /\
         after.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
         after.cs_model.model_handshake.hs_keys.ks_master_secret ==
