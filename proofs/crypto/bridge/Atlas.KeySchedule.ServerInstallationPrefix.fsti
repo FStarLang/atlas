@@ -53,6 +53,7 @@ val extract (identity secret:B.bytes) (traffic:C.secret)
          HT.received before.cs_wire_log.raw_received part.front == before.cs_wire_log.raw_received /\
          part.middle.cs_model.model_config == before.cs_model.model_config /\
          part.middle.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
+         part.middle.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
          part.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
            before.cs_model.model_handshake.hs_keys.ks_master_secret /\
          Workflow.replay_status (fuel - budget) after part.remaining == Some last /\
@@ -68,7 +69,7 @@ val extract (identity secret:B.bytes) (traffic:C.secret)
 
 val application (identity secret:B.bytes) (traffic:C.secret)
   (fuel:nat) (last:Workflow.handshake_status)
-  (before after:CS.connection_state) (steps:list HT.step)
+  (before after:CS.connection_state) (steps:list HT.step) (initial:B.bytes)
   : Lemma
       (requires Install.application_pending before /\ not (BL.certificate_guard_failed before) /\
         CS.expected_traffic_secret_for_role CS.ServerEndpoint before.cs_model.model_handshake
@@ -83,7 +84,7 @@ val application (identity secret:B.bytes) (traffic:C.secret)
          steps == L.append part.front part.remaining /\
          HT.follows identity secret part.middle after part.remaining /\ HT.ordered part.remaining /\
          HT.draws part.front == [] /\
-         HT.sent before.cs_wire_log.raw_sent part.front == before.cs_wire_log.raw_sent /\
+         HT.sent initial part.front == initial /\
          HT.received before.cs_wire_log.raw_received part.front == before.cs_wire_log.raw_received /\
          part.middle.cs_model.model_config == before.cs_model.model_config /\
          part.middle.cs_model.model_control == before.cs_model.model_control /\

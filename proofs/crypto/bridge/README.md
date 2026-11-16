@@ -1125,7 +1125,8 @@ failure, or fuel exhaustion, with no remaining mixed entries. A public
 `NotReady` outcome is impossible under the supported profile; a `Finished`
 outcome completes only this prefix and leaves the later handshake to continue.
 Completion takes exactly seven local actions and retains the actual
-`HsServerFinishedSent` state, unchanged handshake keys/configuration, write
+`HsServerFinishedSent` state, unchanged handshake keys/configuration and stored
+ServerHello (hence the negotiated AEAD), write
 sequence four, and the transcript containing Finished computed with this
 execution's handshake traffic key. The successful signing witness comes from
 the same actual journal, not a caller-supplied flight. This receipt identifies
@@ -1143,9 +1144,17 @@ local action available before receiving client Finished. Its remaining-journal
 equation accounts for the additional iteration. The application material is
 related to the current state-machine key schedule, not an independently
 assumed installation result.
-Its sampling law is
-normalized and refines the ideal conditional source without conditioning on
-success. This is still a post-ServerHello prefix controller, not the complete
+`run_application` and `actual_application` compose all eight iterations into
+one public controller and actual-journal correspondence. Seven available
+iterations finish the protected flight but exhaust before application
+installation; eight complete this extended prefix. The installed key is
+derived from the preserved actual master secret and this execution's Finished
+transcript, not supplied as another correspondence premise. The extra
+installation changes only the public action count, not wire bytes or entropy.
+The extended controller preserves the exact stopped outer returns and
+remaining fuel, and its conditional sampling law remains normalized and
+refines the ideal source without conditioning on success.
+This is still a post-ServerHello prefix controller, not the complete
 endpoint/controller correspondence or its joint DH/auxiliary-entropy law.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with

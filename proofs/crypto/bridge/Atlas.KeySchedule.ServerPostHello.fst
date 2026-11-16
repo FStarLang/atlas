@@ -17,6 +17,8 @@ module Replay = Atlas.KeySchedule.ServerFlightReplay
 module Flight = Atlas.KeySchedule.ServerFlight
 module Write = Atlas.KeySchedule.WriteReplay
 module ID = FStar.IndefiniteDescription
+module K = TLS13.Keys
+module C = TLS13.Crypto.Spec
 
 open FStar.Real
 
@@ -87,3 +89,42 @@ let run_normalized rng policy history f fuel write index initial hello traffic =
       (Sampling.run rng history f (protected_budget fuel) write (index+2) initial hello traffic)
       (with_installations 2) (fun _ -> 1.0R) (fun _ -> 1.0R)
   )
+
+let actual_application chain identity secret signer hello alg traffic config fuel last before after steps
+    f write index initial =
+  let result = actual chain identity secret signer hello alg traffic config fuel last before after steps
+    f write index initial in
+  let part = cut fuel before steps in
+  let app = application_cut fuel before steps in
+  HT.sent_append (E.to_bytes initial) (front part) app.front;
+  draws_append (front part) app.front;
+  if result.output.status = Write.Finished then (
+    let remaining_fuel = if fuel <= 7 then 0 else fuel-7 in
+    let application = K.server_application_traffic_secret
+      (Some?.v before.cs_model.model_handshake.hs_keys.ks_master_secret)
+      (C.sha256 part.flight.middle.cs_model.model_handshake.hs_transcript) in
+    InstallPrefix.application identity secret application remaining_fuel last part.flight.middle after
+      part.flight.remaining (E.to_bytes result.output.sent)
+  ) else (
+    assert (part.flight.remaining == []);
+    assert (app.front == [] /\ app.local_steps == [] /\ app.remaining == [])
+  );
+  with_application fuel result
+
+let run_application_refines rng policy history f fuel write index initial hello traffic =
+  run_refines rng policy history f fuel write index initial hello traffic;
+  let concrete = run rng history f fuel write index initial hello traffic in
+  let ideal = run (Random.ideal_source policy) history f fuel write index initial hello traffic in
+  let law (test:Sampling.outcome -> Tot real)
+    : Lemma (D.expect (run_application rng history f fuel write index initial hello traffic) test ==
+        D.expect (run_application (Random.ideal_source policy) history f fuel write index initial hello traffic) test) =
+    let observe (result:Sampling.outcome) : Tot real = test (with_application fuel result) in
+    D.expect_map_as concrete (with_application fuel) test observe;
+    D.expect_map_as ideal (with_application fuel) test observe in
+  FStar.Classical.forall_intro law
+
+let run_application_normalized rng policy history f fuel write index initial hello traffic =
+  run_normalized rng policy history f fuel write index initial hello traffic;
+  D.expect_map_as
+    (run rng history f fuel write index initial hello traffic)
+    (with_application fuel) (fun _ -> 1.0R) (fun _ -> 1.0R)

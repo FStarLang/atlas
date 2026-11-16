@@ -101,10 +101,10 @@ let extract identity secret traffic fuel last before after steps =
       pair_cut before first second remaining first_local second_local;
       Install.handshake_pair identity secret first_local second_local traffic
 
-let application identity secret traffic fuel last before after steps =
+let application identity secret traffic fuel last before after steps initial =
   let budget = if fuel = 0 then 0 else 1 in
   Prefix.cut_correct budget identity secret before after steps
-    before.cs_wire_log.raw_sent before.cs_wire_log.raw_received;
+    initial before.cs_wire_log.raw_received;
   if fuel = 0 then ()
   else match steps with
   | [] -> no_empty_return fuel after
@@ -114,5 +114,7 @@ let application identity secret traffic fuel last before after steps =
       { Prefix.front=[first]; Prefix.local_steps=[local]; Prefix.remaining=rest;
         Prefix.middle=first.after; Prefix.last=BL.LocalProcessed });
     assert (Workflow.replay_status (fuel-1) after rest == Some last);
-    Install.application_write identity secret local traffic;
-    Install.frame identity secret local
+    Install.frame identity secret local;
+    FStar.Seq.append_empty_r initial;
+    assert (HT.sent initial [first] == initial);
+    Install.application_write identity secret local traffic

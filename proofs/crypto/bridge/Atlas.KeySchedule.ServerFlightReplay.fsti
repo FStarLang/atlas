@@ -180,6 +180,7 @@ val recorded_gate (position:phase) (identity secret:B.bytes) (step:LT.step)
 
 let retained (before after:CS.connection_state) : prop =
   after.cs_model.model_config == before.cs_model.model_config /\
+  after.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
   after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys
 
 let transferred (before after:CS.connection_state) (message:M.handshake_msg) : GTot prop =
