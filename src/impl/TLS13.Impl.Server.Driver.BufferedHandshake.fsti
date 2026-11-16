@@ -241,6 +241,25 @@ let select_derive_from_payload_success_correct
     selection_from_payload_correct st0 st1 payload /\
     derive_shared_secret_from_payload_correct st1 st2 resp payload
 
+noextract
+let classical_server_hello_produced
+  (before after:CS.connection_state) (payload:B.bytes) : prop =
+  exists (selected derived:CS.connection_state) (response:ST.server_response).
+    selection_from_payload_correct before selected payload /\
+    response.ST.status == ST.StepOk /\
+    derive_shared_secret_from_payload_correct selected derived response payload /\
+    server_hello_from_payload_correct derived after payload
+
+noextract
+[@@"opaque_to_smt"]
+let server_hello_produced
+  (before after:CS.connection_state) (payload:B.bytes) (result:server_flight_result) : prop =
+  (result == ServerFlightOk \/ result == ServerFlightTransportFailed) ==>
+    (classical_server_hello_produced before after payload \/
+     (match after.CS.cs_model.CS.model_handshake.CS.hs_server_selection with
+      | Some selection -> selection.CS.server_selected_group == T.X25519mlkem768
+      | None -> False))
+
 fn start_server_once_indexed
   (d:DS.buffered_driver)
   (empty_payload:array U8.t)
@@ -572,6 +591,7 @@ fn select_derive_send_server_hello_from_payload_once_indexed
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 
 fn select_derive_send_server_hello_from_payload_once
@@ -622,6 +642,7 @@ fn select_derive_send_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 
 (** Whether the stored ClientHello may be answered with X25519MLKEM768
@@ -726,6 +747,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once_indexed
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 
 fn select_derive_send_hybrid_server_hello_from_payload_once
@@ -770,4 +792,5 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)

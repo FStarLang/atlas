@@ -50,6 +50,7 @@ let valid (identity secret:B.bytes) (s:step) : prop =
   | Flight status material output ->
     s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
     BH.flight_output_correct s.before s.after status output /\
+    BH.server_hello_produced s.before s.after material status /\
     BH.selection_payload_transition s.before s.after material /\ Sig.same s.before s.after
   | Network old_network network old_application application result ->
     not (Schedule.local_available s.before) /\

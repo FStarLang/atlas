@@ -397,6 +397,7 @@ ghost fn record_flight
   (flight:BH.server_flight_result)
   requires BH.current_flight_indexed d 'model 'received 'committed before after 'certificate_chain identity 'buffered 'buffered_len flight **
     pure (BH.selection_payload_transition before after material /\ Sig.same before after /\
+      BH.server_hello_produced before after material flight /\
       before.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
       event == { RT.width = 128; RT.value = Some material })
   ensures exists* events.

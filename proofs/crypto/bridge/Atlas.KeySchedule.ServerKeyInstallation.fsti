@@ -10,6 +10,8 @@ module Schedule = TLS13.Impl.Server.Schedule
 module C = TLS13.Crypto.Spec
 module Records = Atlas.KeySchedule.Records
 module Replay = Atlas.KeySchedule.ServerFlightReplay
+module BH = TLS13.Impl.Server.Driver.BufferedHandshake
+module T = TLS13.Types
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -60,15 +62,18 @@ val handshake_write (identity secret:B.bytes) (step:LT.step) (traffic:C.secret)
          step.after.cs_model.model_record.record_write ==
            Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))
 
-let pending (st:CS.connection_state) : prop =
+let uninstalled (st:CS.connection_state) : prop =
   let hs = st.cs_model.model_handshake in
-  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
-  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerHelloSent /\
-  Some? hs.hs_keys.ks_handshake_secret /\
   hs.hs_keys.ks_client_handshake_traffic == None /\ hs.hs_keys.ks_server_handshake_traffic == None /\
   hs.hs_encrypted_extensions == None /\ hs.hs_certificate == None /\ hs.hs_certificate_verify == None /\
   not hs.hs_certificate_verify_verified /\
   hs.hs_buffers.hb_certificate_leaf_der == None /\ hs.hs_buffers.hb_certificate_verify_input == None
+
+let pending (st:CS.connection_state) : prop =
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerHelloSent /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+  uninstalled st
 
 val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.secret)
   : Lemma
@@ -90,3 +95,14 @@ val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.s
            Some (CS.traffic_key_material_for_secret alg traffic) /\
          second.after.cs_model.model_record.record_write ==
            Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))
+
+val from_server_hello (before after:CS.connection_state) (payload:B.bytes)
+  (result:BH.server_flight_result)
+  : Lemma
+      (requires
+        BH.server_hello_produced before after payload result /\
+        (result == BH.ServerFlightOk \/ result == BH.ServerFlightTransportFailed) /\
+        Some? after.cs_model.model_handshake.hs_server_selection /\
+        (Some?.v after.cs_model.model_handshake.hs_server_selection).server_selected_group == T.X25519 /\
+        before.cs_model.model_config.config_role == CS.ServerEndpoint /\ uninstalled before)
+      (ensures pending after /\ after.cs_model.model_config == before.cs_model.model_config)

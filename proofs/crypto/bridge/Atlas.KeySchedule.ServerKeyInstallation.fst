@@ -9,6 +9,8 @@ module ID = FStar.IndefiniteDescription
 module Seq = FStar.Seq
 module Output = TLS13.Impl.Server.Driver.LocalOutput
 module Schedule = TLS13.Impl.Server.Schedule
+module BH = TLS13.Impl.Server.Driver.BufferedHandshake
+module C = TLS13.Crypto.Spec
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -78,3 +80,55 @@ let handshake_pair identity secret first second traffic =
   let second_install = recorded identity secret second in
   frame identity secret second;
   handshake_read_frame identity secret second
+
+let selected_frame (before after:CS.connection_state) (payload:B.bytes)
+  : Lemma
+      (requires uninstalled before /\ BH.selection_from_payload_correct before after payload)
+      (ensures uninstalled after /\ after.cs_model.model_config == before.cs_model.model_config)
+  =
+  match before.cs_model.model_handshake.hs_client_hello, before.cs_model.model_config.config_server with
+  | Some _, Some _ -> ()
+  | _ -> ()
+
+let derived_frame (before after:CS.connection_state) (shared:C.x25519_shared_secret)
+  : Lemma
+      (requires uninstalled before /\ after == CM.derived_shared_secret_state before shared)
+      (ensures uninstalled after /\ Some? after.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        after.cs_model.model_config == before.cs_model.model_config)
+  = ()
+
+let sent_frame (before after:CS.connection_state) (payload:B.bytes)
+  : Lemma
+      (requires uninstalled before /\
+        before.cs_model.model_config.config_role == CS.ServerEndpoint /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        BH.server_hello_from_payload_correct before after payload)
+      (ensures pending after /\ after.cs_model.model_config == before.cs_model.model_config)
+  = ()
+
+let from_server_hello before after payload result =
+  reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced;
+  assert (BH.classical_server_hello_produced before after payload);
+  let selected = ID.indefinite_description_ghost CS.connection_state
+    (fun selected -> exists (derived:CS.connection_state) (response:ST.server_response).
+      BH.selection_from_payload_correct before selected payload /\
+      response.status == ST.StepOk /\
+      BH.derive_shared_secret_from_payload_correct selected derived response payload /\
+      BH.server_hello_from_payload_correct derived after payload) in
+  let derived = ID.indefinite_description_ghost CS.connection_state
+    (fun derived -> exists (response:ST.server_response).
+      BH.selection_from_payload_correct before selected payload /\
+      response.status == ST.StepOk /\
+      BH.derive_shared_secret_from_payload_correct selected derived response payload /\
+      BH.server_hello_from_payload_correct derived after payload) in
+  let response = ID.indefinite_description_ghost ST.server_response
+    (fun response ->
+      BH.selection_from_payload_correct before selected payload /\
+      response.status == ST.StepOk /\
+      BH.derive_shared_secret_from_payload_correct selected derived response payload /\
+      BH.server_hello_from_payload_correct derived after payload) in
+  let shared = ID.indefinite_description_ghost C.x25519_shared_secret
+    (fun shared -> derived == CM.derived_shared_secret_state selected shared) in
+  selected_frame before selected payload;
+  derived_frame selected derived shared;
+  sent_frame derived after payload

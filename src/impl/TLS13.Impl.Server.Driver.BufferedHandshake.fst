@@ -1628,8 +1628,10 @@ fn select_derive_send_server_hello_from_payload_once_indexed
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 {
+  reveal_opaque (`%server_hello_produced) server_hello_produced;
   let _ =
     select_default_server_parameters_from_payload_once
       d
@@ -1750,6 +1752,8 @@ fn select_derive_send_server_hello_from_payload_once_indexed
             (DS.server_driver_history 'received
               (B.append st_derived.CS.cs_wire_log.CL.raw_sent
                 (CPI.output_prefix sent_network write_result.BN.local_write_written))));
+      assert (pure (classical_server_hello_produced
+        'st0 st_sent (Ghost.reveal 'payload_bytes)));
       if complete {
         record_flight_output_indexed d #'st0 #st_derived #st_sent #sent_network #sent_application #'payload_bytes
           write_result ServerFlightOk;
@@ -1818,6 +1822,7 @@ fn select_derive_send_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 {
   unfold (DS.buffered_driver_exactly
@@ -2597,8 +2602,10 @@ fn select_derive_send_hybrid_server_hello_from_payload_once_indexed
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 {
+  reveal_opaque (`%server_hello_produced) server_hello_produced;
   let mut server_random = [| 0uy; 32sz |];
   let mut hybrid_private = [| 0uy; 64sz |];
   Mat.copy_server_random_and_hybrid_private_from_payload
@@ -2639,6 +2646,10 @@ fn select_derive_send_hybrid_server_hello_from_payload_once_indexed
       'model 'received 'committed 'sent);
     assert (pure (selected_material_from_payload
       st_selected (Ghost.reveal 'payload_bytes)));
+    assert (pure (
+      Some? st_selected.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+      (Some?.v st_selected.CS.cs_model.CS.model_handshake.CS.hs_server_selection).
+        CS.server_selected_group == T.X25519mlkem768));
     rewrite (pts_to shared ss_b) as (pts_to shared (Ghost.reveal ss));
     hybrid_derive_once
       d
@@ -2733,6 +2744,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 {
   unfold (DS.buffered_driver_exactly
