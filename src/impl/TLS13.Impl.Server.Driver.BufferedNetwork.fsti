@@ -338,6 +338,8 @@ let completed_drive_correct
   List.length (Ghost.reveal result.completed_drive_read_chunks) +
     SZ.v (BS.drive_fuel_left result.completed_drive_outcome) ==
       SZ.v (Ghost.reveal result.completed_drive_read_fuel) /\
+  (BS.DriveExhausted? result.completed_drive_outcome \/
+    0 < SZ.v (BS.drive_fuel_left result.completed_drive_outcome)) /\
   completed_drive_received_input st0 result /\
   (match result.completed_drive_outcome with
   | BS.DriveExhausted ->
@@ -347,6 +349,7 @@ let completed_drive_correct
   | BS.DriveYield network consumed _ _ ->
     let buffer_resp =
       network.buffered_network_read.network_read_buffer_resp in
+    not (W.record_prefix_incomplete (result_input network)) /\
     ST.server_network_bytes_end_to_end_correct
       st0
       st1
@@ -366,6 +369,7 @@ let completed_drive_correct
   | BS.DriveReject network error _ ->
     let buffer_resp =
       network.buffered_network_read.network_read_buffer_resp in
+    not (W.record_prefix_incomplete (result_input network)) /\
     ST.server_network_bytes_end_to_end_correct
       st0
       st1

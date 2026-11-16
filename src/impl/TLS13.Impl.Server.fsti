@@ -2417,6 +2417,8 @@ fn process_network_bytes
                    (Ghost.reveal 'raw_bytes)
                    network_out_bytes
                    app_out_bytes /\
+                (buffer_resp.ST.response.ST.status == ST.NeedMoreInput <==>
+                  W.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) /\
                 (buffer_resp.ST.response.ST.status == ST.NeedMoreInput ==>
                   W.record_prefix_incomplete (Ghost.reveal 'raw_bytes) /\
                   W.parse_record_wire (Ghost.reveal 'raw_bytes) == None /\

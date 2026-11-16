@@ -8458,6 +8458,7 @@ fn build_decoded_buffer_ok
                B.length (Ghost.reveal raw_record_bytes)))))
   returns r: L.decoded_network_buffer_result
   ensures
+    pure (L.NetworkBufferOk? r) **
     (match r with
      | L.NetworkBufferNeedMoreInput ->
        pure (
@@ -8563,6 +8564,8 @@ fn decode_network_buffer
   returns r: L.decoded_network_buffer_result
   ensures CR.connection_exactly c 'st0 **
           pts_to raw 'raw_bytes **
+          pure (L.NetworkBufferNeedMoreInput? r <==>
+            WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) **
           (match r with
            | L.NetworkBufferNeedMoreInput ->
              pure (
@@ -8655,6 +8658,8 @@ fn decode_network_buffer
     let b3 = raw.(3sz);
     let b4 = raw.(4sz);
     let flen = SZ.add (SZ.mul (u8_to_sz b3) 256sz) (u8_to_sz b4);
+    WS.lemma_read_u16_definition (Ghost.reveal 'raw_bytes) 3;
+    assert (pure (WS.read_u16 (Ghost.reveal 'raw_bytes) 3 == SZ.v flen));
     if (b1 = 0x03uy &&
         (b2 = 0x03uy || (b0 = 0x16uy && b2 = 0x01uy)) &&
         SZ.lte flen 16640sz &&
@@ -8663,6 +8668,7 @@ fn decode_network_buffer
       let consumed_len = SZ.add flen 5sz;
       if (SZ.lte consumed_len raw_len) {
         (* enough bytes for the first record; trailing bytes are allowed. *)
+        assert (pure (not (WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes))));
         let raw_record_vec = alloc_copy_slice raw raw_len 0sz consumed_len;
         with raw_record_bytes. assert (V.pts_to raw_record_vec raw_record_bytes);
         DW.lemma_parse_record_wire_buffer_prefix (Ghost.reveal 'raw_bytes)

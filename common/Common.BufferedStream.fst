@@ -833,6 +833,7 @@ ghost fn close_read_journal
     drive_post_received ep e st received outcome **
     pure (received == received_after initial chunks /\
       L.length chunks + SZ.v (drive_fuel_left outcome) == fuel /\
+      (DriveExhausted? outcome \/ 0 < SZ.v (drive_fuel_left outcome)) /\
       reads_authorized (ep.bse_needs_more st) pending chunks /\
       drive_input_matches ep.bse_result_input (received_after pending chunks) outcome)
   ensures traced_drive_post ep e st initial pending log history fuel outcome
@@ -843,6 +844,7 @@ ghost fn close_read_journal
     GR.pts_to log (L.append history reads) **
     drive_post_received ep e st (received_after initial reads) outcome **
     pure (L.length reads + SZ.v (drive_fuel_left outcome) == fuel /\
+      (DriveExhausted? outcome \/ 0 < SZ.v (drive_fuel_left outcome)) /\
       reads_authorized (ep.bse_needs_more st) pending reads /\
       drive_input_matches ep.bse_result_input (received_after pending reads) outcome)
     with chunks;

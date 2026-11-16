@@ -413,6 +413,7 @@ let traced_drive_post
     GR.pts_to log (L.append history chunks) **
     drive_post_received ep e initial (received_after received chunks) outcome **
     pure (L.length chunks + SZ.v (drive_fuel_left outcome) == fuel /\
+      (DriveExhausted? outcome \/ 0 < SZ.v (drive_fuel_left outcome)) /\
       reads_authorized (ep.bse_needs_more initial) pending chunks /\
       drive_input_matches ep.bse_result_input (received_after pending chunks) outcome)
 

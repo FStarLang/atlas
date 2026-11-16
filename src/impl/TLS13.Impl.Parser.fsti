@@ -252,6 +252,8 @@ fn decode_network_buffer
   returns r: L.decoded_network_buffer_result
   ensures CR.connection_exactly c 'st0 **
           pts_to raw 'raw_bytes **
+          pure (L.NetworkBufferNeedMoreInput? r <==>
+            WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) **
           (match r with
            | L.NetworkBufferNeedMoreInput ->
              pure (
