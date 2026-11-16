@@ -64,6 +64,10 @@ let run (rng:Random.source) (history:RT.trace)
   else D.map (with_installations 2)
     (Sampling.run rng history f (protected_budget fuel) write (index+2) initial hello traffic)
 
+val draws_append (left right:list HT.step)
+  : Lemma (HT.draws (L.append left right) == L.append (HT.draws left) (HT.draws right))
+      (decreases left)
+
 val actual (chain:Flight.chain) (identity secret:B.bytes)
   (signer:Signing.functions{Signing.realizes identity secret signer})
   (hello:B.bytes{B.length hello <= 16762}) (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
@@ -239,6 +243,13 @@ val application_reads (fuel:nat) (before:CS.connection_state) (steps:list HT.ste
   : Lemma
       (requires HT.reads_from received steps)
       (ensures HT.reads_from received (application_cut fuel before steps).remaining)
+
+val application_partition (identity secret:B.bytes) (fuel:nat)
+  (before after:CS.connection_state) (steps:list HT.step)
+  : Lemma
+      (requires HT.follows identity secret before after steps /\ HT.ordered steps)
+      (ensures steps == L.append (application_front fuel before steps)
+        (application_cut fuel before steps).remaining)
 
 val completed (chain:Flight.chain) (identity secret:B.bytes)
   (signer:Signing.functions{Signing.realizes identity secret signer})

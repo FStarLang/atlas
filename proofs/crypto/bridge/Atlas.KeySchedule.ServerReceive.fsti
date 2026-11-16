@@ -120,5 +120,6 @@ val actual (input_limit transcript_limit:nat) (alg:C.aead_alg) (sequence:nat)
          E.to_bytes result.received == HT.received (E.to_bytes received) steps /\
          result.reads == observations steps /\
          2 * L.length result.reads == L.length steps /\
-         HT.draws steps == []))
+         HT.draws steps == [] /\
+         (forall sent. HT.sent sent steps == sent)))
       (decreases fuel)

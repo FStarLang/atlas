@@ -226,6 +226,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerKeyInstallation` | Recovers legal installation updates and their exact record keys. Ready installations succeed without I/O or entropy; two priority-selected handshake installations establish protected-flight entry with write sequence zero. |
 | `Atlas.KeySchedule.ServerInstallationPrefix` | Extracts the exact zero-, one-, or two-installation prefix from the actual mixed journal and remaining outer fuel. Proves silent exhaustion at fuel zero/one, or protected-flight entry at fuel two or more. |
 | `Atlas.KeySchedule.ServerPostHello` | Public controller for the two silent installations followed by the bounded protected flight. Proves exact actual-prefix bytes, action count, entropy, recovered signing source and local replay status; preserves all mass under the explicit conditional RNG law. |
+| `Atlas.KeySchedule.ServerPostHelloReceive` | Composes the eight-action local prefix with the complete bounded CCS/Finished receive loop. Proves exact actual outer status, physical sent/received histories, read observations and entropy; reuses the same delayed signing sample and rebuilds the receive transcript under the supplied server traffic key. |
 | `Atlas.KeySchedule.ServerAwaitFinished` | Extracts the next actual empty local probe and network operation after application installation, retaining causal input receipts and exact outer fuel/failure accounting. |
 | `Atlas.KeySchedule.ReadReplay` | Public bounded read controller with a verified TLS-header classifier. Replays authorized actual chunks under a per-read public transport policy, including empty reads and exhaustion before processing newly received input. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
@@ -1273,15 +1274,34 @@ Finished on the last outer iteration still reports exhaustion, exactly as the
 actual entry guard does. The causal policy is stated only for actual individual
 reads and receives no parent secrets. This theorem starts at the installed
 awaiting-Finished boundary; composing it with the preceding public flight and
-deriving a joint endpoint probability law remain separate obligations.
+deriving a joint endpoint probability law are distinct obligations.
 The preceding flight and installation receipts now preserve the logical
 received history and the client-Finished flag. `actual_application` also retains
 the same signing sample, successful signature, and exact completed-flight
 transcript witness. These facts are derived from actual local transitions:
 sent-message raw-delta legality proves input preservation separately from the
-model-only handshake continuity lemma. They allow the next composition to
+model-only handshake continuity lemma. They allow the composition to
 recover receive metadata and pending-input coherence from the original entry
 state rather than assuming facts about a hidden intermediate state.
+`ServerPostHelloReceive.actual` now performs that composition, starting before
+the two handshake installations and ending at the actual outer return. It
+proves exact physical sent and received histories, all grouped read
+observations, the outer success/failure/exhaustion status, and the entire
+entropy suffix. The receive loop emits no additional output. Its initial
+metadata comes from the original client-Finished flag and the proved key
+installations; its transcript comes from the same signing sample as the
+protected flight and Finished recomputed under the supplied server key. A
+fixed 33507-byte transcript bound suffices, rather than a bound on a hidden
+intermediate state. The public controller receives traffic keys, not internal
+schedule parents. It preserves early transport/signing/fuel stops and the
+actual last-iteration Finished exhaustion.
+Its `run` samples only after the unsigned sends and signing readiness succeed.
+`unsampled` proves that earlier stops are independent of any hypothetical
+signing sample. Under the explicit conditional per-call RNG law, `run_refines`
+and `run_normalized` prove refinement and total probability mass, including
+failure outcomes. This remains a post-ServerHello controller theorem, not a
+joint law for actual DH selection, auxiliary entropy and transport, nor a
+complete client/server security transfer.
 The actual outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public
