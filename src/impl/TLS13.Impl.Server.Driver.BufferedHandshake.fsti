@@ -254,11 +254,12 @@ noextract
 [@@"opaque_to_smt"]
 let server_hello_produced
   (before after:CS.connection_state) (payload:B.bytes) (result:server_flight_result) : prop =
-  (result == ServerFlightOk \/ result == ServerFlightTransportFailed) ==>
+  TLS13.Spec.StateMachine.Reachability.connection_state_consistent before /\
+  ((result == ServerFlightOk \/ result == ServerFlightTransportFailed) ==>
     (classical_server_hello_produced before after payload \/
      (match after.CS.cs_model.CS.model_handshake.CS.hs_server_selection with
       | Some selection -> selection.CS.server_selected_group == T.X25519mlkem768
-      | None -> False))
+      | None -> False)))
 
 fn start_server_once_indexed
   (d:DS.buffered_driver)

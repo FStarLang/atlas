@@ -1093,13 +1093,15 @@ from two successful recorded steps with pending handshake keys, including the
 exact server write material and initial sequence zero. The read-side install
 preserves that write state. `from_server_hello` derives the pending installation
 state from the actual classical selection/derivation/canonical-send producer
-chain, assuming the initial protected-flight metadata and handshake traffic
-slots are empty. The mixed journal retains that chain for completed and partial
+chain. `uninstalled_at_client_hello` proves that the initial protected-flight
+metadata and handshake traffic slots are empty by induction over legal state
+reachability; the actual sender retains this reachability from its owned driver
+state. The mixed journal retains that chain for completed and partial
 ServerHello writes. Hybrid sends instead retain their selected hybrid group,
 so an X25519 receipt cannot use the hybrid alternative. Early derivation and
 send-readiness failures remain in the journal without a successful-send claim.
-Recovering the initial empty metadata from the whole run and accounting for
-early installation failures remain separate from the successful-pair lemma.
+Accounting for early installation failures and locating the successful
+installation pair in the remaining outer journal are still separate.
 `WriteReplay.server_packets` separates these content proofs from the
 per-operation public transport-policy relation. `couple` combines both with
 the actual journal's ordering to establish the replay obligations used by

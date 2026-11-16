@@ -11,6 +11,11 @@ module Output = TLS13.Impl.Server.Driver.LocalOutput
 module Schedule = TLS13.Impl.Server.Schedule
 module BH = TLS13.Impl.Server.Driver.BufferedHandshake
 module C = TLS13.Crypto.Spec
+module CL = TLS13.ConnectionLog
+module M = TLS13.Messages
+module Reach = TLS13.Spec.StateMachine.Reachability
+module Lemmas = TLS13.ConnectionState.Lemmas
+module RTC = FStar.ReflexiveTransitiveClosure
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -106,8 +111,120 @@ let sent_frame (before after:CS.connection_state) (payload:B.bytes)
       (ensures pending after /\ after.cs_model.model_config == before.cs_model.model_config)
   = ()
 
+let early_control (control:CS.connection_control_state) : bool =
+  match control with
+  | CS.ControlNew
+  | CS.ControlHandshaking CS.HsAwaitingClientHello
+  | CS.ControlHandshaking CS.HsClientHelloReceived -> true
+  | _ -> false
+
+let early_model (model:CS.connection_model) : prop =
+  model.model_config.config_role == CS.ServerEndpoint /\ early_control model.model_control ==>
+    uninstalled { CS.cs_model=model; CS.cs_wire_log=CL.empty_raw_io_log; CS.cs_event_log=[] }
+
+let local_early (before after:CS.connection_model) (event:CS.local_event)
+  : Lemma
+      (requires early_model before /\ CS.legal_local_event before event /\
+        CS.step_local_event before event == Some after)
+      (ensures early_model after)
+  =
+  match event, before.model_control with
+  | CS.LocalStartHandshake _, CS.ControlNew
+  | CS.LocalStartServer, CS.ControlNew
+  | CS.LocalSelectServerParameters _, CS.ControlHandshaking CS.HsClientHelloReceived
+  | CS.LocalDeriveSharedSecret _, CS.ControlHandshaking CS.HsClientHelloReceived
+  | CS.LocalDeriveSharedSecret _, CS.ControlHandshaking CS.HsServerHelloReceived
+  | CS.LocalValidateCertificate _, CS.ControlHandshaking CS.HsCertificateReceived
+  | CS.LocalVerifyCertificateSignature _, CS.ControlHandshaking CS.HsCertificateVerifyReceived
+  | CS.LocalSignCertificateVerify _, CS.ControlHandshaking CS.HsServerEncryptedFlightSent
+  | CS.LocalVerifyFinished _, CS.ControlHandshaking CS.HsServerFinishedReceived
+  | CS.LocalVerifyClientFinished _, CS.ControlHandshaking CS.HsClientFinishedReceived
+  | CS.LocalDeliverApplicationData _, CS.ControlApplicationData
+  | CS.LocalFail _, _ -> ()
+  | CS.LocalInstallTrafficKeys _, CS.ControlHandshaking _ -> ()
+  | CS.LocalInstallTrafficKeysForRole _, CS.ControlHandshaking _ -> ()
+  | _ -> ()
+
+let handshake_early (before after:CS.connection_model) (direction:CL.direction) (message:M.handshake_msg)
+  : Lemma
+      (requires early_model before /\ CS.legal_handshake_message before direction message /\
+        CS.step_handshake_message before direction message == Some after)
+      (ensures early_model after)
+  =
+  match direction, message, before.model_control with
+  | CL.Sent, M.ClientHello _, CS.ControlHandshaking CS.HsStarted
+  | CL.Received, M.ClientHello _, CS.ControlHandshaking CS.HsAwaitingClientHello
+  | CL.Received, M.ServerHello _, CS.ControlHandshaking CS.HsClientHelloSent
+  | CL.Sent, M.ServerHello _, CS.ControlHandshaking CS.HsClientHelloReceived
+  | CL.Sent, M.EncryptedExtensions _, CS.ControlHandshaking CS.HsServerHelloSent
+  | CL.Sent, M.Certificate _, CS.ControlHandshaking CS.HsServerEncryptedFlightSent
+  | CL.Sent, M.CertificateVerify _, CS.ControlHandshaking CS.HsServerEncryptedFlightSent
+  | CL.Sent, M.Finished _, CS.ControlHandshaking CS.HsServerEncryptedFlightSent
+  | CL.Received, M.EncryptedExtensions _, CS.ControlHandshaking CS.HsServerHelloReceived
+  | CL.Received, M.Certificate _, CS.ControlHandshaking CS.HsEncryptedExtensionsReceived
+  | CL.Received, M.CertificateVerify _, CS.ControlHandshaking CS.HsCertificateValidated
+  | CL.Received, M.Finished _, CS.ControlHandshaking CS.HsCertificateVerifyVerified
+  | CL.Received, M.Finished _, CS.ControlHandshaking CS.HsServerFinishedSent
+  | CL.Sent, M.Finished _, CS.ControlHandshaking CS.HsServerFinishedVerified
+  | CL.Received, M.HelloRetryRequest, CS.ControlHandshaking CS.HsClientHelloSent -> ()
+  | _ -> ()
+
+let message_early (before after:CS.connection_model) (direction:CL.direction) (message:M.tls_message)
+  : Lemma
+      (requires early_model before /\ CS.legal_tls_message before direction message /\
+        CS.step_tls_message before direction message == Some after)
+      (ensures early_model after)
+  =
+  match message with
+  | M.TlsHandshake hs -> handshake_early before after direction hs
+  | M.TlsKeyUpdate _ | M.TlsApplicationData _ | M.TlsIgnoredPostHandshake _ -> ()
+  | M.TlsChangeCipherSpec -> ()
+  | M.TlsAlert _ -> ()
+
+let step_early (before after:CS.connection_model) (event:CS.conn_event)
+  : Lemma
+      (requires early_model before /\ CS.legal_event before event /\ CS.step_model before event == Some after)
+      (ensures early_model after)
+  =
+  Lemmas.lemma_step_model_preserves_config before event after;
+  match event with
+  | CS.ConnLocalEvent local -> local_early before after local
+  | CS.ConnNetworkEvent network -> message_early before after network.message_direction network.message_value
+  | CS.ConnProtectedHandshake _ -> ()
+
+let state_early (st:CS.connection_state) : prop = early_model st.cs_model
+
+let delta_early (before after:CS.connection_state)
+  : Lemma
+      (requires state_early before /\ Reach.connection_state_single_step before after)
+      (ensures state_early after)
+  =
+  let delta = ID.indefinite_description_ghost CS.connection_delta
+    (fun delta -> CS.legal_connection_delta before delta after) in
+  step_early before.cs_model after.cs_model delta.delta_event
+
+let stable_early ()
+  : Lemma
+      (forall (before after:CS.connection_state).
+        {:pattern (state_early after); (Reach.connection_state_single_step before after)}
+        state_early before /\ Reach.connection_state_single_step before after ==> state_early after)
+  =
+  introduce forall before after.
+    state_early before /\ Reach.connection_state_single_step before after ==> state_early after
+  with introduce _ ==> _ with delta_early before after
+
+let uninstalled_at_client_hello st =
+  assert (state_early (CS.initial st.cs_model.model_config));
+  stable_early ();
+  let stable : squash (
+    forall (before after:CS.connection_state).
+      {:pattern (state_early after); (Reach.connection_state_single_step before after)}
+      state_early before /\ Reach.connection_state_single_step before after ==> state_early after) = () in
+  RTC.stable_on_closure Reach.connection_state_single_step state_early stable
+
 let from_server_hello before after payload result =
   reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced;
+  uninstalled_at_client_hello before;
   assert (BH.classical_server_hello_produced before after payload);
   let selected = ID.indefinite_description_ghost CS.connection_state
     (fun selected -> exists (derived:CS.connection_state) (response:ST.server_response).

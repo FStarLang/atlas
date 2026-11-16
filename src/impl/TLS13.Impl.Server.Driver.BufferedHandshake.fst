@@ -48,6 +48,25 @@ module SK = TLS13.Impl.Server.Keys
 module SerH = TLS13.Impl.Serializer.Handshake
 module H = TLS13.Handshake.Spec
 
+ghost fn retain_state_consistency (d:DS.buffered_driver)
+  requires DS.buffered_driver_indexed d 'st 'chain 'identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent
+  ensures DS.buffered_driver_indexed d 'st 'chain 'identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent **
+    pure (TLS13.Spec.StateMachine.Reachability.connection_state_consistent 'st)
+{
+  unfold (DS.buffered_driver_indexed d 'st 'chain 'identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent);
+  rewrite (S.connection_exactly d.DS.buffered_driver_server 'st)
+    as (CR.connection_exactly d.DS.buffered_driver_server 'st);
+  unfold (CR.connection_exactly d.DS.buffered_driver_server 'st);
+  fold (CR.connection_exactly d.DS.buffered_driver_server 'st);
+  rewrite (CR.connection_exactly d.DS.buffered_driver_server 'st)
+    as (S.connection_exactly d.DS.buffered_driver_server 'st);
+  fold (DS.buffered_driver_indexed d 'st 'chain 'identity 'buffered 'buffered_len
+    'model 'received 'committed 'sent);
+}
+
 ghost fn close_snapshot_flight
   (d:DS.buffered_driver) (#output:flight_output)
   (#before:CS.connection_state) (#after:CS.connection_state)
@@ -1632,6 +1651,7 @@ fn select_derive_send_server_hello_from_payload_once_indexed
         Sig.same 'st0 st1)
 {
   reveal_opaque (`%server_hello_produced) server_hello_produced;
+  retain_state_consistency d;
   let _ =
     select_default_server_parameters_from_payload_once
       d
@@ -2606,6 +2626,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once_indexed
         Sig.same 'st0 st1)
 {
   reveal_opaque (`%server_hello_produced) server_hello_produced;
+  retain_state_consistency d;
   let mut server_random = [| 0uy; 32sz |];
   let mut hybrid_private = [| 0uy; 64sz |];
   Mat.copy_server_random_and_hybrid_private_from_payload

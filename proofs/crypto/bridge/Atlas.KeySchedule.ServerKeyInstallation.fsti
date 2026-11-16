@@ -12,6 +12,7 @@ module Records = Atlas.KeySchedule.Records
 module Replay = Atlas.KeySchedule.ServerFlightReplay
 module BH = TLS13.Impl.Server.Driver.BufferedHandshake
 module T = TLS13.Types
+module Reach = TLS13.Spec.StateMachine.Reachability
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -96,6 +97,13 @@ val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.s
          second.after.cs_model.model_record.record_write ==
            Records.traffic_state (CS.traffic_record_epoch CS.TrafficHandshake) alg 0 traffic))
 
+val uninstalled_at_client_hello (st:CS.connection_state)
+  : Lemma
+      (requires Reach.connection_state_consistent st /\
+        st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+        st.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived)
+      (ensures uninstalled st)
+
 val from_server_hello (before after:CS.connection_state) (payload:B.bytes)
   (result:BH.server_flight_result)
   : Lemma
@@ -104,5 +112,6 @@ val from_server_hello (before after:CS.connection_state) (payload:B.bytes)
         (result == BH.ServerFlightOk \/ result == BH.ServerFlightTransportFailed) /\
         Some? after.cs_model.model_handshake.hs_server_selection /\
         (Some?.v after.cs_model.model_handshake.hs_server_selection).server_selected_group == T.X25519 /\
-        before.cs_model.model_config.config_role == CS.ServerEndpoint /\ uninstalled before)
+        before.cs_model.model_config.config_role == CS.ServerEndpoint /\
+        before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived)
       (ensures pending after /\ after.cs_model.model_config == before.cs_model.model_config)
