@@ -1339,6 +1339,18 @@ canonical 32-byte storage: matching only the logical AES-128 key prefix does
 not suffice when the padding differs. These are execution receipts, not a
 probability law for TCP connection establishment or a public client controller.
 Unindexed Core compatibility wrappers may deliberately forget the receipt.
+The pending-handshake primitive also retains `Client.pending_input_result`.
+It reports `None` exactly when no unprocessed plaintext remains. Otherwise,
+`NeedMoreInput` is equivalent to rejection by `Client.pending_prefix`, which
+models both semantic handshake parsing and the actual 16640-byte suffix cap.
+This is not an incompleteness theorem: malformed or unsupported handshake
+prefixes can also take that existing return path. Successful prefix parsing
+leaves only `StepOk` or `IllegalTransition`; their legality distinction still
+needs a separate dispatch receipt.
+The underlying prefix parsers now retain negative results as well as parsed
+messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
+generated validator's exact consumed prefix to message parsing, including
+non-handshake fallback messages, without assuming parsing succeeded.
 The actual server outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public

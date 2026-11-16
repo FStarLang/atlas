@@ -967,6 +967,16 @@ let lemma_parse_tls_message_handshake_some fragment msg = ()
 
 let lemma_parse_tls_message_handshake_partial_none fragment msg consumed = ()
 
+#push-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+let lemma_parse_handshake_validated_prefix input h consumed =
+  let prefix = Seq.slice input 0 consumed in
+  Seq.slice_slice input 0 consumed 0 consumed;
+  LP.parse_strong_prefix GHS.handshake_parser input prefix;
+  match synth_handshake_msg_of h with
+  | Some msg -> ()
+  | None -> ()
+#pop-options
+
 #push-options "--z3rlimit 20"
 let lemma_parse_handshake_serialize_protected_consumes_all
   sent_msg

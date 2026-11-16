@@ -67,7 +67,7 @@ fn parse_handshake_prefix
   returns r: option L.parsed_handshake_prefix
   ensures pts_to input 'input_bytes **
           (match r with
-           | None -> emp
+           | None -> pure (WS.parse_handshake 'input_bytes == None)
            | Some parsed ->
             exists* msg prefix_bytes.
               V.pts_to parsed.L.parsed_handshake_fragment prefix_bytes **
@@ -128,7 +128,11 @@ fn parse_handshake_prefix_at
   returns r: option L.parsed_handshake_prefix
   ensures pts_to input 'input_bytes **
           (match r with
-           | None -> emp
+           | None ->
+             pure (SZ.v offset < B.length 'input_bytes /\
+               (B.length 'input_bytes - SZ.v offset > 16640 \/
+                WS.parse_handshake
+                  (Seq.slice 'input_bytes (SZ.v offset) (B.length 'input_bytes)) == None))
            | Some parsed ->
              exists* msg prefix_bytes.
                V.pts_to parsed.L.parsed_handshake_fragment prefix_bytes **
@@ -149,6 +153,7 @@ fn parse_handshake_prefix_at
                  0 < SZ.v parsed.L.parsed_handshake_consumed /\
                  SZ.v offset + SZ.v parsed.L.parsed_handshake_consumed <=
                    B.length (Ghost.reveal 'input_bytes) /\
+                 B.length 'input_bytes - SZ.v offset <= 16640 /\
                  Seq.equal
                    prefix_bytes
                    (Seq.slice

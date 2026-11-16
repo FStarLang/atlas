@@ -2999,6 +2999,7 @@ fn process_pending_protected_handshake
           pure (
             CT.pending_protected_handshake_result_correct
               'st0 st1 result /\
+            pending_input_result 'st0 result /\
             CT.client_end_to_end_invariant st1)
 {
   let pending = CQ.copy_pending_protected_handshake c;
@@ -3015,6 +3016,8 @@ fn process_pending_protected_handshake
         V.pts_to
           snapshot.CR.pending_protected_fragment
           pending_fragment_bytes);
+      Seq.lemma_eq_elim pending_fragment_bytes
+        'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_encrypted_server_handshake_bytes;
       V.to_array_pts_to snapshot.CR.pending_protected_fragment;
       let prefix =
         P.parse_handshake_prefix_at

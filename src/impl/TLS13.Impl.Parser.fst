@@ -7646,6 +7646,7 @@ fn parse_tls_message
 }
 
 #restart-solver
+#push-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 fn parse_handshake_prefix
   (input: array U8.t)
   (input_len: SZ.t)
@@ -7655,7 +7656,7 @@ fn parse_handshake_prefix
   returns r: option L.parsed_handshake_prefix
   ensures pts_to input 'input_bytes **
           (match r with
-           | None -> emp
+           | None -> pure (WS.parse_handshake 'input_bytes == None)
            | Some parsed ->
              exists* msg prefix_bytes.
                V.pts_to parsed.L.parsed_handshake_fragment prefix_bytes **
@@ -7693,9 +7694,21 @@ fn parse_handshake_prefix
   let valid = LPS.validate GHS.handshake_validator s poffset;
   let consumed = !poffset;
   S.to_array s;
+  Seq.lemma_eq_intro
+    (Seq.slice 'input_bytes 0 (B.length 'input_bytes)) 'input_bytes;
+  Seq.lemma_eq_elim
+    (Seq.slice 'input_bytes 0 (B.length 'input_bytes)) 'input_bytes;
+  LP.parser_kind_prop_equiv GHS.handshake_parser_kind GHS.handshake_parser;
+  assert_norm (GHS.handshake_parser_kind.LP.parser_kind_low == 5);
+  assert (pure (LP.parses_at_least 5 GHS.handshake_parser));
+  assert (pure (valid ==> Some? (LP.parse GHS.handshake_parser 'input_bytes)));
+  assert (pure (valid ==> 0 < SZ.v consumed /\ SZ.v consumed <= SZ.v input_len));
   if (valid && SZ.lt 0sz consumed && SZ.lte consumed input_len) {
+    let h = Ghost.hide (fst (Some?.v (LP.parse GHS.handshake_parser 'input_bytes)));
+    WS.lemma_parse_handshake_validated_prefix 'input_bytes (Ghost.reveal h) (SZ.v consumed);
     let prefix = alloc_copy_slice input input_len 0sz consumed;
     with prefix_bytes. assert (V.pts_to prefix prefix_bytes);
+    Seq.lemma_eq_elim prefix_bytes (Seq.slice 'input_bytes 0 (SZ.v consumed));
     V.to_array_pts_to prefix;
     let parsed =
       parse_tls_message 0x16uy (V.vec_to_array prefix) consumed;
@@ -7755,6 +7768,7 @@ fn parse_handshake_prefix
       }
     }
   } else {
+    WS.lemma_parse_handshake_none_of_lp_none 'input_bytes;
     None #L.parsed_handshake_prefix
   }
 }
@@ -7799,7 +7813,11 @@ fn parse_handshake_prefix_at
   returns r: option L.parsed_handshake_prefix
   ensures pts_to input 'input_bytes **
           (match r with
-           | None -> emp
+           | None ->
+             pure (SZ.v offset < B.length 'input_bytes /\
+               (B.length 'input_bytes - SZ.v offset > 16640 \/
+                WS.parse_handshake
+                  (Seq.slice 'input_bytes (SZ.v offset) (B.length 'input_bytes)) == None))
            | Some parsed ->
              exists* msg prefix_bytes.
                V.pts_to parsed.L.parsed_handshake_fragment prefix_bytes **
@@ -7820,6 +7838,7 @@ fn parse_handshake_prefix_at
                  0 < SZ.v parsed.L.parsed_handshake_consumed /\
                  SZ.v offset + SZ.v parsed.L.parsed_handshake_consumed <=
                    B.length (Ghost.reveal 'input_bytes) /\
+                 B.length 'input_bytes - SZ.v offset <= 16640 /\
                  Seq.equal
                    prefix_bytes
                    (Seq.slice
@@ -7842,6 +7861,8 @@ fn parse_handshake_prefix_at
     let suffix =
       alloc_copy_slice input input_len offset suffix_len;
     with suffix_bytes. assert (V.pts_to suffix suffix_bytes);
+    Seq.lemma_eq_elim suffix_bytes
+      (Seq.slice 'input_bytes (SZ.v offset) (B.length 'input_bytes));
     V.to_array_pts_to suffix;
     let parsed =
       parse_handshake_prefix
@@ -7896,6 +7917,7 @@ fn parse_handshake_prefix_at
     None #L.parsed_handshake_prefix
   }
 }
+#pop-options
 
 (* ----------------------------------------------------------------------- *)
 (* decode_network_record / decode_network_buffer                           *)

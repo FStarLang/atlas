@@ -668,6 +668,17 @@ val lemma_parse_tls_message_handshake_partial_none:
       consumed < B.length fragment)
     (ensures parse_tls_message T.Handshake fragment == None)
 
+val lemma_parse_handshake_validated_prefix:
+  input:B.bytes ->
+  h:GHS.handshake ->
+  consumed:LP.consumed_length input ->
+  Lemma
+    (requires LP.parse GHS.handshake_parser input == Some (h, consumed))
+    (ensures parse_handshake input ==
+      (match parse_tls_message T.Handshake (Seq.slice input 0 consumed) with
+       | Some (M.TlsHandshake msg) -> Some (msg, consumed)
+       | _ -> None))
+
 val lemma_parse_handshake_serialize_protected_consumes_all:
   sent_msg:M.handshake_msg ->
   parsed_msg:M.handshake_msg ->

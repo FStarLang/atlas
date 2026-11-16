@@ -494,6 +494,26 @@ fn process_coalesced_network_bytes
                 (buffer_resp.CT.response.CT.status == CT.OutputBufferTooSmall ==>
                 False))
 
+let pending_prefix (st:CS.connection_state) : GTot (option (M.handshake_msg & nat)) =
+  let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in
+  let input = buffer.CS.hb_encrypted_server_handshake_bytes in
+  let offset = buffer.CS.hb_encrypted_server_handshake_parsed in
+  if offset < B.length input && B.length input - offset <= 16640 then
+    WS.parse_handshake (Seq.slice input offset (B.length input))
+  else None
+
+let pending_input_result (st:CS.connection_state) (result:option CT.client_response) : prop =
+  let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in
+  let offset = buffer.CS.hb_encrypted_server_handshake_parsed in
+  let length = B.length buffer.CS.hb_encrypted_server_handshake_bytes in
+  match result with
+  | None -> offset >= length
+  | Some response ->
+    offset < length /\
+    (response.CT.status == CT.NeedMoreInput <==> pending_prefix st == None) /\
+    (response.CT.status == CT.NeedMoreInput \/
+     response.CT.status == CT.IllegalTransition \/ response.CT.status == CT.StepOk)
+
 fn process_pending_protected_handshake
   (c:client)
   (empty:array U8.t)
@@ -508,6 +528,7 @@ fn process_pending_protected_handshake
           pure (
             CT.pending_protected_handshake_result_correct
               'st0 st1 result /\
+            pending_input_result 'st0 result /\
             CT.client_end_to_end_invariant st1)
 
 fn process_local_event_traced
