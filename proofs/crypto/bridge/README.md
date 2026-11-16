@@ -1274,6 +1274,14 @@ actual entry guard does. The causal policy is stated only for actual individual
 reads and receives no parent secrets. This theorem starts at the installed
 awaiting-Finished boundary; composing it with the preceding public flight and
 deriving a joint endpoint probability law remain separate obligations.
+The preceding flight and installation receipts now preserve the logical
+received history and the client-Finished flag. `actual_application` also retains
+the same signing sample, successful signature, and exact completed-flight
+transcript witness. These facts are derived from actual local transitions:
+sent-message raw-delta legality proves input preservation separately from the
+model-only handshake continuity lemma. They allow the next composition to
+recover receive metadata and pending-input coherence from the original entry
+state rather than assuming facts about a hidden intermediate state.
 The actual outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public

@@ -54,6 +54,7 @@ val frame (identity secret:B.bytes) (step:LT.step)
         step.after.cs_model.model_control == step.before.cs_model.model_control /\
         step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
         step.after.cs_model.model_handshake.hs_server_hello == step.before.cs_model.model_handshake.hs_server_hello /\
+        step.after.cs_model.model_handshake.hs_client_finished == step.before.cs_model.model_handshake.hs_client_finished /\
         step.after.cs_model.model_handshake.hs_keys.ks_master_secret ==
           step.before.cs_model.model_handshake.hs_keys.ks_master_secret /\
         step.after.cs_wire_log == step.before.cs_wire_log /\
@@ -139,6 +140,7 @@ val handshake_pair (identity secret:B.bytes) (first second:LT.step) (traffic:C.s
         second.after.cs_model.model_config == first.before.cs_model.model_config /\
         second.after.cs_model.model_handshake.hs_transcript == first.before.cs_model.model_handshake.hs_transcript /\
         second.after.cs_model.model_handshake.hs_server_hello == first.before.cs_model.model_handshake.hs_server_hello /\
+        second.after.cs_model.model_handshake.hs_client_finished == first.before.cs_model.model_handshake.hs_client_finished /\
         second.after.cs_wire_log == first.before.cs_wire_log /\
         first.entropy == [] /\ second.entropy == [] /\
         (let alg = CS.negotiated_aead_alg first.before.cs_model.model_handshake in
@@ -175,6 +177,8 @@ val completed_pending (chain:Atlas.KeySchedule.ServerFlight.chain) (hello:B.byte
         after.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
         after.cs_model.model_config == before.cs_model.model_config /\
         after.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
+        after.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
+        after.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
         after.cs_model.model_handshake.hs_keys.ks_master_secret ==
           before.cs_model.model_handshake.hs_keys.ks_master_secret)
 

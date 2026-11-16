@@ -100,6 +100,8 @@ val actual (chain:Flight.chain) (identity secret:B.bytes)
           Install.application_pending part.flight.middle /\
           Install.handshake_reader before part.flight.middle /\
           part.flight.middle.cs_model.model_config == before.cs_model.model_config /\
+          part.flight.middle.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
+          part.flight.middle.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
           CS.negotiated_aead_alg part.flight.middle.cs_model.model_handshake == alg /\
           part.flight.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
             before.cs_model.model_handshake.hs_keys.ks_master_secret /\
@@ -192,6 +194,8 @@ val actual_application (chain:Flight.chain) (identity secret:B.bytes)
           fuel >= 8 /\ result.output.attempted == 8 /\
           Await.waiting app.middle /\ Install.handshake_reader before app.middle /\
           app.middle.cs_model.model_config == before.cs_model.model_config /\
+          app.middle.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
+          app.middle.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
           CS.negotiated_aead_alg app.middle.cs_model.model_handshake == alg /\
           app.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
             before.cs_model.model_handshake.hs_keys.ks_master_secret /\
@@ -210,7 +214,11 @@ val actual_application (chain:Flight.chain) (identity secret:B.bytes)
            app.middle.cs_model.model_record.record_write ==
              Records.traffic_state (CS.traffic_record_epoch CS.TrafficApplication) alg 0 application)) /\
         (exists sample.
-          result == observed_application f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample)))
+          result == observed_application f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample /\
+          (result.output.status == Write.Finished ==>
+            exists signature. Flight.signing_result chain signer 4096 sample hello == Some signature /\
+              Replay.completed_state chain hello signature (CS.traffic_record_epoch CS.TrafficHandshake)
+                alg 0 traffic part.installations.middle part.flight.middle))))
 
 val run_application_refines (rng:Random.source) (policy:Random.failure_policy) (history:RT.trace)
   (f:Sampling.family) (fuel:nat) (write:Write.writer) (index:nat)

@@ -28,6 +28,7 @@ val next (identity secret:B.bytes)
       Some local.kind == Schedule.installation_kind mixed.before /\
       local.response.status == ST.StepOk /\ local.entropy == [] /\
       mixed.after.cs_model.model_config == mixed.before.cs_model.model_config /\
+      mixed.after.cs_model.model_handshake.hs_client_finished == mixed.before.cs_model.model_handshake.hs_client_finished /\
       mixed.after.cs_wire_log == mixed.before.cs_wire_log /\
       HT.step_draws mixed.action == [] /\
       HT.step_sent mixed.before.cs_wire_log.raw_sent mixed.action == mixed.before.cs_wire_log.raw_sent})
@@ -54,6 +55,8 @@ val extract (identity secret:B.bytes) (traffic:C.secret)
          part.middle.cs_model.model_config == before.cs_model.model_config /\
          part.middle.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
          part.middle.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
+         part.middle.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
+         part.middle.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
          part.middle.cs_model.model_handshake.hs_keys.ks_master_secret ==
            before.cs_model.model_handshake.hs_keys.ks_master_secret /\
          Workflow.replay_status (fuel - budget) after part.remaining == Some last /\
@@ -90,6 +93,8 @@ val application (identity secret:B.bytes) (traffic:C.secret)
          part.middle.cs_model.model_config == before.cs_model.model_config /\
          part.middle.cs_model.model_control == before.cs_model.model_control /\
          part.middle.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
+         part.middle.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
+         part.middle.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
          part.middle.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
          part.middle.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
          Workflow.replay_status (fuel-budget) after part.remaining == Some last /\

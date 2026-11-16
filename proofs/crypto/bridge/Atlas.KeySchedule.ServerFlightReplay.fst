@@ -154,6 +154,7 @@ let signing_step chain identity secret signer hello sample step =
      (match signer.S.sign input nonce with
       | None -> ()
       | Some bytes -> P.successful identity secret input nonce bytes));
+  Seq.append_empty_r step.LT.before.cs_wire_log.raw_received;
   Write.empty_matches step
 
 private let local_response
@@ -192,6 +193,20 @@ private let response_for_event
   LP.append_inv_head step.LT.before.CS.cs_event_log [ev] [expected];
   (sent,received)
 
+let sent_input_frame (before after:CS.connection_state) (message:M.tls_message)
+  (sent received:B.bytes)
+  : Lemma
+      (requires CS.legal_connection_delta before
+        {CS.delta_event=CS.ConnNetworkEvent {CL.message_direction=CL.Sent; CL.message_value=message};
+         CS.delta_raw_sent=sent; CS.delta_raw_received=received} after)
+      (ensures after.cs_wire_log.raw_received == before.cs_wire_log.raw_received)
+  =
+  assert (after.cs_wire_log.raw_received == B.append before.cs_wire_log.raw_received received);
+  Seq.lemma_eq_elim received B.empty;
+  Seq.lemma_eq_elim B.empty Seq.empty;
+  Seq.append_empty_r before.cs_wire_log.raw_received;
+  ()
+
 let extensions_step identity secret epoch alg sequence traffic step =
   LT.flight_sent identity secret step;
   assert (Server.encrypted_extensions_produced step.LT.before step.LT.after
@@ -201,6 +216,7 @@ let extensions_step identity secret epoch alg sequence traffic step =
   let expected = CS.ConnNetworkEvent {
     CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake (M.EncryptedExtensions [])} in
   let (sent,received) = response_for_event step expected in
+  sent_input_frame step.before step.after (M.TlsHandshake (M.EncryptedExtensions [])) sent received;
   Write.packet_matches epoch alg sequence traffic step (M.EncryptedExtensions []) sent received
 
 let certificate_step chain identity secret epoch alg sequence traffic config step =
@@ -212,6 +228,7 @@ let certificate_step chain identity secret epoch alg sequence traffic config ste
   let expected = CS.ConnNetworkEvent {
     CL.message_direction=CL.Sent; CL.message_value=M.TlsHandshake (M.Certificate cert)} in
   let (sent,received) = response_for_event step expected in
+  sent_input_frame step.before step.after (M.TlsHandshake (M.Certificate cert)) sent received;
   Write.packet_matches epoch alg sequence traffic step (M.Certificate cert) sent received
 
 private let protected_continuity (before after:CS.connection_state) (message:M.handshake_msg)
@@ -244,6 +261,7 @@ let verify_step signature identity secret epoch alg sequence traffic step =
          (M.CertificateVerify actual));
        assert (actual == F.certificate_verify signature);
        protected_continuity step.LT.before step.LT.after (M.CertificateVerify actual);
+       sent_input_frame step.before step.after (M.TlsHandshake (M.CertificateVerify actual)) sent received;
        Write.packet_matches epoch alg sequence traffic step (M.CertificateVerify actual) sent received
      | _ -> ())
   | _ -> ()
@@ -260,6 +278,7 @@ let finished_step identity secret epoch alg sequence traffic step =
        assert (H.verify_finished traffic digest actual);
        Seq.lemma_eq_elim (Sem.finished_verify_data actual) (K.finished_verify_data traffic digest);
        protected_continuity step.LT.before step.LT.after (M.Finished actual);
+       sent_input_frame step.before step.after (M.TlsHandshake (M.Finished actual)) sent received;
        Write.packet_matches epoch alg sequence traffic step (M.Finished actual) sent received
      | _ -> ())
   | _ -> ()

@@ -181,6 +181,7 @@ val recorded_gate (position:phase) (identity secret:B.bytes) (step:LT.step)
 let retained (before after:CS.connection_state) : prop =
   after.cs_model.model_config == before.cs_model.model_config /\
   after.cs_model.model_handshake.hs_server_hello == before.cs_model.model_handshake.hs_server_hello /\
+  after.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
   after.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
   after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys
 
@@ -202,6 +203,7 @@ val signing_step (chain:F.chain) (identity secret:B.bytes)
         {Write.wire=[]; Write.successful=Some? (F.signing_result chain signer 4096 sample hello)}
         step /\
         retained step.before step.after /\
+        step.after.cs_wire_log.raw_received == step.before.cs_wire_log.raw_received /\
         step.after.cs_model.model_record.record_write == step.before.cs_model.model_record.record_write /\
         step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
         (match F.signing_result chain signer 4096 sample hello with
@@ -221,6 +223,7 @@ val extensions_step (identity secret:B.bytes) (epoch:Record.epoch)
       (ensures Write.server_command
         (Write.packet_command alg sequence traffic (M.EncryptedExtensions [])) step /\
         transferred step.before step.after (M.EncryptedExtensions []) /\
+        step.after.cs_wire_log.raw_received == step.before.cs_wire_log.raw_received /\
         step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent)
 
 val certificate_step (chain:F.chain) (identity secret:B.bytes) (epoch:Record.epoch)
@@ -235,6 +238,7 @@ val certificate_step (chain:F.chain) (identity secret:B.bytes) (epoch:Record.epo
       (ensures Write.server_command
         (Write.packet_command alg sequence traffic (M.Certificate (Send.mk_cert_witness chain))) step /\
         transferred step.before step.after (M.Certificate (Send.mk_cert_witness chain)) /\
+        step.after.cs_wire_log.raw_received == step.before.cs_wire_log.raw_received /\
         step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent)
 
 val verify_step (signature:F.signature) (identity secret:B.bytes) (epoch:Record.epoch)
@@ -251,6 +255,7 @@ val verify_step (signature:F.signature) (identity secret:B.bytes) (epoch:Record.
         (Write.packet_command alg sequence traffic
           (M.CertificateVerify (F.certificate_verify signature))) step /\
         transferred step.before step.after (M.CertificateVerify (F.certificate_verify signature)) /\
+        step.after.cs_wire_log.raw_received == step.before.cs_wire_log.raw_received /\
         step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent)
 
 val finished_step (identity secret:B.bytes) (epoch:Record.epoch)
@@ -270,6 +275,7 @@ val finished_step (identity secret:B.bytes) (epoch:Record.epoch)
         transferred step.before step.after
           (M.Finished (K.finished_verify_data traffic
             (C.sha256 step.before.cs_model.model_handshake.hs_transcript))) /\
+        step.after.cs_wire_log.raw_received == step.before.cs_wire_log.raw_received /\
         step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent)
 
 val advance_phase (position:phase) (identity secret:B.bytes) (step:LT.step)
@@ -315,6 +321,7 @@ val signing_prefix (chain:F.chain) (identity secret:B.bytes)
           {Write.wire=[]; Write.successful=Some? (F.signing_result chain signer 4096 sample hello)}
           signing /\
         retained extensions.before signing.after /\
+        signing.after.cs_wire_log.raw_received == extensions.before.cs_wire_log.raw_received /\
         signing.after.cs_model.model_record.record_write ==
           Records.traffic_state epoch alg (sequence+2) traffic /\
         signing.after.cs_model.model_handshake.hs_transcript == B.append hello (F.unsigned chain) /\
@@ -333,6 +340,7 @@ let completed_state (chain:F.chain) (hello:B.bytes) (signature:F.signature)
   (before after:CS.connection_state) : GTot prop =
   let signed = B.append hello (F.suffix chain signature) in
   retained before after /\
+  after.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
   after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedSent /\
   after.cs_model.model_record.record_write == Records.traffic_state epoch alg (sequence+4) traffic /\
   after.cs_model.model_handshake.hs_transcript ==
