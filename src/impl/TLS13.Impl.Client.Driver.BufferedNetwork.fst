@@ -125,6 +125,8 @@ let result_valid
   : prop =
   let buffer_resp =
     result.buffered_network_read.network_read_buffer_resp in
+  (buffer_resp.CT.response.CT.status == CT.NeedMoreInput <==>
+    W.record_prefix_incomplete (result_input result)) /\
   D.drained_network_bytes_end_to_end_correct
     before.endpoint_connection
     after.endpoint_connection

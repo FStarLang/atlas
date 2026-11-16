@@ -229,6 +229,7 @@ release name; the wrapper checks the exact commit.
 | `Atlas.KeySchedule.ServerPostHelloReceive` | Composes the eight-action local prefix with the complete bounded CCS/Finished receive loop. Proves exact actual outer status, physical sent/received histories, read observations and entropy; reuses the same delayed signing sample and rebuilds the receive transcript under the supplied server traffic key. |
 | `Atlas.KeySchedule.ServerAwaitFinished` | Extracts the next actual empty local probe and network operation after application installation, retaining causal input receipts and exact outer fuel/failure accounting. |
 | `Atlas.KeySchedule.ReadReplay` | Public bounded read controller with a verified TLS-header classifier. Replays authorized actual chunks under a per-read public transport policy, including empty reads and exhaustion before processing newly received input. |
+| `Atlas.KeySchedule.ClientRead` | Reuses the public bounded reader for actual client buffered operations. Derives the pending-input receipt from logical/physical history coherence and preserves exact chunks, accumulated input, remaining fuel and exhaustion precedence. |
 | `Atlas.KeySchedule.Adaptive` | A 16-query oracle driver generates/composes DH, derives and reads handshake outputs, constructs Finished from the returned server key, then derives and reads application outputs. Instantiates `TLS.Security.bound` for this adaptive program under its explicit reduction assumptions. |
 | `Atlas.KeySchedule.AdaptiveExecution` | Exact checked real-Core semantics for both derivation phases, all four output reads, and the intervening key-dependent Finished callback, including the final state and arbitrary observations. Its material agrees with the adaptive Pulse harness when their Finished callbacks agree. |
 | `Atlas.KeySchedule.AdaptiveDHExecution` | The complete checked 16-query program equals the independent-seed evaluator in full-state expectation and public-observation probability. Transfers structured security to that seed model, including adaptive Finished use. |
@@ -1302,7 +1303,20 @@ and `run_normalized` prove refinement and total probability mass, including
 failure outcomes. This remains a post-ServerHello controller theorem, not a
 joint law for actual DH selection, auxiliary entropy and transport, nor a
 complete client/server security transfer.
-The actual outer workflow now also retains `BufferedWorkflow.read_budget`:
+The client direct and coalesced network handlers now also retain
+`NeedMoreInput` iff the wire prefix is incomplete. The actual buffered adapter
+preserves this equivalence and positive remaining fuel on conclusive returns.
+`ClientRead.actual` uses those receipts to prove exact replay by the same
+public bounded reader, including empty chunks and exhaustion before processing
+newly complete input. Its `pending` result is the accumulated input before
+processing, not the driver's buffer after consumption. The theorem requires
+the explicit per-operation read budget and causal read policy; it does not
+assume an exact decoded message or a successful handshake. The client outer
+loop currently passes its remaining outer fuel to each buffered read (unlike
+the server's fixed local-read budget). Recovering that decreasing budget and
+the exact outer return from the actual client journal, and modeling coalesced
+protected-handshake processing and internal draining, remain separate work.
+The actual server outer workflow now also retains `BufferedWorkflow.read_budget`:
 every network action uses the caller's `local_fuel` as its buffered-read
 budget. The same receipt survives the indexed connected-handshake and public
 accept wrappers, including failed and exhausted executions. Thus a composed
