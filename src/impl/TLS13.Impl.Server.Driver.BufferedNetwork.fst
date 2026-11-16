@@ -437,6 +437,7 @@ fn process
     (Ghost.reveal committed)
     sent);
   BT.recall_model e.endpoint_driver.buffered_driver_channel;
+  BT.lemma_pending_length (Ghost.reveal model);
   let view =
     BT.borrow_pending e.endpoint_driver.buffered_driver_channel;
   let buffer_resp =

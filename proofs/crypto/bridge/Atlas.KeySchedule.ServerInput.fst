@@ -61,6 +61,8 @@ let buffered input_limit transcript_limit alg sequence more decode finished traf
   Await.conclusive before after pending old_network network old_app app result;
   match result.BN.completed_drive_outcome with
   | BS.DriveYield received _ _ _ | BS.DriveReject received _ _ ->
+    Seq.lemma_eq_elim (BN.result_input received)
+      (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks));
     correspondence input_limit transcript_limit alg sequence more decode finished traffic
       before after received.BN.buffered_network_read.BN.network_read_buffer_resp
       (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks))

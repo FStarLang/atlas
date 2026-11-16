@@ -16,6 +16,7 @@ module Finished = Atlas.KeySchedule.Finished
 module Read = Atlas.KeySchedule.ReadReplay
 module Await = Atlas.KeySchedule.ServerAwaitFinished
 module BN = TLS13.Impl.Server.Driver.BufferedNetwork
+module DS = TLS13.Impl.Server.Driver.State
 module BS = Common.BufferedStream
 module G = TLS13.Wire.Generated.Finished
 module L = FStar.List.Tot
@@ -90,7 +91,7 @@ val buffered (input_limit transcript_limit:nat) (alg:C.aead_alg) (sequence:nat)
   (old_network network old_app app:B.bytes) (result:BN.completed_drive)
   : Lemma
       (requires reading before alg sequence traffic /\
-        B.length (BS.received_after pending (Ghost.reveal result.completed_drive_read_chunks)) <= input_limit /\
+        SZ.v DS.driver_rx_capacity <= input_limit /\
         B.length before.cs_model.model_handshake.hs_transcript <= transcript_limit /\
         BN.completed_drive_correct before after old_network network old_app app result /\
         BN.completed_drive_input pending result /\
@@ -126,8 +127,7 @@ val actual (input_limit transcript_limit:nat) (alg:C.aead_alg) (sequence:nat)
   (old_network network old_app app:B.bytes) (execution:BN.completed_drive)
   : Lemma
       (requires reading before alg sequence traffic /\
-        B.length (BS.received_after (E.to_bytes pending)
-          (Ghost.reveal execution.completed_drive_read_chunks)) <= input_limit /\
+        SZ.v DS.driver_rx_capacity <= input_limit /\
         B.length before.cs_model.model_handshake.hs_transcript <= transcript_limit /\
         Read.policy read index received pending (Ghost.reveal execution.completed_drive_read_chunks) /\
         BN.completed_drive_correct before after old_network network old_app app execution /\

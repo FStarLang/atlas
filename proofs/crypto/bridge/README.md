@@ -1256,8 +1256,12 @@ property of the public Finished checker.
 controller. `actual` proves equality to one actual buffered read, including
 physical received history, accumulated pending input, individual chunks,
 remaining read fuel, and the optional response. Read exhaustion suppresses
-dispatch even if the last chunk completed a record. The theorem explicitly
-requires the installed handshake-reader relation, bounded inputs, and the
+dispatch even if the last chunk completed a record. The actual read receipt
+retains the receive-storage bound (65535 bytes) in its processed-input witness.
+Consequently `buffered` and `actual` only require a decoder covering that fixed
+capacity, not an unexplained bound on each execution's accumulated input; an
+exhausted read never needs a decoder invocation. The theorem still explicitly
+requires the installed handshake-reader relation, a bounded transcript, and the
 per-read public transport policy. It does not yet compose the full CCS loop or
 derive a joint probability law for endpoint execution.
 The actual outer workflow now also retains `BufferedWorkflow.read_budget`:

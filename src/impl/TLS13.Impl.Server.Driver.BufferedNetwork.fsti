@@ -45,7 +45,7 @@ noeq type network_read_result = {
   network_read_len: SZ.t;
   network_read_buffer_resp: ST.server_buffer_response;
   network_read_written: SZ.t;
-  network_read_prefix: Ghost.erased B.bytes;
+  network_read_prefix: Ghost.erased (b:B.bytes{B.length b <= SZ.v DS.driver_rx_capacity});
 }
 
 noeq type buffered_network_result = {
