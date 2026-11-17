@@ -1779,9 +1779,15 @@ or empty/oversized cipher-suite and signature-scheme lists can still reject.
 `ClientHelloPrefix.extract` identifies this send in the bounded workflow,
 including zero fuel, rejection and partial-write termination. A complete
 write is followed by the state-preserving drain and leaves the same-journal
-suffix at the ServerHello receive entry with one less iteration. This does
-not yet compose the startup and send receipts or derive the server's receipt
-of ClientHello and the paired pre-Hello alignment.
+suffix at the ServerHello receive entry with one less iteration.
+`ClientInitialPrefix` composes startup and ClientHello production on that
+same journal. Its `public_initial` theorem starts at the actual fresh
+`CS.initial` state and uses the public Connect completion receipt and its
+20000-byte output capacity. It retains failure before entering the handshake,
+all startup draws, metadata rejection, partial writes and exhaustion.
+`selected_message` derives the sent public share from the selected private
+seed, the hybrid offering flag, transcript extension and wire-history frame.
+Server-side ClientHello reception and paired pre-Hello alignment remain work.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
