@@ -3181,6 +3181,11 @@ fn rec driver_handshake_indexed
               as (HTO.io_journal d 'received 'st0 st_network 'history local_history
                 buffered_network network.BN.completed_drive_pending_len 2 false
                 (BS.DriveYield? network.BN.completed_drive_outcome) (Ghost.reveal combined));
+            Workflow.network_stops (SZ.v fuel) st_network
+              {HT.before='st0; HT.after=st_local; HT.history='history; HT.final_history=local_history;
+               HT.action=HT.Local local network_out_local app_out_local}
+              {HT.before=st_local; HT.after=st_network; HT.history=local_history; HT.final_history=local_history;
+               HT.action=HT.Network network_out_local network_out_network app_out_local app_out_network network};
             match network.BN.completed_drive_outcome {
               BS.DriveYield network_result consumed output fuel_left -> {
                 finish_outputs d #'received #(Ghost.reveal combined) #'st0 #st_network #'history #local_history

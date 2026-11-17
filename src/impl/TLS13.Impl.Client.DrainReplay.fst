@@ -85,6 +85,8 @@ let network (before after:CS.connection_state) (response:CT.client_buffer_respon
   exists middle.
     CT.coalesced_network_bytes_end_to_end_correct before middle response input
       old_network output old_application application /\
+    C.coalesced_execution before middle response input
+      old_network output old_application application /\
     completed middle after
 
 let network_intro (before middle after:CS.connection_state)
@@ -92,6 +94,8 @@ let network_intro (before middle after:CS.connection_state)
   (input old_network output old_application application:B.bytes)
   : Lemma
       (requires CT.coalesced_network_bytes_end_to_end_correct before middle response input
+          old_network output old_application application /\
+        C.coalesced_execution before middle response input
           old_network output old_application application /\ completed middle after)
       (ensures network before after response input old_network output old_application application)
 = ()

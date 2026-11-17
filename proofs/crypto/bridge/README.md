@@ -1367,9 +1367,7 @@ adapter and actual `HandshakeTrace.Drained` journal entries retain this receipt.
 The in-record network-drain wrapper also retains `DrainReplay.network` for
 conclusive reads, tying the exact drain to the same intermediate coalesced-head
 transition. An incomplete outer record still returns without draining, and
-read-fuel exhaustion still suppresses processing altogether. Public propagation
-of exact head-message dispatch and the client receive controller remain separate
-work.
+read-fuel exhaustion still suppresses processing altogether.
 The private protected-head dispatcher now retains its exact parsed message,
 readiness and successful transition. Its supported heads are EncryptedExtensions,
 Certificate and CertificateVerify, with an empty pending buffer; Finished is
@@ -1379,8 +1377,22 @@ read-sequence room, nonempty plaintext and combined-buffer capacity. With no
 pending suffix it additionally requires rejection by the generated handshake
 validator, not merely failure of the semantic message parser. A decoded complete
 message takes the direct-record path before these helpers; a rejected head can
-also fall through buffering rejection to direct processing. These producer
-facts do not yet constitute an exact public coalesced-receive controller.
+also fall through buffering rejection to direct processing.
+`Parser.DecoderWF.buffered_plaintext` distinguishes successful fragment decoding
+from whole-message parsing: valid coalesced plaintext remains available even
+when it is not one complete semantic message. The actual buffer decoder returns
+success exactly when this model returns a fragment, retaining its exact consumed
+prefix, protected flag, content type and bytes. Outer framing, header restrictions,
+record opening and disallowed cleartext-message classification still reject.
+`Client.coalesced_execution` retains the public routing order: complete messages
+go directly to record processing; an unparsed protected handshake fragment first
+tries its parsed head, then buffering, then the direct fallback. Selected heads
+and buffering retain their precise steps, state transitions and consumed counts.
+`DrainReplay.network` carries this receipt for the same intermediate state as the
+subsequent drain, through the buffered adapter and actual Network journal entries.
+The direct branch retains its existing end-to-end relation; exact direct-message
+execution and composition of the full client receive controller remain separate
+work.
 `Client.next_local_action_exact` additionally characterizes the actual local
 selector, including its no-action result, payload tag and installation priority.
 Its `local_action_enabled` predicate includes the exact role, stored-material,

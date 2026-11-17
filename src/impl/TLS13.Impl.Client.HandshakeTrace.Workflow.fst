@@ -127,6 +127,28 @@ let network_continues (fuel:pos) (after:CS.connection_state) (local network:HT.s
       by (FStar.Tactics.trefl ()) in
   FStar.Classical.forall_intro law
 
+let network_stops (fuel:pos) (after:CS.connection_state) (local network:HT.step)
+  : Lemma
+      (requires entry_active local.before /\
+        (match local.action with
+         | HT.Local result _ _ ->
+           not result.ready_local_processed /\ not result.ready_local_action.next_local_ready
+         | _ -> False) /\
+        (match network.action with
+         | HT.Network _ _ _ _ result ->
+           SZ.v (Ghost.reveal result.completed_drive_read_fuel) == fuel
+         | _ -> False))
+      (ensures (match network.action with
+        | HT.Network _ _ _ _ result ->
+          (match result.completed_drive_outcome with
+           | BS.DriveYield _ _ _ _ | BS.DriveProgress _ _ _ -> True
+           | BS.DriveExhausted ->
+             replay_status fuel after [local;network] == Some DS.DriverWorkflowExhausted
+           | _ ->
+             replay_status fuel after [local;network] == Some DS.DriverWorkflowStepFailed)
+        | _ -> False))
+= ()
+
 let current (d:DS.top_driver) (received:B.bytes)
   (before after:CS.connection_state) (history final_history:RT.trace)
   (buffered:B.bytes) (buffered_len:SZ.t) (fuel:nat)

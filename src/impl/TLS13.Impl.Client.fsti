@@ -114,6 +114,41 @@ let buffer_step (fragment:B.bytes) : CS.protected_handshake_step =
     CS.protected_handshake_buffering = true;
   }
 
+let coalesced_protected_response
+  (st0 st1:CS.connection_state) (response:CT.client_buffer_response)
+  (input old_network network old_app app:B.bytes)
+  (count:nat) (step:CS.protected_handshake_step) : prop =
+  SZ.v response.CT.consumed_len == count /\
+  response.CT.response.CT.status == CT.StepOk /\
+  Seq.equal network old_network /\ Seq.equal app old_app /\
+  CT.protected_handshake_step_correct st0 st1 response.CT.response step
+    (CT.network_consumed_prefix input response.CT.consumed_len) network app
+
+let coalesced_execution
+  (st0 st1:CS.connection_state) (response:CT.client_buffer_response)
+  (input old_network network old_app app:B.bytes) : prop =
+  let direct = CT.network_bytes_end_to_end_correct
+    st0 st1 response input old_network network old_app app in
+  match TLS13.Impl.Parser.DecoderWF.buffered_plaintext
+    st0.CS.cs_model.CS.model_record.CS.record_read input with
+  | Some (count, true, pt) ->
+    if pt.M.content_type = TLS13.Types.Handshake &&
+       None? (WS.parse_tls_message pt.M.content_type pt.M.fragment) then
+      let handled = coalesced_protected_response
+        st0 st1 response input old_network network old_app app count in
+      let buffered =
+        (protected_buffer_ready st0 pt.M.fragment ==>
+          handled (buffer_step pt.M.fragment)) /\
+        (~(protected_buffer_ready st0 pt.M.fragment) ==> direct) in
+      (match WS.parse_handshake pt.M.fragment with
+       | Some (msg, consumed) ->
+         (protected_head_ready st0 msg consumed ==>
+           handled (head_step pt.M.fragment msg consumed)) /\
+         (~(protected_head_ready st0 msg consumed) ==> buffered)
+       | None -> buffered)
+    else direct
+  | _ -> direct
+
 let pending_step (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat)
   : CS.protected_handshake_step =
   let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in
@@ -627,6 +662,8 @@ fn process_coalesced_network_bytes
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                coalesced_execution 'st0 st1 buffer_resp 'raw_bytes
+                  'old_network_out network_out_bytes 'old_app_out app_out_bytes /\
                 CT.coalesced_network_bytes_end_to_end_correct
                  'st0
                  st1

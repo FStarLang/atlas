@@ -100,6 +100,31 @@ let buffered_message (state:R.direction_state) (input:B.bytes) : GTot (option (n
       else None
     | None -> None
 
+let plaintext_allowed (protected canonical:bool) (outer:T.content_type) (pt:M.plaintext) : GTot bool =
+  match WS.parse_tls_message pt.M.content_type pt.M.fragment with
+  | None -> true
+  | Some message -> message_allowed protected canonical outer message
+
+let buffered_plaintext (state:R.direction_state) (input:B.bytes)
+  : GTot (option (nat & bool & M.plaintext)) =
+  if not (supported_header input) then None
+  else
+    match WS.parse_record_wire input with
+    | Some (outer, fragment, consumed) ->
+      if consumed <= B.length input && B.length input >= 5 then
+        let protected = outer = T.Application_data in
+        let plaintext =
+          if protected then protected_plaintext state (Seq.slice input 0 consumed)
+          else Some {M.content_type=outer; M.fragment=fragment} in
+        (match plaintext with
+         | Some pt ->
+           if plaintext_allowed protected (Seq.index input 2 = 0x03uy) outer pt
+           then Some (consumed, protected, pt)
+           else None
+         | None -> None)
+      else None
+    | None -> None
+
 let buffered_message_rejected (state:R.direction_state) (input:B.bytes)
   : Lemma
       (requires protected_input_rejected state input)
@@ -199,7 +224,14 @@ let buffered_fragment
           (if protected then T.Application_data else fragment_type wire)
           {M.content_type=fragment_type wire; M.fragment=fragment} with
          | Some message -> Some (B.length raw, message)
-         | None -> None))
+         | None -> None) /\
+        buffered_plaintext st.CS.cs_model.CS.model_record.CS.record_read input ==
+         (if plaintext_allowed protected (Seq.index input 2 = 0x03uy)
+               (if protected then T.Application_data else fragment_type wire)
+               {M.content_type=fragment_type wire; M.fragment=fragment}
+          then Some (B.length raw, protected,
+            {M.content_type=fragment_type wire; M.fragment=fragment})
+          else None))
   =
   Seq.lemma_eq_elim raw (Seq.slice input 0 (B.length raw));
   match WS.parse_record_wire raw with

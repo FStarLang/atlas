@@ -100,13 +100,10 @@ fn parse_handshake_prefix
                      SZ.v parsed.L.parsed_handshake_consumed)))
 
 (**
-  A one-sided completeness check: it only ever reports [true] when the
-  LowParse validator for [handshake] rejects [input] outright, which is
-  exactly the case where no prefix of [input] can ever be completed into a
-  handshake message by appending more bytes. Reports [false] whenever the
-  validator accepts (including when a full [parse_handshake_prefix] would
-  still fail downstream, e.g. on an unrepresentable message) so callers must
-  treat [false] as "cannot tell".
+  Exact rejection by the generated LowParse handshake parser. Rejection
+  includes incomplete fragments that may become parseable after more bytes
+  arrive. A false result does not guarantee semantic prefix parsing succeeds:
+  the generated parser can accept a message that cannot be represented.
 **)
 let handshake_prefix_rejected (input:B.bytes) : prop =
   LowParse.Spec.parse TLS13.Wire.Generated.Handshake.handshake_parser input == None
@@ -265,6 +262,8 @@ fn decode_network_buffer
           pts_to raw 'raw_bytes **
           pure (L.NetworkBufferNeedMoreInput? r <==>
             WS.record_prefix_incomplete (Ghost.reveal 'raw_bytes)) **
+          pure (L.NetworkBufferOk? r <==>
+            Some? (DW.buffered_plaintext 'st0.CS.cs_model.CS.model_record.CS.record_read 'raw_bytes)) **
           pure (DW.protected_input_rejected
             'st0.CS.cs_model.CS.model_record.CS.record_read (Ghost.reveal 'raw_bytes) ==>
             L.NetworkBufferDecodeError? r) **
@@ -312,6 +311,10 @@ fn decode_network_buffer
                     ct ==>
                   WS.parse_tls_message ct fragment_bytes == None)) **
               pure (
+                DW.buffered_plaintext 'st0.CS.cs_model.CS.model_record.CS.record_read 'raw_bytes ==
+                  Some (SZ.v decoded.L.decoded_buffer_consumed_len, decoded.L.decoded_buffer_protected,
+                    {M.content_type=DW.fragment_type decoded.L.decoded_buffer_content_type;
+                     M.fragment=fragment_bytes}) /\
                 V.is_full_vec decoded.L.decoded_buffer_raw_record /\
                 V.length decoded.L.decoded_buffer_raw_record ==
                   SZ.v decoded.L.decoded_buffer_raw_record_len /\
