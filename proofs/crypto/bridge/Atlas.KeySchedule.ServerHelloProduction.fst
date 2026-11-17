@@ -21,6 +21,7 @@ module Seq = FStar.Seq
 module SP = FStar.Seq.Properties
 module SZ = FStar.SizeT
 module ID = FStar.IndefiniteDescription
+module Selected = Atlas.KeySchedule.SelectedX25519
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -35,6 +36,16 @@ let message (before:CS.connection_state) (payload:B.bytes_of_len 128)
   Hello.message (CL.raw_slice payload 0 32)
     (C.x25519_public_from_private (CL.raw_slice payload 32 64))
     (CM.stored_client_hello_session_id before) (CM.server_selected_suite before)
+
+let snapshot (before after:CS.connection_state) (payload:B.bytes_of_len 128) : GTot prop =
+  match before.cs_model.model_handshake.hs_client_hello,
+        after.cs_model.model_handshake.hs_server_selection,
+        after.cs_model.model_handshake.hs_keys.ks_shared_secret with
+  | Some ch, Some selection, Some shared ->
+    B.length shared == 32 /\
+    Selected.server_snapshot after selection ch (message before payload)
+      (CL.raw_slice payload 32 64) shared
+  | _, _, _ -> False
 
 let classical (before after:CS.connection_state) (payload:B.bytes) (result:BH.server_flight_result)
   : Lemma
@@ -65,7 +76,7 @@ let state (before:CS.connection_state{profile before}) (after:CS.connection_stat
       (requires BH.server_hello_produced before after payload result /\
         (result == BH.ServerFlightOk \/ result == BH.ServerFlightTransportFailed))
       (ensures
-        Wire.profile (message before payload) /\
+        Wire.profile (message before payload) /\ snapshot before after payload /\
         Install.pending after /\ after.cs_model.model_config == before.cs_model.model_config /\
         after.cs_model.model_handshake.hs_server_hello == Some (message before payload) /\
         Some? after.cs_model.model_handshake.hs_server_selection /\

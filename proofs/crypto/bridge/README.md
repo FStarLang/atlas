@@ -1696,6 +1696,8 @@ determines the classical selection/derivation/send path without assuming the
 group of the final selection. For a produced ServerHello, the proof derives
 its selected public key, random, echoed session ID, supported cipher, exact
 transcript extension and pending handshake-key installation state.
+It also derives the selected-X25519 server snapshot, including the private-key
+slice of the actual 128-byte draw and the stored 32-byte shared secret.
 The output buffer's requested prefix is exactly that record; its physically
 written prefix may be shorter. Derivation or send-readiness failure emits no
 bytes.
@@ -1706,9 +1708,11 @@ that boundary. The prefix retains random failure, selection-not-ready,
 sentinel collision, derivation/send failure and partial transport failure as
 distinct terminating cases. Successful production exposes the same-journal
 post-hello suffix with one less iteration; zero fuel leaves the state
-unchanged. The prefix performs no reads. The exact negative selection and
-sentinel tests, rather than only their recorded branch outcomes, still need
-to be connected to the joint sampling law.
+unchanged. The prefix performs no reads. A recorded sentinel collision now
+retains equality of the actual draw's first 32 bytes with the HRR sentinel;
+produced flights retain the opposite result. The exact negative selection
+test still needs to be retained, and these outcome predicates still need to
+be connected to the joint sampling law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

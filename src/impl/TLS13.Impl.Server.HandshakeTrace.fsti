@@ -61,7 +61,12 @@ let valid (identity secret:B.bytes) (s:step) : prop =
   | StoppedRefresh reason event ->
     s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
     s.before == s.after /\ event.RT.width == 128 /\
-    (reason == RefreshRandomFailed <==> event.RT.value == None)
+    (reason == RefreshRandomFailed <==> event.RT.value == None) /\
+    (reason == RefreshSentinelCollision ==>
+      (match event.RT.value with
+       | Some payload ->
+         CL.raw_slice payload 0 32 == TLS13.Wire.Generated.ServerHello_body.serverHello_body_cst
+       | None -> False))
 
 let step_draws (a:action) : RT.trace =
   match a with
