@@ -28,6 +28,9 @@ module T = TLS13.Types
 module Seq = FStar.Seq
 module L = FStar.List.Tot
 module Connect = TLS13.Impl.Client.Driver.Connect
+module Bounds = TLS13.Impl.ConnectionState.Bounds
+module RF = TLS13.Wire.Spec.Reveal.Finished
+module U64 = FStar.UInt64
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -180,6 +183,69 @@ let pending_finished (before after:CS.connection_state) (fin:G.finished) (consum
       (fun response -> DR.operation before after (Some response) /\ response.CT.status == CT.StepOk) in
     assert (HH.protected_receive_ready before (M.Finished fin) consumed);
     pending_application before after response fin consumed)
+
+let completion_frame (st:CS.connection_state) : prop =
+  st.cs_model.model_handshake.hs_client_finished == None /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
+  Some? st.cs_model.model_record.record_write.R.key /\
+  Some? st.cs_model.model_record.record_write.R.static_iv /\
+  U64.fits (st.cs_model.model_record.record_write.R.seq + 1)
+
+let completion_entry (st:CS.connection_state) : prop =
+  Prefix.application_pending st /\ completion_frame st /\
+  CS.protected_handshake_buffer_empty st.cs_model /\
+  B.length st.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len
+
+let prepared_entry (origin:CS.connection_state{completion_entry origin})
+  : Lemma (CLS.client_finished_ready (Prefix.application_state origin) 58)
+  = reveal_opaque (`%Prefix.application_state) Prefix.application_state
+
+private let finished_length (fin:G.finished)
+  : Lemma (B.length (WS.serialize_handshake (M.Finished fin)) == 36)
+  = RF.lemma_serialize_finished_reveal fin
+
+let received_completion_entry (before:CS.connection_state) (fin:G.finished) (raw:B.bytes)
+  : Lemma
+      (requires HH.protected_receive_ready before (M.Finished fin) 36 /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        completion_frame before /\ CS.protected_handshake_buffer_empty before.cs_model /\
+        B.length before.cs_model.model_handshake.hs_transcript + 72 <= Bounds.max_transcript_len)
+      (ensures completion_entry (CM.received_server_finished_state before fin raw))
+  =
+  received_application before fin raw;
+  finished_length fin
+
+let pending_completion_entry (before after:CS.connection_state) (fin:G.finished) (consumed:nat)
+  : Lemma
+      (requires DR.completed before after /\
+        C.pending_prefix before == Some (M.Finished fin, consumed) /\
+        HH.protected_receive_ready before (M.Finished fin) consumed /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        completion_frame before /\
+        B.length before.cs_model.model_handshake.hs_transcript + 72 <= Bounds.max_transcript_len /\
+        B.length before.cs_model.model_handshake.hs_buffers.hb_encrypted_server_handshake_bytes <=
+          before.cs_model.model_handshake.hs_buffers.hb_encrypted_server_handshake_parsed + consumed)
+      (ensures completion_entry after)
+  =
+  pending_finished before after fin consumed;
+  finished_length fin;
+  assert (Some? (CS.step_protected_handshake before.cs_model (C.pending_step before (M.Finished fin) consumed)))
+
+let received_step_entry (step:HT.step) (input:B.bytes) (count:nat{count <= B.length input})
+  (fragment:B.bytes) (fin:G.finished)
+  : Lemma
+      (requires HT.valid step /\ received_input step input /\
+        DW.buffered_plaintext step.before.cs_model.model_record.record_read input ==
+          Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
+        WS.parse_tls_message T.Handshake fragment == Some (M.TlsHandshake (M.Finished fin)) /\
+        step.before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        completion_frame step.before /\ CS.protected_handshake_buffer_empty step.before.cs_model /\
+        B.length step.before.cs_model.model_handshake.hs_transcript + 72 <= Bounds.max_transcript_len)
+      (ensures HT.continuing step.action ==> completion_entry step.after)
+  =
+  received_step step input count fragment fin;
+  if HT.continuing step.action then
+    received_completion_entry step.before fin (Seq.slice input 0 count)
 
 let selected (step:HT.step) : prop =
   match step.action with
@@ -434,12 +500,11 @@ let prepend_completion (before after:CS.connection_state) (fuel:nat{1 < fuel})
 #pop-options
 
 let application_workflow
-  (origin:CS.connection_state{Prefix.application_pending origin})
+  (origin:CS.connection_state{completion_entry origin})
   (fuel:nat) (last:DS.driver_workflow_status)
   (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
   : Lemma
-      (requires CLS.client_finished_ready (Prefix.application_state origin) 58 /\
-        network_room steps /\
+      (requires network_room steps /\
         HT.follows origin after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last)
       (ensures final_history == history /\
@@ -456,6 +521,7 @@ let application_workflow
              (if fuel = 2 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
              else DS.DriverWorkflowStepFailed)))
   =
+  prepared_entry origin;
   Prefix.application_extract origin fuel last after history final_history steps;
   if fuel = 0 then ()
   else match steps with

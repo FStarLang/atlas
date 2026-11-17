@@ -1419,13 +1419,22 @@ rejection, it does not mark the connection failed; the receive controller must
 preserve that distinction. The theorem does not assume trailing pending bytes
 have disappeared.
 `ClientFinished.application_workflow` composes application-material preparation
-with the final client Finished send. Its explicit entry conditions require the
-prepared state to satisfy the actual send guard and local output buffers to
-hold the 58-byte record. Fuel zero performs nothing; fuel one only prepares
+with the final client Finished send. Its `completion_entry` requires no prior
+client Finished, client handshake material and installed write key/IV, write
+sequence room, an empty protected buffer, and transcript room for the final
+36 bytes. `prepared_entry` derives the actual send guard after application
+material preparation. Local output buffers must hold the 58-byte record.
+Fuel zero performs nothing; fuel one only prepares
 material. A complete write with fuel two still reports Exhausted, while fuel
 three or more reports Ok. A partial write reports StepFailed after activating
 write keys, with no trailing drain. The suffix uses no entropy. Deriving these
-state-entry conditions for the full public handshake remains separate work.
+state-entry conditions from the start of the full public handshake remains
+separate work. `received_step_entry` derives them after accepted direct Finished
+reception from the preserved write-side fields, an initially empty pending
+buffer, and 72 bytes of transcript room for both Finished messages.
+`pending_completion_entry` covers accepted reassembled Finished when its
+consumption reaches the pending buffer's end; it does not discard trailing
+bytes or assume that rejected reception enables completion.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.
