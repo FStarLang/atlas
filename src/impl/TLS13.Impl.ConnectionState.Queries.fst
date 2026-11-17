@@ -1529,6 +1529,28 @@ fn can_send_client_hello_runtime
     false
   }
 }
+let lemma_server_hello_cipher_prefix
+  (wire:Seq.seq U16.t) (len:nat) (suites:list T.cipher_suite)
+  : Lemma
+      (requires IM.cipher_suites_match wire len suites /\ len <= Seq.length wire /\ 2 <= Seq.length wire)
+      (ensures
+        ((match suites with
+          | T.TLS_CHACHA20_POLY1305_SHA256::T.TLS_AES_128_GCM_SHA256::_ -> True
+          | _ -> False) <==>
+         len >= 2 /\ Seq.index wire 0 == 0x1303us /\ Seq.index wire 1 == 0x1301us))
+  =
+  lemma_cipher_suites_match_length wire len suites;
+  match suites with
+  | first::second::rest ->
+    assert (IM.cipher_suite_matches (Seq.index wire 0) first);
+    assert (IM.cipher_suite_matches (Seq.index wire 1) second);
+    IM.lemma_cipher_suite_of_u16_matches (Seq.index wire 0) first;
+    IM.lemma_cipher_suite_of_u16_matches (Seq.index wire 1) second;
+    (match first, second with
+     | T.TLS_CHACHA20_POLY1305_SHA256, T.TLS_AES_128_GCM_SHA256 -> ()
+     | _ -> ())
+  | _ -> ()
+
 fn can_receive_server_hello
   (c:connection_state)
   (fragment_len:SZ.t)
@@ -1548,6 +1570,7 @@ fn can_receive_server_hello
              B.length (W.serialize_handshake (M.ServerHello sh)) == SZ.v fragment_len)
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_hello_ready st0 (SZ.v fragment_len)) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsClientHelloSent /\
@@ -1595,10 +1618,13 @@ fn can_receive_server_hello
   let stage = !c.control.handshake_stage_tag;
   let tag_ok = tag = 1uy;
   let stage_ok = stage = 2uy;
+  assert (pure ((tag_ok && stage_ok) <==>
+    st0.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloSent));
 
   with start_present. assert (pure True);
   let has_start = !c.handshake.start.present;
   assert (pure (has_start == start_present));
+  handshake_start_presence c.handshake.start start_present;
 
   with stored_server_hello. assert (pure True);
   let stored = !c.handshake.messages.server_hello;
@@ -1610,6 +1636,8 @@ fn can_receive_server_hello
   assert (pure (no_server_hello ==> stored == None));
   assert (pure (no_server_hello ==> stored_server_hello == None));
   assert (pure (no_server_hello ==>
+    st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None));
+  assert (pure (no_server_hello <==>
     st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None));
 
   with transcript_storage transcript_len. assert (pure True);
@@ -1628,6 +1656,9 @@ fn can_receive_server_hello
   let fragment_fits_sh = SZ.lte fragment_len max_server_hello_len_sz;
   let max_start = SZ.sub max_transcript_len_sz max_server_hello_len_sz;
   let transcript_room = SZ.lte current_transcript_len max_start;
+  assert (pure (fragment_fits_sh <==> SZ.v fragment_len <= max_server_hello_len));
+  assert (pure (transcript_room <==>
+    B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript <= max_transcript_len - max_server_hello_len));
 
   if has_start {
     unfold (handshake_start_payload_exactly
@@ -1661,6 +1692,7 @@ fn can_receive_server_hello
           if offers_two { V.op_Dot_Lparen_Rparen c.handshake.start.cipher_suites.items 1sz }
           else { 0us };
         let offers_aes = offers_two && second_cipher = 0x1301us;
+        lemma_server_hello_cipher_prefix cipher_items (SZ.v cipher_len) start_spec.CS.start_cipher_suites;
         if (offered_nonempty && offers_chacha && offers_aes) {
           assert (pure (Seq.length cipher_items == max_cipher_suites));
           assert (pure (0 < Seq.length cipher_items));

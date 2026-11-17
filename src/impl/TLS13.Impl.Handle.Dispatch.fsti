@@ -28,7 +28,7 @@ let message_execution
     response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
     after == CM.local_fail_state before CM.tls_decode_error
   | Some (M.TlsHandshake msg) ->
-    HHandshake.protected_receive_result before after response msg fragment_len raw
+    HHandshake.handshake_receive_result before after response msg fragment_len raw
   | Some _ -> True
 
 let execution_result

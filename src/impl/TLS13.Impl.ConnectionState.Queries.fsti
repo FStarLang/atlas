@@ -412,6 +412,19 @@ fn can_send_client_hello_runtime
               <= max_transcript_len - max_client_hello_len /\
             1766 <= SZ.v network_out_len)
 
+let server_hello_ready (st:CS.connection_state) (fragment_len:nat) : prop =
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloSent /\
+  st.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
+  fragment_len <= max_server_hello_len /\
+  B.length st.CS.cs_model.CS.model_handshake.CS.hs_transcript <= max_transcript_len - max_server_hello_len /\
+  (match st.CS.cs_model.CS.model_handshake.CS.hs_start with
+   | Some start ->
+     (match start.CS.start_cipher_suites with
+      | T.TLS_CHACHA20_POLY1305_SHA256::T.TLS_AES_128_GCM_SHA256::_ -> True
+      | _ -> False)
+   | None -> False)
+
 fn can_receive_server_hello
   (c:connection_state)
   (fragment_len:SZ.t)
@@ -431,6 +444,7 @@ fn can_receive_server_hello
              B.length (W.serialize_handshake (M.ServerHello sh)) == SZ.v fragment_len)
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> server_hello_ready st0 (SZ.v fragment_len)) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsClientHelloSent /\

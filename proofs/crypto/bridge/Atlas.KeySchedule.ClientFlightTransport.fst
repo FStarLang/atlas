@@ -79,7 +79,8 @@ let received (step:HT.step) : GTot B.bytes =
 
 let input_prefix (step:HT.step) (source:B.bytes)
   : Lemma
-      (requires HT.valid step /\ HT.Network? step.action /\ F.receiving_control step.before /\
+      (requires HT.valid step /\ HT.Network? step.action /\
+        TLS13.Impl.Client.Types.connection_control_not_failed step.before /\
         History.bytes_exact_prefix (received step)
           (B.append step.before.cs_wire_log.raw_received source))
       (ensures (match step.action with

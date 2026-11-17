@@ -1643,6 +1643,31 @@ controller theorem rather than requiring a separate matched-key premise.
 These snapshots and the common entry transcript still need to be obtained from
 the public pre-ServerHello controllers; the joint probability transfer is not
 established by these deterministic compositions.
+The actual `can_receive_server_hello` gate now characterizes both acceptance
+and rejection. Its existing implementation requires the offered cipher list
+to begin with ChaCha20-Poly1305 followed by AES-128-GCM, and reserves room for
+the maximum ServerHello size, not merely the received fragment. These
+restrictions are exposed rather than replaced by the more permissive abstract
+legal-event predicate. The handshake dispatcher retains the exact accepted
+ServerHello state or unexpected-message failure, with zero output in either
+case; the existing protected-message receipts are preserved.
+`ClientServerHello` carries this contract through actual buffered Network
+entries and their internal drain. It retains decoder failure, incomplete input
+and read exhaustion, and proves that a successfully received ServerHello
+preserves the key slots and record layer while appending the exact handshake
+transcript. Empty protected buffers remain empty, so the drain cannot obscure
+the accepted state. The accepted state supplies the control and absent-material
+conditions for `ClientDerivationPrefix`.
+`ClientServerHelloWire` derives the decoded-input profile from every prefix
+of a bounded, parseable cleartext ServerHello record followed by arbitrary
+bytes. Short prefixes remain incomplete; complete records decode independently
+of any coalesced tail. `network_from_peer` uses the actual cumulative read
+journal and a physical received-prefix relation, cancelling already-consumed
+wire history rather than assuming the decoder's input. This reuses the same
+read-prefix argument as protected-flight reception. The peer's full emitted
+stream still needs to be derived from the public pre-ServerHello controller;
+these lemmas do not yet identify that whole workflow or a joint probability
+law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

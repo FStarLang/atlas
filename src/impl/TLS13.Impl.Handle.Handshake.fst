@@ -183,7 +183,7 @@ fn handle_handshake_message
           pts_to app_out 'old_app_out **
           pure (B.length 'old_network_out == SZ.v network_out_len /\
                 B.length 'old_app_out == SZ.v app_out_len /\
-                protected_fragment_result 'st0 st1 resp content_type 'fragment_bytes 'raw_bytes /\
+                handshake_fragment_result 'st0 st1 resp content_type 'fragment_bytes 'raw_bytes /\
                 CT.legal_network_response
                   'st0
                   st1
