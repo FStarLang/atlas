@@ -15,6 +15,12 @@ let write_complete (result:DS.ready_local_action_result) : bool =
   not result.DS.ready_local_processed ||
   SZ.eq result.DS.ready_local_written result.DS.ready_local_resp.CT.network_out_len
 
+let internal_processed (result:DS.ready_local_action_result) : prop =
+  (result.DS.ready_local_action.CT.next_local_ready /\
+   result.DS.ready_local_action.CT.next_local_kind <> CT.LocalValidateCertificate /\
+   result.DS.ready_local_action.CT.next_local_kind <> CT.LocalVerifyCertificateSignature) ==>
+  result.DS.ready_local_processed
+
 let sent (before:CS.connection_state) (network:B.bytes)
   (result:DS.ready_local_action_result) : B.bytes =
   if result.DS.ready_local_processed

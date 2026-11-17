@@ -33,6 +33,7 @@ let valid (s:step) : prop =
   match s.action with
   | Local result network application ->
     C.next_local_action_exact s.before (B.length network) 0 result.DS.ready_local_action /\
+    AT.internal_processed result /\
     AT.functional s.before s.after result network application /\
     AT.trace s.history s.before s.after result s.final_history
   | Drained ->

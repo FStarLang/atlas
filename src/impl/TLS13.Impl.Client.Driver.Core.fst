@@ -1224,6 +1224,7 @@ fn process_ready_internal_local_action_once_indexed
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
+           pure (AT.internal_processed result) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -1609,6 +1610,7 @@ fn driver_handshake_step_indexed
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
+           pure (AT.internal_processed result) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -2086,6 +2088,7 @@ fn top_driver_process_one_local_action_indexed
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
+           pure (AT.internal_processed result) **
            pure (C.next_local_action_exact 'st0 (B.length network_out_bytes) 0
              result.ready_local_action) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
@@ -2740,6 +2743,7 @@ ghost fn record_local_outputs
     before after network result 'buffered 'pending_len **
     ready_action_observation d.top_driver_core.driver_tcp_history before network result **
     pure (C.next_local_action_exact before (B.length network) 0 result.ready_local_action /\
+      AT.internal_processed result /\
       AT.functional before after result network application /\
       AT.trace history before after result final_history)
   returns steps:Ghost.erased (list HT.step)

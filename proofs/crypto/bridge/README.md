@@ -1381,6 +1381,17 @@ succeeds. The indexed Core path preserves them into actual local journal
 entries. Since that path bounds the certificate-output capacity, the journal
 normalizes that selector argument to zero without changing availability; it
 retains the actual network-output capacity.
+The indexed local path additionally records that every selected internal action
+is actually processed; only certificate validation and signature verification
+are deferred to the authentication adapter. `Handle.Local` records exact
+execution of all four client-side traffic-key installation actions: success iff
+the role, stage and parent-secret gates hold, the precise installed state on
+success, and the unexpected-message failed state on rejection. Both outcomes
+are silent and preserve the entropy history. `ClientKeyInstallation` combines
+these execution receipts with exact selection in the actual mixed journal to
+prove that selected installations succeed, write no bytes, and correspond to
+the legal key-schedule installation event and state. This does not yet identify
+the complete client installation prefix or the public receive controller.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including

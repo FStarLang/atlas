@@ -6094,7 +6094,12 @@ fn try_install_client_handshake_traffic_keys
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
-  ensures (if ok then
+  ensures pure (ok <==>
+            st0.CS.cs_model.CS.model_control ==
+              CS.ControlHandshaking CS.HsServerHelloReceived /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_handshake_secret) **
+          (if ok then
              exists* material.
                connection_exactly c
                  (installed_traffic_keys_state st0 {
@@ -6383,7 +6388,12 @@ fn try_install_server_handshake_traffic_keys
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
-  ensures (if ok then
+  ensures pure (ok <==>
+            st0.CS.cs_model.CS.model_control ==
+              CS.ControlHandshaking CS.HsServerHelloReceived /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_handshake_secret) **
+          (if ok then
              exists* material.
                connection_exactly c
                  (installed_traffic_keys_state st0 {
@@ -6671,7 +6681,12 @@ fn try_install_client_application_traffic_keys
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
-  ensures (if ok then
+  ensures pure (ok <==>
+            st0.CS.cs_model.CS.model_control ==
+              CS.ControlHandshaking CS.HsServerFinishedVerified /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_master_secret) **
+          (if ok then
              exists* material.
                connection_exactly c
                  (installed_traffic_keys_state st0 {
@@ -6948,7 +6963,12 @@ fn try_install_server_application_traffic_keys
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
-  ensures (if ok then
+  ensures pure (ok <==>
+            st0.CS.cs_model.CS.model_control ==
+              CS.ControlHandshaking CS.HsServerFinishedVerified /\
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_master_secret) **
+          (if ok then
              exists* material.
                connection_exactly c
                  (installed_traffic_keys_state st0 {

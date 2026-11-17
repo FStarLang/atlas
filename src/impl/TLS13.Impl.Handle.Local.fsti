@@ -31,6 +31,49 @@ let startup_response
     after == CM.local_fail_state before CM.tls_unexpected_message_error /\
     CLH.failed_start_draws before draws
 
+let installation_ready (before:CS.connection_state) (epoch:CS.traffic_epoch) : prop =
+  before.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  (match epoch with
+   | CS.TrafficHandshake ->
+     before.CS.cs_model.CS.model_control ==
+       CS.ControlHandshaking CS.HsServerHelloReceived /\
+     Some? before.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_handshake_secret
+   | CS.TrafficApplication ->
+     before.CS.cs_model.CS.model_control ==
+       CS.ControlHandshaking CS.HsServerFinishedVerified /\
+     Some? before.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_master_secret)
+
+let installation_result
+  (before after:CS.connection_state)
+  (epoch:CS.traffic_epoch) (direction:CS.traffic_direction)
+  (resp:CT.client_response) : prop =
+  resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
+  (resp.CT.status == CT.StepOk <==> installation_ready before epoch) /\
+  (if resp.CT.status == CT.StepOk then
+     exists material.
+       after == CM.installed_traffic_keys_state before {
+         CS.install_epoch = epoch;
+         CS.install_direction = direction;
+         CS.install_material = material;
+       }
+   else
+     resp.CT.status == CT.IllegalTransition /\
+     after == CM.local_fail_state before CM.tls_unexpected_message_error)
+
+let installation_response
+  (before after:CS.connection_state)
+  (kind:CT.local_event_kind) (resp:CT.client_response) : prop =
+  match kind with
+  | CT.LocalInstallClientHandshakeTrafficKeys ->
+    installation_result before after CS.TrafficHandshake CS.TrafficWrite resp
+  | CT.LocalInstallServerHandshakeTrafficKeys ->
+    installation_result before after CS.TrafficHandshake CS.TrafficRead resp
+  | CT.LocalInstallClientApplicationTrafficKeys ->
+    installation_result before after CS.TrafficApplication CS.TrafficWrite resp
+  | CT.LocalInstallServerApplicationTrafficKeys ->
+    installation_result before after CS.TrafficApplication CS.TrafficRead resp
+  | _ -> True
+
 let local_event_trace
   (history:RT.trace)
   (before after:CS.connection_state)
@@ -41,7 +84,8 @@ let local_event_trace
       final_history == L.append history draws /\
       startup_response before after resp draws
   else
-    final_history == history
+    final_history == history /\
+    installation_response before after kind resp
 
 let traced_local_event
   (log:GR.ref RT.trace) (history:RT.trace)
