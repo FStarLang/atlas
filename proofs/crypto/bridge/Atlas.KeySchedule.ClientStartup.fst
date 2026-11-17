@@ -29,12 +29,14 @@ let selected (before after:CS.connection_state) (draws:RT.trace) : prop =
     CM.can_start_handshake before start /\
     start.start_client_key_share_private == Some own /\
     start.start_client_key_share_public == C.x25519_public_from_private own /\
+    Some? start.start_client_hybrid_private == KEX.client_offers_hybrid /\
     draws == CLH.start_draws start
 
 #push-options "--fuel 4"
 let selected_seed (before:CS.connection_state) (start:CS.handshake_start)
   : Lemma
-      (requires CM.can_start_handshake before start /\ CLH.successful_draws (CLH.start_draws start))
+      (requires CM.can_start_handshake before start /\ CLH.successful_draws (CLH.start_draws start) /\
+        Some? start.start_client_hybrid_private == KEX.client_offers_hybrid)
       (ensures selected before (CM.started_handshake_state before start) (CLH.start_draws start))
   =
   reveal_opaque (`%selected) selected;
@@ -85,7 +87,8 @@ let actual (step:HT.step)
     if result.ready_local_resp.status = CT.StepOk then (
       let start = ID.indefinite_description_ghost CS.handshake_start
         (fun start -> step.after == CM.started_handshake_state step.before start /\
-          CM.can_start_handshake step.before start /\ draws == CLH.start_draws start) in
+          CM.can_start_handshake step.before start /\ draws == CLH.start_draws start /\
+          Some? start.start_client_hybrid_private == KEX.client_offers_hybrid) in
       selected_seed step.before start
     );
     Seq.append_empty_r step.before.cs_wire_log.raw_sent;
@@ -142,7 +145,7 @@ let receipt (before after:CS.connection_state) (history final_history:RT.trace)
     (exists draws. outcome before after history final_history first rest fuel last draws)
   | [] -> False
 
-private let successful_round (fuel:pos) (after:CS.connection_state) (first:HT.step)
+let successful_round (fuel:pos) (after:CS.connection_state) (first:HT.step)
   (rest:list HT.step) (last:DS.driver_workflow_status)
   : Lemma
       (requires Workflow.replay_status fuel after (first::rest) == Some last /\ HT.write_complete first.action /\

@@ -1766,7 +1766,22 @@ including failed draws, rather than truncating at the first failure.
 `extract` accounts for the startup round and its state-preserving drain,
 exposing the same-journal suffix with one less iteration; zero fuel and
 startup failure remain separate cases. The actual Pulse startup receipt now
-retains legality of the chosen start and exact zero output lengths.
+retains legality of the chosen start, exact zero output lengths, and the
+equivalence between hybrid private-material presence and the build's hybrid
+offering flag.
+`ClientHelloProduction` connects the actual selected ClientHello send to its
+canonical message, selected public share, transcript extension, requested
+record bytes and physically written prefix. It consumes no entropy. The
+actual Pulse handler succeeds exactly when the send-readiness and valid-start
+metadata gates hold; otherwise it returns IllegalTransition with no output.
+Startup success alone does not establish these metadata gates: empty names
+or empty/oversized cipher-suite and signature-scheme lists can still reject.
+`ClientHelloPrefix.extract` identifies this send in the bounded workflow,
+including zero fuel, rejection and partial-write termination. A complete
+write is followed by the state-preserving drain and leaves the same-journal
+suffix at the ServerHello receive entry with one less iteration. This does
+not yet compose the startup and send receipts or derive the server's receipt
+of ClientHello and the paired pre-Hello alignment.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

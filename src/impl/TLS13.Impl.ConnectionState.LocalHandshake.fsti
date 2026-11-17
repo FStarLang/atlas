@@ -94,6 +94,7 @@ fn try_start_handshake_traced
                GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws start)) **
                pure (can_start_handshake st0 start /\
                      successful_draws (start_draws start) /\
+                     Some? start.CS.start_client_hybrid_private == KEX.client_offers_hybrid /\
                      CS.legal_connection_delta
                        st0
                        {
@@ -390,6 +391,16 @@ fn mark_sent_server_finished
           ArrPts.pts_to raw 'raw_bytes **
           ArrPts.pts_to fragment 'fragment_bytes
 
+let client_hello_ready (st:CS.connection_state) (network_len:nat) : prop =
+  st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsStarted /\
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  st.CS.cs_model.CS.model_handshake.CS.hs_client_hello == None /\
+  B.length st.CS.cs_model.CS.model_handshake.CS.hs_transcript <= max_transcript_len - max_client_hello_len /\
+  1766 <= network_len /\
+  (match st.CS.cs_model.CS.model_handshake.CS.hs_start with
+   | Some start -> valid_start start
+   | None -> False)
+
 fn try_send_client_hello
   (c:connection_state)
   (network_out:array U8.t)
@@ -399,7 +410,8 @@ fn try_send_client_hello
            ArrPts.pts_to network_out 'old_network_out **
            pure (B.length 'old_network_out == SZ.v network_out_len)
   returns written: option (n:SZ.t{SZ.v n <= SZ.v network_out_len})
-  ensures (match written with
+  ensures pure (Some? written <==> client_hello_ready st0 (SZ.v network_out_len)) **
+          (match written with
            | Some n ->
              exists* ch raw_sent network_out_bytes.
                connection_exactly c (sent_client_hello_state st0 ch raw_sent) **
@@ -407,7 +419,11 @@ fn try_send_client_hello
                pure (B.length network_out_bytes == SZ.v network_out_len /\
                      5 <= SZ.v n /\
                      SZ.v n <= B.length network_out_bytes /\
+                     (match st0.CS.cs_model.CS.model_handshake.CS.hs_start with
+                      | Some start -> valid_start start /\ ch == client_hello_of_start start
+                      | None -> False) /\
                      can_send_client_hello st0 ch raw_sent /\
+                     Seq.equal raw_sent (CS.serialized_cleartext_tls_message (M.TlsHandshake (M.ClientHello ch))) /\
                      W.parse_record (Seq.slice network_out_bytes 0 (SZ.v n)) ==
                        Some
                          (T.Handshake,

@@ -106,6 +106,7 @@ fn try_start_handshake_traced
                GR.pts_to log (L.append (Ghost.reveal 'history) (start_draws start)) **
                pure (can_start_handshake st0 start /\
                      successful_draws (start_draws start) /\
+                     Some? start.CS.start_client_hybrid_private == KEX.client_offers_hybrid /\
                      CS.legal_connection_delta
                        st0
                        {
@@ -2543,17 +2544,17 @@ let lemma_client_hello_of_start_eq_poc
    larger than that, to fit a browser's offered lists), so `ok` establishes the
    full Model.valid_start.  It preserves
    connection_exactly c st0 (symmetric unfold/refold). *)
-#push-options "--fuel 4 --ifuel 2 --z3rlimit 60"
+#push-options "--fuel 4 --ifuel 2 --z3rlimit 10"
 fn client_hello_start_nonempty_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             (match st0.CS.cs_model.CS.model_handshake.CS.hs_start with
              | Some start -> valid_start start
-             | None -> True))
+             | None -> False))
 {
   unfold (connection_exactly c st0);
   unfold (connection_model_exactly c st0.CS.cs_model);
@@ -2666,6 +2667,31 @@ fn client_hello_start_nonempty_runtime
     fold (connection_exactly c st0);
     nonempty
   } else {
+    rewrite (handshake_start_payload_exactly
+      c.handshake.start
+      start_present
+      st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+      as (handshake_start_payload_exactly
+        c.handshake.start
+        false
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+    unfold (handshake_start_payload_exactly
+      c.handshake.start
+      false
+      st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+    assert (pure (st0.CS.cs_model.CS.model_handshake.CS.hs_start == None));
+    fold (handshake_start_payload_exactly
+      c.handshake.start
+      false
+      st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+    rewrite (handshake_start_payload_exactly
+      c.handshake.start
+      false
+      st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+      as (handshake_start_payload_exactly
+        c.handshake.start
+        start_present
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start);
     fold (handshake_start_exactly
       c.handshake.start
       st0.CS.cs_model.CS.model_handshake.CS.hs_start);
@@ -2719,7 +2745,8 @@ fn try_send_client_hello
            ArrPts.pts_to network_out 'old_network_out **
            pure (B.length 'old_network_out == SZ.v network_out_len)
   returns written: option (n:SZ.t{SZ.v n <= SZ.v network_out_len})
-  ensures (match written with
+  ensures pure (Some? written <==> client_hello_ready st0 (SZ.v network_out_len)) **
+          (match written with
            | Some n ->
              exists* ch raw_sent network_out_bytes.
                connection_exactly c (sent_client_hello_state st0 ch raw_sent) **
@@ -2727,7 +2754,11 @@ fn try_send_client_hello
                pure (B.length network_out_bytes == SZ.v network_out_len /\
                      5 <= SZ.v n /\
                      SZ.v n <= B.length network_out_bytes /\
+                     (match st0.CS.cs_model.CS.model_handshake.CS.hs_start with
+                      | Some start -> valid_start start /\ ch == client_hello_of_start start
+                      | None -> False) /\
                      can_send_client_hello st0 ch raw_sent /\
+                     Seq.equal raw_sent (CS.serialized_cleartext_tls_message (M.TlsHandshake (M.ClientHello ch))) /\
                      W.parse_record (Seq.slice network_out_bytes 0 (SZ.v n)) ==
                        Some
                          (T.Handshake,
@@ -3210,6 +3241,31 @@ fn try_send_client_hello
       (sent_client_hello_state st0 (Ghost.reveal ch) (Ghost.reveal raw_sent)));
     Some written
     } else {
+      rewrite (handshake_start_payload_exactly
+        c.handshake.start
+        start_present
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+        as (handshake_start_payload_exactly
+          c.handshake.start
+          false
+          st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+      unfold (handshake_start_payload_exactly
+        c.handshake.start
+        false
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+      assert (pure (st0.CS.cs_model.CS.model_handshake.CS.hs_start == None));
+      fold (handshake_start_payload_exactly
+        c.handshake.start
+        false
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start);
+      rewrite (handshake_start_payload_exactly
+        c.handshake.start
+        false
+        st0.CS.cs_model.CS.model_handshake.CS.hs_start)
+        as (handshake_start_payload_exactly
+          c.handshake.start
+          start_present
+          st0.CS.cs_model.CS.model_handshake.CS.hs_start);
       fold (handshake_start_exactly
         c.handshake.start
         st0.CS.cs_model.CS.model_handshake.CS.hs_start);

@@ -27,6 +27,7 @@ let startup_response
     exists start.
       after == CM.started_handshake_state before start /\
       CM.can_start_handshake before start /\
+      Some? start.CS.start_client_hybrid_private == TLS13.KEX.client_offers_hybrid /\
       draws == CLH.start_draws start /\
       CLH.successful_draws draws
   else
@@ -80,7 +81,22 @@ let installation_response
 let local_execution_result
   (before after:CS.connection_state) (kind:CT.local_event_kind)
   (resp:CT.client_response) (network_len:nat) : prop =
-  if kind = CT.LocalSendClientFinished then
+  if kind = CT.LocalSendClientHello then
+    (resp.CT.status == CT.StepOk <==> CLH.client_hello_ready before network_len) /\
+    resp.CT.app_out_len == 0sz /\
+    (if resp.CT.status == CT.StepOk then
+       exists (start:CS.handshake_start) (raw_sent:B.bytes).
+         before.CS.cs_model.CS.model_handshake.CS.hs_start == Some start /\
+         CM.valid_start start /\
+         after == CM.sent_client_hello_state before (CM.client_hello_of_start start) raw_sent /\
+         CM.can_send_client_hello before (CM.client_hello_of_start start) raw_sent /\
+         SZ.v resp.CT.network_out_len == B.length raw_sent /\
+         FStar.Seq.equal raw_sent (CS.serialized_cleartext_tls_message
+           (TLS13.Messages.TlsHandshake (TLS13.Messages.ClientHello (CM.client_hello_of_start start))))
+     else
+       resp.CT.status == CT.IllegalTransition /\ resp.CT.network_out_len == 0sz /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  else if kind = CT.LocalSendClientFinished then
     (resp.CT.status == CT.StepOk <==> CLS.client_finished_ready before network_len) /\
     resp.CT.app_out_len == 0sz /\
     (if resp.CT.status == CT.StepOk then
