@@ -1698,8 +1698,17 @@ its selected public key, random, echoed session ID, supported cipher, exact
 transcript extension and pending handshake-key installation state.
 The output buffer's requested prefix is exactly that record; its physically
 written prefix may be shorter. Derivation or send-readiness failure emits no
-bytes. This does not yet prove that the public workflow selects this Flight
-action, or classify its earlier entropy-refresh failures.
+bytes.
+`ServerHelloPrefix.extract` derives the first refresh/production action from
+the actual bounded server workflow. The journal now retains its existing
+ClientHello-received branch priority, excluding ordinary Local processing at
+that boundary. The prefix retains random failure, selection-not-ready,
+sentinel collision, derivation/send failure and partial transport failure as
+distinct terminating cases. Successful production exposes the same-journal
+post-hello suffix with one less iteration; zero fuel leaves the state
+unchanged. The prefix performs no reads. The exact negative selection and
+sentinel tests, rather than only their recorded branch outcomes, still need
+to be connected to the joint sampling law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
