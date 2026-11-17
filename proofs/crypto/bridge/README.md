@@ -1582,6 +1582,17 @@ semantic input or stream-alignment premise. Initial installed-state facts,
 the actual server command receipt and the physical peer-prefix law remain
 the boundary; their connection to public pre-ServerHello execution and a
 joint probabilistic law is still required for the endpoint crypto theorem.
+`ClientPostHello.actual` composes actual handshake-key installation with this
+peer-driven receive/completion theorem on the same mixed journal and entropy
+history. Its installation prefix is proved to contain no Network entries, so
+the recorded cumulative read history transfers unchanged to the receive suffix.
+The receipt retains zero/one-fuel exhaustion and partial installation; with at
+least two iterations, it derives the receive entry state and subtracts exactly
+two iterations. The actual output-capacity receipt supplies the Finished buffer
+bound. It does not assume successful signing, reception, authentication or
+transport. This removes the separate installed-client-state premise, while
+retaining the post-ServerHello entry, actual peer command receipt and physical
+read-prefix boundary.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
@@ -1626,14 +1637,15 @@ corresponding partial installation state; with at least two iterations, it
 identifies client-write then server-read installation, their exact derived
 traffic material and zero-sequence record states, and the remaining journal
 with fuel reduced by two. The prefix preserves entropy, transcript, buffers,
-configuration, master secret and wire log.
+configuration, handshake/master secrets, client application-material and Finished
+fields, and wire log.
 `application_extract` similarly identifies the one-iteration client
 application-material preparation after verified server Finished, including its
 actual drain and exact zero-fuel exhaustion. It preserves the already-installed
 server application read keys and the entire current record layer: preparing
 client application traffic material does **not** activate application write
 keys, because client Finished must still use the handshake write keys. The
-public client receive controller remains separate work.
+public pre-ServerHello controller remains separate work.
 `ClientFinished` retains exact execution of selected client Finished, including
 the output-capacity gate, the 58-byte record, the actual bounded physical write,
 and activation of the prepared application write keys at sequence zero. These

@@ -128,6 +128,12 @@ let state_frame (origin:CS.connection_state{pending origin}) (phase:nat{phase <=
        (state origin phase).cs_model.model_control == origin.cs_model.model_control /\
        (state origin phase).cs_model.model_handshake.hs_transcript == origin.cs_model.model_handshake.hs_transcript /\
        (state origin phase).cs_model.model_handshake.hs_buffers == origin.cs_model.model_handshake.hs_buffers /\
+       (state origin phase).cs_model.model_handshake.hs_client_finished ==
+         origin.cs_model.model_handshake.hs_client_finished /\
+       (state origin phase).cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+         origin.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+       (state origin phase).cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+         origin.cs_model.model_handshake.hs_keys.ks_client_application_traffic /\
        (state origin phase).cs_model.model_handshake.hs_keys.ks_master_secret ==
          origin.cs_model.model_handshake.hs_keys.ks_master_secret /\
        (state origin phase).cs_wire_log == origin.cs_wire_log)
@@ -161,6 +167,23 @@ let rounds_next (phase:nat{phase < 2}) (fuel:pos)
   : Lemma (rounds phase fuel == 1 + rounds (phase+1) (fuel-1))
   = ()
 
+let rec local_only (steps:list HT.step) : prop =
+  match steps with
+  | [] -> True
+  | first::rest -> not (HT.Network? first.action) /\ local_only rest
+
+let rec reads_unchanged (received:B.bytes) (steps:list HT.step)
+  : Lemma
+      (requires local_only steps)
+      (ensures HT.received received steps == received /\ HT.reads_from received steps)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | first::rest ->
+    (match first.action with | HT.Network _ _ _ _ _ -> false_elim () | _ -> ());
+    reads_unchanged received rest
+
 let receipt (origin:CS.connection_state{pending origin}) (phase:nat{phase <= 2})
   (fuel:nat) (last:DS.driver_workflow_status)
   (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step) : GTot prop =
@@ -170,7 +193,7 @@ let receipt (origin:CS.connection_state{pending origin}) (phase:nat{phase <= 2})
   steps == L.append front remaining /\
   L.length front == 2*count /\
   HT.follows (state origin phase) middle history history front /\
-  HT.successful front /\
+  HT.successful front /\ local_only front /\
   HT.follows middle after history final_history remaining /\
   Workflow.replay_status (fuel-count) after remaining == Some last /\
   (fuel <= 2-phase ==> remaining == [] /\ after == middle /\
@@ -189,7 +212,7 @@ let prepend_receipt (origin:CS.connection_state{pending origin}) (phase:nat{phas
   (after:CS.connection_state) (history final_history:RT.trace)
   (first drained:HT.step) (tail:list HT.step)
   : Lemma
-      (requires HT.valid first /\ HT.valid drained /\
+      (requires HT.valid first /\ HT.valid drained /\ HT.Local? first.action /\
         first.before == state origin phase /\ first.after == state origin (phase+1) /\
         drained.before == first.after /\ drained.after == first.after /\
         first.history == history /\ first.final_history == history /\
