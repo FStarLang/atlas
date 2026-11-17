@@ -124,6 +124,62 @@ let received_step (step:HT.step) (input:B.bytes) (count:nat{count <= B.length in
      | _ -> false_elim ())
   | _ -> false_elim ()
 
+let pending_application (before after:CS.connection_state) (response:CT.client_response)
+  (fin:G.finished) (consumed:nat)
+  : Lemma
+      (requires HH.protected_receive_ready before (M.Finished fin) consumed /\
+        CT.protected_handshake_step_correct before after response
+          (C.pending_step before (M.Finished fin) consumed) B.empty B.empty B.empty)
+      (ensures
+        after == CM.protected_handshake_state before (C.pending_step before (M.Finished fin) consumed) B.empty /\
+        after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+        after.cs_model.model_record.record_write == before.cs_model.model_record.record_write /\
+        after.cs_model.model_record.record_read.R.epoch == R.Application /\
+        after.cs_model.model_record.record_read.R.seq == 0 /\
+        (before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None ==>
+          Prefix.application_pending after))
+  =
+  let step = C.pending_step before (M.Finished fin) consumed in
+  assert (CT.legal_delta before after (CS.ConnProtectedHandshake step) B.empty B.empty);
+  assert (CS.step_protected_handshake before.cs_model step == Some after.cs_model)
+
+let pending_finished (before after:CS.connection_state) (fin:G.finished) (consumed:nat)
+  : Lemma
+      (requires DR.completed before after /\ C.pending_prefix before == Some (M.Finished fin, consumed))
+      (ensures
+        (HH.protected_receive_ready before (M.Finished fin) consumed ==>
+          after == CM.protected_handshake_state before (C.pending_step before (M.Finished fin) consumed) B.empty /\
+          after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+          after.cs_model.model_record.record_write == before.cs_model.model_record.record_write /\
+          after.cs_model.model_record.record_read.R.epoch == R.Application /\
+          after.cs_model.model_record.record_read.R.seq == 0 /\
+          (before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None ==>
+            Prefix.application_pending after) /\
+          (exists quiet result. DR.receipt 2 before after quiet result)) /\
+        (~(HH.protected_receive_ready before (M.Finished fin) consumed) ==>
+          after == before /\
+          (exists response. response.CT.status == CT.IllegalTransition /\
+            DR.receipt 1 before after false (Some response))))
+  =
+  let quiet = ID.indefinite_description_ghost bool (fun quiet -> DR.completion before after quiet) in
+  let calls = ID.indefinite_description_ghost nat
+    (fun calls -> exists result. DR.receipt calls before after quiet result) in
+  let result = ID.indefinite_description_ghost (option CT.client_response)
+    (fun result -> DR.receipt calls before after quiet result) in
+  if calls = 1 then (
+    assert (after == before);
+    match result with
+    | None -> assert False
+    | Some response ->
+      assert (response.CT.status == CT.IllegalTransition);
+      assert (~(HH.protected_receive_ready before (M.Finished fin) consumed))
+  ) else (
+    assert (calls == 2 /\ DR.accepted before after);
+    let response = ID.indefinite_description_ghost CT.client_response
+      (fun response -> DR.operation before after (Some response) /\ response.CT.status == CT.StepOk) in
+    assert (HH.protected_receive_ready before (M.Finished fin) consumed);
+    pending_application before after response fin consumed)
+
 let selected (step:HT.step) : prop =
   match step.action with
   | HT.Local result _ _ -> result.ready_local_action.next_local_kind == CT.LocalSendClientFinished

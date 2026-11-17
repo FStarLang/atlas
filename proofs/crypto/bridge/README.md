@@ -1410,6 +1410,14 @@ unchanged, installs application read keys at sequence zero, and establishes the
 application-material preparation entry condition when client application
 material was absent. This theorem concerns a processed complete record, not
 read-fuel exhaustion or fragmented Finished delivery.
+`ClientFinished.pending_finished` covers a Finished reconstructed in the
+pending plaintext buffer. Acceptance takes one successful dispatch and one
+terminating probe, retaining the exact protected-handshake state and atomic
+application read-key installation. Rejection instead takes one
+IllegalTransition probe and preserves the state. Unlike direct-record
+rejection, it does not mark the connection failed; the receive controller must
+preserve that distinction. The theorem does not assume trailing pending bytes
+have disappeared.
 `ClientFinished.application_workflow` composes application-material preparation
 with the final client Finished send. Its explicit entry conditions require the
 prepared state to satisfy the actual send guard and local output buffers to
