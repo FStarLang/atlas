@@ -1479,6 +1479,13 @@ preservation and unchanged entropy through the prefix. A nonempty remainder
 starts at Finished-verified or failure; an exhausted journal need not have
 reached either. The protected Network-input scope is still explicit, and
 workflow fuel accounting across this split remains separate.
+`rejected_network` classifies response-level rejection in this scope as exact
+DecodeError or IllegalTransition failure; the following drain stutters.
+It does not confuse that rejection with a rejected pending probe after
+successful buffering. `finished_network_continues` therefore proves that an
+actual Network entry reaching server-Finished-verified is continuing, not
+rejected or read-exhausted. Authentication entries cannot produce that
+Finished boundary themselves.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.

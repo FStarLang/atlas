@@ -373,6 +373,40 @@ let network_frame (before after:CS.connection_state) (response:CT.client_buffer_
        direct_network_frame before after response input count pt.M.fragment msg old_network network old_app app
      | _ -> false_elim ())
 
+let rejected_network (before after:CS.connection_state) (response:CT.client_buffer_response)
+  (input old_network network old_app app:B.bytes)
+  : Lemma
+      (requires protected_input before input /\
+        DR.network before after response input old_network network old_app app /\
+        response.response.status <> CT.StepOk /\ response.response.status <> CT.NeedMoreInput)
+      (ensures
+        (response.response.status == CT.DecodeError \/ response.response.status == CT.IllegalTransition) /\
+        after == CM.local_fail_state before
+          (if response.response.status = CT.DecodeError then CM.tls_decode_error else CM.tls_unexpected_message_error))
+  =
+  let middle = ID.indefinite_description_ghost CS.connection_state
+    (fun middle -> C.coalesced_execution before middle response input old_network network old_app app /\
+      DR.completed middle after) in
+  (match DW.buffered_plaintext before.cs_model.model_record.record_read input with
+   | None -> assert (C.direct_execution before middle response input)
+   | Some (_, _, pt) ->
+     (match WS.parse_handshake pt.M.fragment with
+      | None -> ()
+      | Some _ -> ());
+     assert (C.direct_execution before middle response input);
+     (match WS.parse_tls_message T.Handshake pt.M.fragment with
+      | None -> ()
+      | Some (M.TlsHandshake msg) ->
+        (match msg with
+         | M.EncryptedExtensions _ -> ()
+         | M.Certificate _ -> ()
+         | M.CertificateVerify _ -> ()
+         | M.Finished _ -> ()
+         | _ -> false_elim ())
+      | _ -> false_elim ()));
+  assert (CS.ControlFailed? middle.cs_model.model_control);
+  received_drain middle after
+
 let authentication_response_frame (before after:CS.connection_state) (response:CT.client_response)
   (kind:CT.local_event_kind) (payload network app:B.bytes)
   : Lemma
@@ -380,6 +414,7 @@ let authentication_response_frame (before after:CS.connection_state) (response:C
         (kind == CT.LocalValidateCertificate \/ kind == CT.LocalVerifyCertificateSignature) /\
         CT.local_event_end_to_end_correct before after response kind payload network app)
       (ensures completion_frame after /\ receiving_keys before after /\
+        (receiving_control after \/ CS.ControlFailed? after.cs_model.model_control) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
         after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
@@ -413,6 +448,8 @@ let authentication_frame (step:HT.step)
            result.ready_local_action.next_local_kind == CT.LocalVerifyCertificateSignature
          | _ -> False))
       (ensures completion_frame step.after /\ receiving_keys step.before step.after /\
+        (receiving_control step.before ==>
+          receiving_control step.after \/ CS.ControlFailed? step.after.cs_model.model_control) /\
         (receiving_exit step.before ==> receiving_exit step.after) /\
         step.final_history == step.history /\
         step.after.cs_model.model_handshake.hs_keys == step.before.cs_model.model_handshake.hs_keys /\
@@ -442,6 +479,24 @@ let receiving_step (step:HT.step) : GTot prop =
        protected_input step.before (BN.result_input network)
      | BS.DriveExhausted -> True
      | _ -> False)
+
+let finished_network_continues (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ HT.Network? step.action /\ receiving_step step /\
+        receiving_control step.before /\
+        step.after.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified)
+      (ensures HT.continuing step.action)
+  =
+  match step.action with
+  | HT.Network old_network network old_app app result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield _ _ _ _ -> ()
+     | BS.DriveReject input _ _ ->
+       rejected_network step.before step.after input.buffered_network_read.network_read_buffer_resp
+         (BN.result_input input) old_network network old_app app
+     | BS.DriveExhausted -> ()
+     | _ -> false_elim ())
+  | _ -> false_elim ()
 
 let receiving_local (step:HT.step)
   : Lemma
