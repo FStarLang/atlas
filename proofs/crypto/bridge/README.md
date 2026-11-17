@@ -1757,6 +1757,16 @@ The paired theorem still assumes matched ClientHello-prefix transcripts,
 the client's selected private seed, its public share in the received
 ClientHello, and the initial wire-history alignment; deriving those from
 the public pre-Hello workflows remains work.
+`ClientStartup` begins that public prefix: the actual selector at a fresh
+client state chooses and processes startup, with zero output. The receipt
+retains the complete entropy suffix and derives the selected X25519 private
+seed and matching public key from successful startup. On RNG failure it
+retains all three 32-byte attempts and the optional 96-byte hybrid attempt,
+including failed draws, rather than truncating at the first failure.
+`extract` accounts for the startup round and its state-preserving drain,
+exposing the same-journal suffix with one less iteration; zero fuel and
+startup failure remain separate cases. The actual Pulse startup receipt now
+retains legality of the chosen start and exact zero output lengths.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

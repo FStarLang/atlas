@@ -22,15 +22,17 @@ let startup_response
   (before after:CS.connection_state)
   (resp:CT.client_response)
   (draws:RT.trace) : prop =
-  if resp.CT.status == CT.StepOk then
+  resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
+  (if resp.CT.status == CT.StepOk then
     exists start.
       after == CM.started_handshake_state before start /\
+      CM.can_start_handshake before start /\
       draws == CLH.start_draws start /\
       CLH.successful_draws draws
   else
     resp.CT.status == CT.IllegalTransition /\
     after == CM.local_fail_state before CM.tls_unexpected_message_error /\
-    CLH.failed_start_draws before draws
+    CLH.failed_start_draws before draws)
 
 let installation_ready (before:CS.connection_state) (epoch:CS.traffic_epoch) : prop =
   before.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
