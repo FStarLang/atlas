@@ -1390,8 +1390,18 @@ success, and the unexpected-message failed state on rejection. Both outcomes
 are silent and preserve the entropy history. `ClientKeyInstallation` combines
 these execution receipts with exact selection in the actual mixed journal to
 prove that selected installations succeed, write no bytes, and correspond to
-the legal key-schedule installation event and state. This does not yet identify
-the complete client installation prefix or the public receive controller.
+the legal key-schedule installation event and state.
+`ClientInstallationPrefix.extract` now identifies the handshake-key prefix of
+the actual bounded client workflow after ServerHello and shared-secret
+derivation. Each installation consumes one outer iteration and is followed by
+the actual internal drain, which provably cannot change the state at this
+stage. With fuel zero or one, the receipt preserves exact exhaustion and the
+corresponding partial installation state; with at least two iterations, it
+identifies client-write then server-read installation, their exact derived
+traffic material and zero-sequence record states, and the remaining journal
+with fuel reduced by two. The prefix preserves entropy, transcript, buffers,
+configuration, master secret and wire log. Application-key installation
+prefixes and the public client receive controller remain separate work.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including
