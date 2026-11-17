@@ -1593,6 +1593,20 @@ bound. It does not assume successful signing, reception, authentication or
 transport. This removes the separate installed-client-state premise, while
 retaining the post-ServerHello entry, actual peer command receipt and physical
 read-prefix boundary.
+`PeerPostHello.actual` now removes the separate server command receipt: it
+composes the actual server installation, protected flight and application-key
+preparation controller with `ClientPostHello.from_stream`. The server's
+recorded signing sample determines the signature and Finished bytes; failed
+signing constrains only the emitted EE/Certificate prefix, not an invented
+successful tail. The physical peer-prefix premise refers to the **whole**
+server handshake journal. `ServerAwaitFinished.silent` proves that its remaining
+receive loop emits no bytes and consumes no entropy, including CCS stutters,
+rejection and exhaustion, not just successful Finished reception. Thus the
+paired receipt retains the exact full server sent bytes and entropy journal
+and the exact client installation/receive/completion split. Shared entry
+transcript and handshake traffic, reachable post-ServerHello entry states,
+transport policy and physical read causality are still premises; deriving them
+from the pre-ServerHello execution and a joint probabilistic law remains.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

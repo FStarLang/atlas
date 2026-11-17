@@ -154,6 +154,15 @@ val accepted_read (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_
            last == (if fuel = 0 then Workflow.HandshakeExhausted
              else if M.TlsAlert? message then Workflow.HandshakeStepFailed else Workflow.HandshakeOk))))
 
+val silent (identity secret:B.bytes) (fuel:nat) (last:Workflow.handshake_status)
+  (before after:CS.connection_state) (steps:list HT.step) (received initial:B.bytes)
+  : Lemma
+      (requires waiting before /\ HT.follows identity secret before after steps /\
+        HT.ordered steps /\ HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some last)
+      (ensures HT.sent initial steps == initial /\ HT.draws steps == [])
+      (decreases fuel)
+
 val completed (identity secret:B.bytes) (fuel:nat)
   (before after:CS.connection_state) (steps:list HT.step) (received:B.bytes)
   : Ghost G.finished

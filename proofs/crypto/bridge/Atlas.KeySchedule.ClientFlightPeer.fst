@@ -51,6 +51,17 @@ let signing_matches (flight:Flight.server_flight) (signer:Signing.functions)
     flight.finished == K.finished_verify_data traffic
       (C.sha256 (B.append flight.hello (SF.suffix flight.certificate_chain signature)))
 
+let sampled_flight (flight:Flight.server_flight) (signer:Signing.functions)
+  (capacity:nat) (sample:option Signing.nonce) (traffic:C.secret)
+  : GTot (result:Flight.server_flight{
+      result.hello == flight.hello /\ result.certificate_chain == flight.certificate_chain /\
+      signing_matches result signer capacity sample traffic}) =
+  match SF.signing_result flight.certificate_chain signer capacity sample flight.hello with
+  | None -> flight
+  | Some signature ->
+    {flight with signature; finished=K.finished_verify_data traffic
+      (C.sha256 (B.append flight.hello (SF.suffix flight.certificate_chain signature)))}
+
 private let empty_command (successful:bool) (rest:list Write.command)
   : Lemma (Write.wire ({Write.wire=[]; Write.successful=successful}::rest) == Write.wire rest)
   =

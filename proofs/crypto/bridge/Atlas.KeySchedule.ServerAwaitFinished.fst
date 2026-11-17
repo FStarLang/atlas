@@ -135,6 +135,26 @@ let accepted_read identity secret fuel last before after part =
      | _ -> false_elim ())
   | _ -> false_elim ()
 
+let rec silent identity secret fuel last before after steps received initial =
+  let part = extract identity secret fuel last before after steps received in
+  match part with
+  | None -> ()
+  | Some part ->
+    match part.network.action with
+    | HT.Network _ _ _ _ result ->
+      assert (HT.sent initial steps == HT.sent initial part.remaining);
+      assert (HT.draws steps == HT.draws part.remaining);
+      (match result.BN.completed_drive_outcome with
+       | BS.DriveYield _ _ _ _ ->
+         let message = accepted_read identity secret (fuel-1) last before after part in
+         (match message with
+          | M.TlsChangeCipherSpec ->
+            silent identity secret (fuel-1) last part.network.after after part.remaining
+              (BS.received_after received (Ghost.reveal result.completed_drive_read_chunks)) initial
+          | _ -> ())
+       | _ -> ())
+    | _ -> false_elim ()
+
 let rec completed identity secret fuel before after steps received =
   let part = extract identity secret fuel Workflow.HandshakeOk before after steps received in
   match part with
