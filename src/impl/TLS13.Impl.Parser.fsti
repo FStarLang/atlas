@@ -108,6 +108,9 @@ fn parse_handshake_prefix
   still fail downstream, e.g. on an unrepresentable message) so callers must
   treat [false] as "cannot tell".
 **)
+let handshake_prefix_rejected (input:B.bytes) : prop =
+  LowParse.Spec.parse TLS13.Wire.Generated.Handshake.handshake_parser input == None
+
 fn handshake_prefix_absent
   (input: array U8.t)
   (input_len: SZ.t)
@@ -115,7 +118,8 @@ fn handshake_prefix_absent
            pure (B.length 'input_bytes == SZ.v input_len)
   returns absent: bool
   ensures pts_to input 'input_bytes **
-          pure (absent ==> WS.parse_handshake (Ghost.reveal 'input_bytes) == None)
+          pure ((absent <==> handshake_prefix_rejected 'input_bytes) /\
+            (absent ==> WS.parse_handshake (Ghost.reveal 'input_bytes) == None))
 
 fn parse_handshake_prefix_at
   (input: array U8.t)

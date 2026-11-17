@@ -183,6 +183,7 @@ fn try_process_protected_handshake_head
   (c:client)
   (content_type:U8.t)
   (parsed:L.tls_message)
+  (#msg:erased M.handshake_msg)
   (consumed:SZ.t)
   (raw:array U8.t)
   (raw_len:SZ.t)
@@ -194,9 +195,8 @@ fn try_process_protected_handshake_head
   (app_out:array U8.t)
   (app_out_len:SZ.t)
   requires CR.connection_exactly c 'st0 **
-          (exists* msg.
-            L.is_valid_tls_message parsed (M.TlsHandshake msg) **
-            pure (
+          L.is_valid_tls_message parsed (M.TlsHandshake msg) **
+          pure (
               CT.parsed_message_wire_success_for
                 0x16uy
                 (Ghost.reveal 'message_fragment_bytes)
@@ -204,7 +204,7 @@ fn try_process_protected_handshake_head
                 (M.TlsHandshake msg) /\
               WS.parse_handshake
                 (Ghost.reveal 'protected_fragment_bytes) ==
-                  Some (msg, SZ.v consumed))) **
+                  Some (Ghost.reveal msg, SZ.v consumed)) **
           pts_to raw 'raw_bytes **
           pts_to message_fragment 'message_fragment_bytes **
           pts_to protected_fragment 'protected_fragment_bytes **
@@ -237,8 +237,8 @@ fn try_process_protected_handshake_head
     (match handled with
     | None ->
       CR.connection_exactly c 'st0 **
-      (exists* msg.
-        L.is_valid_tls_message parsed (M.TlsHandshake msg)) **
+      L.is_valid_tls_message parsed (M.TlsHandshake msg) **
+      pure (~(protected_head_ready 'st0 msg (SZ.v consumed))) **
       pts_to raw 'raw_bytes **
       pts_to message_fragment 'message_fragment_bytes **
       pts_to protected_fragment 'protected_fragment_bytes **
@@ -253,6 +253,11 @@ fn try_process_protected_handshake_head
         pts_to network_out 'old_network_out **
         pts_to app_out 'old_app_out **
         pure (
+          resp.CT.status == CT.StepOk /\
+          protected_head_ready 'st0 msg (SZ.v consumed) /\
+          CT.protected_handshake_step_correct 'st0 st1 resp
+            (head_step 'protected_fragment_bytes msg (SZ.v consumed))
+            'raw_bytes 'old_network_out 'old_app_out /\
           (exists step.
             CT.protected_handshake_step_correct
               'st0
@@ -269,8 +274,6 @@ fn try_process_protected_handshake_head
     (SZ.sizet_to_uint64 consumed)
     (SZ.sizet_to_uint64 protected_fragment_len)
     (SZ.sizet_to_uint64 raw_len);
-  with msg. assert (
-    L.is_valid_tls_message parsed (M.TlsHandshake msg));
   let protected_buffer_empty =
     CQ.protected_handshake_buffer_empty_runtime c;
   if protected_buffer_empty {
@@ -688,6 +691,8 @@ fn try_process_protected_handshake_head
          }
        }
        lhs_other -> {
+         unfold (L.is_valid_handshake_msg lhs_other msg);
+         fold (L.is_valid_handshake_msg lhs_other msg);
          fold (L.is_valid_tls_message
            (L.LTlsHandshake lhs_other)
            (M.TlsHandshake msg));
@@ -702,12 +707,7 @@ fn try_process_protected_handshake_head
      }
     }
     parsed_other -> {
-     with msg. assert (
-       L.is_valid_tls_message parsed_other (M.TlsHandshake msg));
-     rewrite
-       (L.is_valid_tls_message parsed_other (M.TlsHandshake msg))
-       as
-       (L.is_valid_tls_message parsed (M.TlsHandshake msg));
+     assert (pure False);
      None #CT.client_response
     }
    }
@@ -763,6 +763,7 @@ fn try_buffer_protected_handshake_record
     (match handled with
     | None ->
       CR.connection_exactly c 'st0 **
+      pure (~(protected_buffer_ready 'st0 'protected_fragment_bytes)) **
       pts_to raw 'raw_bytes **
       pts_to protected_fragment 'protected_fragment_bytes **
       pts_to network_out 'old_network_out **
@@ -775,6 +776,11 @@ fn try_buffer_protected_handshake_record
         pts_to network_out 'old_network_out **
         pts_to app_out 'old_app_out **
         pure (
+          resp.CT.status == CT.StepOk /\
+          protected_buffer_ready 'st0 'protected_fragment_bytes /\
+          CT.protected_handshake_step_correct 'st0 st1 resp
+            (buffer_step 'protected_fragment_bytes)
+            'raw_bytes 'old_network_out 'old_app_out /\
           (exists step.
             CT.protected_handshake_step_correct
               'st0
@@ -2777,6 +2783,7 @@ fn process_coalesced_network_bytes
                     c
                     decoded_buffer.L.decoded_buffer_content_type
                     parsed_prefix.L.parsed_handshake_message
+                    #msg
                     parsed_prefix.L.parsed_handshake_consumed
                     (V.vec_to_array
                       decoded_buffer.L.decoded_buffer_raw_record)
@@ -2792,10 +2799,10 @@ fn process_coalesced_network_bytes
                     app_out_len;
                 match handled {
                   None -> {
-                    with returned_msg. assert (
+                    assert (
                       L.is_valid_tls_message
                         parsed_prefix.L.parsed_handshake_message
-                        (M.TlsHandshake returned_msg));
+                        (M.TlsHandshake msg));
                     L.free_tls_message
                       parsed_prefix.L.parsed_handshake_message;
                     V.to_vec_pts_to

@@ -745,7 +745,8 @@ fn can_receive_encrypted_extensions
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
+            st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerHelloReceived /\
             st0.CS.cs_model.CS.model_handshake.CS.hs_encrypted_extensions == None /\
@@ -774,7 +775,7 @@ fn can_buffer_protected_handshake
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             U64.fits (st0.CS.cs_model.CS.model_record.CS.record_read.R.seq + 1) /\
             (match st0.CS.cs_model.CS.model_control with

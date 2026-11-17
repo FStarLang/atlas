@@ -62,6 +62,58 @@ let protected_drain_ready
      B.length hs.CS.hs_transcript + 36 <= Bounds.max_transcript_len
    | _ -> False)
 
+let protected_head_ready
+  (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat) : prop =
+  CS.protected_handshake_buffer_empty st.CS.cs_model /\
+  (match msg with
+   | M.EncryptedExtensions _ ->
+     st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+     st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
+     st.CS.cs_model.CS.model_handshake.CS.hs_encrypted_extensions == None /\
+     Some? st.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_handshake_traffic /\
+     FStar.UInt64.fits (st.CS.cs_model.CS.model_record.CS.record_read.R.seq + 1) /\
+     B.length st.CS.cs_model.CS.model_handshake.CS.hs_transcript + consumed <= Bounds.max_transcript_len /\
+     CS.legal_event st.CS.cs_model (CS.ConnNetworkEvent {
+       TLS13.ConnectionLog.message_direction = TLS13.ConnectionLog.Received;
+       TLS13.ConnectionLog.message_value = M.TlsHandshake msg;
+     })
+   | M.Certificate _ | M.CertificateVerify _ -> protected_drain_ready st msg consumed
+   | _ -> False)
+
+let head_step (fragment:B.bytes) (msg:M.handshake_msg) (consumed:nat)
+  : CS.protected_handshake_step =
+  {
+    CS.protected_handshake_message = msg;
+    CS.protected_handshake_fragment = fragment;
+    CS.protected_handshake_offset = 0;
+    CS.protected_handshake_consumed = consumed;
+    CS.protected_handshake_head = true;
+    CS.protected_handshake_buffering = false;
+  }
+
+let protected_buffer_ready (st:CS.connection_state) (fragment:B.bytes) : prop =
+  let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in
+  let length = B.length buffer.CS.hb_encrypted_server_handshake_bytes in
+  let offset = buffer.CS.hb_encrypted_server_handshake_parsed in
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  FStar.UInt64.fits (st.CS.cs_model.CS.model_record.CS.record_read.R.seq + 1) /\
+  (match st.CS.cs_model.CS.model_control with
+   | CS.ControlHandshaking stage -> CS.protected_handshake_buffering_stage stage
+   | _ -> False) /\
+  0 < B.length fragment /\ B.length fragment <= Bounds.max_handshake_flight_len /\
+  (if offset >= length then TLS13.Impl.Parser.handshake_prefix_rejected fragment
+   else length - offset + B.length fragment <= Bounds.max_handshake_flight_len)
+
+let buffer_step (fragment:B.bytes) : CS.protected_handshake_step =
+  {
+    CS.protected_handshake_message = M.HelloRetryRequest;
+    CS.protected_handshake_fragment = fragment;
+    CS.protected_handshake_offset = 0;
+    CS.protected_handshake_consumed = 0;
+    CS.protected_handshake_head = true;
+    CS.protected_handshake_buffering = true;
+  }
+
 let pending_step (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat)
   : CS.protected_handshake_step =
   let buffer = st.CS.cs_model.CS.model_handshake.CS.hs_buffers in

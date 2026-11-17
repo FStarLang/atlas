@@ -1367,8 +1367,20 @@ adapter and actual `HandshakeTrace.Drained` journal entries retain this receipt.
 The in-record network-drain wrapper also retains `DrainReplay.network` for
 conclusive reads, tying the exact drain to the same intermediate coalesced-head
 transition. An incomplete outer record still returns without draining, and
-read-fuel exhaustion still suppresses processing altogether. Exact head-message
-dispatch and the public client receive controller remain separate work.
+read-fuel exhaustion still suppresses processing altogether. Public propagation
+of exact head-message dispatch and the client receive controller remain separate
+work.
+The private protected-head dispatcher now retains its exact parsed message,
+readiness and successful transition. Its supported heads are EncryptedExtensions,
+Certificate and CertificateVerify, with an empty pending buffer; Finished is
+not a supported head. The private buffering fallback likewise retains exact
+acceptance or rejection and the precise buffering step. It checks role, stage,
+read-sequence room, nonempty plaintext and combined-buffer capacity. With no
+pending suffix it additionally requires rejection by the generated handshake
+validator, not merely failure of the semantic message parser. A decoded complete
+message takes the direct-record path before these helpers; a rejected head can
+also fall through buffering rejection to direct processing. These producer
+facts do not yet constitute an exact public coalesced-receive controller.
 `Client.next_local_action_exact` additionally characterizes the actual local
 selector, including its no-action result, payload tag and installation priority.
 Its `local_action_enabled` predicate includes the exact role, stored-material,
