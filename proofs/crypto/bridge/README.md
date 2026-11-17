@@ -1471,6 +1471,14 @@ derive the Local-action part of the receive profile throughout a journal from
 initial installed materials. Its remaining schedule premise is the explicit
 receive-control family and protected Network-input scope, not assumed Local
 success or a whole-execution equivalence.
+`receiving_prefix` removes the per-entry control-family premise: starting in
+the receive region, the actual scoped steps can only remain there, reach
+server-Finished-verified, or fail. It extracts the maximal receive prefix of
+the same journal and retains both ordered segments, exact key/write-state
+preservation and unchanged entropy through the prefix. A nonempty remainder
+starts at Finished-verified or failure; an exhausted journal need not have
+reached either. The protected Network-input scope is still explicit, and
+workflow fuel accounting across this split remains separate.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.
