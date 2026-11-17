@@ -1688,6 +1688,18 @@ journal feed the post-hello proof. It derives the hello transcript and
 negotiated algorithm at that boundary rather than assuming a separately
 initialized receive state. Rejected ServerHello, exhausted reads, failed
 authentication and partial Finished writes remain possible outcomes.
+`ServerHelloProduction` connects the actual server Flight action to the
+cleartext record used by these client proofs. The production contract retains
+the 128-byte material payload, its non-HRR random value, and the requirement
+that a hybrid result came from a hybrid offer. Thus a non-hybrid X25519 entry
+determines the classical selection/derivation/send path without assuming the
+group of the final selection. For a produced ServerHello, the proof derives
+its selected public key, random, echoed session ID, supported cipher, exact
+transcript extension and pending handshake-key installation state.
+The output buffer's requested prefix is exactly that record; its physically
+written prefix may be shorter. Derivation or send-readiness failure emits no
+bytes. This does not yet prove that the public workflow selects this Flight
+action, or classify its earlier entropy-refresh failures.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
