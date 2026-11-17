@@ -1464,6 +1464,13 @@ post-ServerHello receive stages as authentication or unprocessed actions,
 provided the handshake secret and both handshake traffic materials are present.
 It does not replace the authentication adapter's possible rejection with
 success.
+The receive-frame lemmas also retain exact configuration, handshake/master
+secrets, both handshake traffic materials and write-record state, rather than
+only their presence. `receiving_schedule_frame` uses these equalities to
+derive the Local-action part of the receive profile throughout a journal from
+initial installed materials. Its remaining schedule premise is the explicit
+receive-control family and protected Network-input scope, not assumed Local
+success or a whole-execution equivalence.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.

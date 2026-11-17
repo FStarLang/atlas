@@ -191,6 +191,18 @@ let completion_frame (st:CS.connection_state) : prop =
   Some? st.cs_model.model_record.record_write.R.static_iv /\
   U64.fits (st.cs_model.model_record.record_write.R.seq + 1)
 
+let receiving_keys (before after:CS.connection_state) : prop =
+  after.cs_model.model_config == before.cs_model.model_config /\
+  after.cs_model.model_record.record_write == before.cs_model.model_record.record_write /\
+  after.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+    before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+  after.cs_model.model_handshake.hs_keys.ks_master_secret ==
+    before.cs_model.model_handshake.hs_keys.ks_master_secret /\
+  after.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic ==
+    before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
+  after.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic ==
+    before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic
+
 let installed_frame (origin:CS.connection_state{Prefix.pending origin})
   : Lemma
       (requires origin.cs_model.model_handshake.hs_client_finished == None)
@@ -205,7 +217,7 @@ let protected_receive_frame (before after:CS.connection_state) (response:CT.clie
       (requires completion_frame before /\
         HH.protected_receive_result before after response msg consumed raw /\
         (M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg))
-      (ensures completion_frame after /\
+      (ensures completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -227,7 +239,7 @@ let protected_step_frame (before after:CS.connection_state) (step:CS.protected_h
           M.CertificateVerify? step.protected_handshake_message \/
           (M.Finished? step.protected_handshake_message /\
            before.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified))) ==>
-        completion_frame after /\
+        completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -242,7 +254,7 @@ let protected_step_frame (before after:CS.connection_state) (step:CS.protected_h
 let drained_frame (before after:CS.connection_state)
   : Lemma
       (requires completion_frame before /\ DR.completed before after)
-      (ensures completion_frame after /\
+      (ensures completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -268,7 +280,7 @@ let unparsed_execution_frame (before after:CS.connection_state) (response:CT.cli
         DW.buffered_plaintext before.cs_model.model_record.record_read input ==
           Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
         WS.parse_tls_message T.Handshake fragment == None)
-      (ensures completion_frame after /\
+      (ensures completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -290,7 +302,7 @@ let direct_network_frame (before after:CS.connection_state) (response:CT.client_
           Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
         WS.parse_tls_message T.Handshake fragment == Some (M.TlsHandshake msg) /\
         (M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg))
-      (ensures completion_frame after /\
+      (ensures completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -317,7 +329,7 @@ let network_frame (before after:CS.connection_state) (response:CT.client_buffer_
   : Lemma
       (requires completion_frame before /\ protected_input before input /\
         DR.network before after response input old_network network old_app app)
-      (ensures completion_frame after /\
+      (ensures completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -345,7 +357,7 @@ let authentication_response_frame (before after:CS.connection_state) (response:C
       (requires completion_frame before /\
         (kind == CT.LocalValidateCertificate \/ kind == CT.LocalVerifyCertificateSignature) /\
         CT.local_event_end_to_end_correct before after response kind payload network app)
-      (ensures completion_frame after /\
+      (ensures completion_frame after /\ receiving_keys before after /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
         after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
         after.cs_model.model_handshake.hs_buffers == before.cs_model.model_handshake.hs_buffers)
@@ -377,7 +389,8 @@ let authentication_frame (step:HT.step)
            result.ready_local_action.next_local_kind == CT.LocalValidateCertificate \/
            result.ready_local_action.next_local_kind == CT.LocalVerifyCertificateSignature
          | _ -> False))
-      (ensures completion_frame step.after /\ step.final_history == step.history /\
+      (ensures completion_frame step.after /\ receiving_keys step.before step.after /\
+        step.final_history == step.history /\
         step.after.cs_model.model_handshake.hs_keys == step.before.cs_model.model_handshake.hs_keys /\
         step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
         step.after.cs_model.model_handshake.hs_buffers == step.before.cs_model.model_handshake.hs_buffers)
@@ -438,7 +451,8 @@ let receiving_local (step:HT.step)
 let receiving_step_frame (step:HT.step)
   : Lemma
       (requires HT.valid step /\ receiving_step step /\ completion_frame step.before)
-      (ensures completion_frame step.after /\ step.final_history == step.history /\
+      (ensures completion_frame step.after /\ receiving_keys step.before step.after /\
+        step.final_history == step.history /\
         step.after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           step.before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
   =
@@ -464,7 +478,7 @@ let rec receiving_frame (before after:CS.connection_state) (history final_histor
   : Lemma
       (requires completion_frame before /\ receiving steps /\
         HT.follows before after history final_history steps)
-      (ensures completion_frame after /\ final_history == history /\
+      (ensures completion_frame after /\ receiving_keys before after /\ final_history == history /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
       (decreases steps)
@@ -474,6 +488,38 @@ let rec receiving_frame (before after:CS.connection_state) (history final_histor
   | step::rest ->
     receiving_step_frame step;
     receiving_frame step.after after step.final_history final_history rest
+
+let rec receiving_schedule (steps:list HT.step) : GTot prop =
+  match steps with
+  | [] -> True
+  | step::rest ->
+    receiving_control step.before /\
+    (match step.action with
+     | HT.Local _ _ _ -> True
+     | _ -> receiving_step step) /\
+    receiving_schedule rest
+
+let rec receiving_schedule_frame (before after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step)
+  : Lemma
+      (requires completion_frame before /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+        receiving_schedule steps /\ HT.follows before after history final_history steps)
+      (ensures receiving steps /\ completion_frame after /\ receiving_keys before after /\
+        final_history == history /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | step::rest ->
+    (match step.action with
+     | HT.Local _ _ _ -> receiving_local step
+     | _ -> ());
+    receiving_step_frame step;
+    receiving_schedule_frame step.after after step.final_history final_history rest
 
 let completion_entry (st:CS.connection_state) : prop =
   Prefix.application_pending st /\ completion_frame st /\
