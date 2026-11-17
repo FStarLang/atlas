@@ -1483,6 +1483,13 @@ is Finished-verified: the prefix has two entries per consumed outer round,
 consumes no more than the supplied fuel, and the remaining journal replays
 with the remaining fuel and original terminal status. It does not reinterpret
 an exhausted or rejected pre-Finished prefix as a completed reception.
+`receiving_application_workflow` composes that exact split with
+`application_workflow` on the same remaining journal and fuel. Its
+`application_receipt` retains material-preparation exhaustion, activation,
+partial writes and successful completion without new entropy. The concrete
+`completion_entry` at the Finished boundary and the protected input scope
+remain explicit obligations; this is not yet a theorem for every public
+handshake execution.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

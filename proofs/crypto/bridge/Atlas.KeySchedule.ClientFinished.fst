@@ -972,6 +972,25 @@ private let positive_tail (fuel:nat)
   : Lemma (requires fuel <> 0 /\ fuel <> 1) (ensures 0 < fuel - 1)
   = ()
 
+let application_receipt
+  (origin:CS.connection_state{completion_entry origin})
+  (fuel:nat) (last:DS.driver_workflow_status)
+  (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
+  : GTot prop =
+  final_history == history /\
+  (if fuel = 0 then steps == [] /\ after == origin /\ last == DS.DriverWorkflowExhausted
+   else if fuel = 1 then
+     L.length steps == 2 /\ after == Prefix.application_state origin /\
+     last == DS.DriverWorkflowExhausted
+   else exists (first:HT.step) (tail:list HT.step).
+     snd (L.splitAt 2 steps) == first::tail /\
+     first.before == Prefix.application_state origin /\ selected first /\ HT.valid first /\
+     after == first.after /\ activated first.before after /\
+     L.length steps == (if HT.write_complete first.action then 4 else 3) /\
+     last == (if HT.write_complete first.action then
+       (if fuel = 2 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
+       else DS.DriverWorkflowStepFailed))
+
 let application_workflow
   (origin:CS.connection_state{completion_entry origin})
   (fuel:nat) (last:DS.driver_workflow_status)
@@ -980,19 +999,7 @@ let application_workflow
       (requires network_room steps /\
         HT.follows origin after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last)
-      (ensures final_history == history /\
-        (if fuel = 0 then steps == [] /\ after == origin /\ last == DS.DriverWorkflowExhausted
-         else if fuel = 1 then
-           L.length steps == 2 /\ after == Prefix.application_state origin /\
-           last == DS.DriverWorkflowExhausted
-         else exists (first:HT.step) (tail:list HT.step).
-           snd (L.splitAt 2 steps) == first::tail /\
-           first.before == Prefix.application_state origin /\ selected first /\ HT.valid first /\
-           after == first.after /\ activated first.before after /\
-           L.length steps == (if HT.write_complete first.action then 4 else 3) /\
-           last == (if HT.write_complete first.action then
-             (if fuel = 2 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
-             else DS.DriverWorkflowStepFailed)))
+      (ensures application_receipt origin fuel last after history final_history steps)
   =
   prepared_entry origin;
   Prefix.application_extract origin fuel last after history final_history steps;
@@ -1115,3 +1122,40 @@ let rec receiving_finished_fuel (before after middle:CS.connection_state) (histo
          (receiving_fuel_receipt (fuel-1) after tail last) in
        prepend_receiving_fuel fuel after first second tail last rounds;
        FStar.Classical.exists_intro (receiving_fuel_receipt fuel after steps last) (rounds+1))
+
+let rec receiving_split_room (steps:list HT.step)
+  : Lemma
+      (requires network_room steps)
+      (ensures network_room (snd (receiving_split steps)))
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | _::rest -> receiving_split_room rest
+
+let receiving_application_workflow (before after:CS.connection_state)
+  (middle:CS.connection_state{completion_entry middle}) (history final_history:RT.trace)
+  (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires completion_frame before /\ receiving_exit before /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+        receiving_networks steps /\ network_room steps /\
+        HT.follows before after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        receiving_prefix_receipt before after history final_history steps middle)
+      (ensures exists (rounds:nat{rounds <= fuel}).
+        receiving_fuel_receipt fuel after steps last rounds /\
+        application_receipt middle (fuel-rounds) last after history final_history
+          (snd (receiving_split steps)))
+  =
+  receiving_finished_fuel before after middle history final_history steps fuel last;
+  let rounds = ID.indefinite_description_ghost nat (receiving_fuel_receipt fuel after steps last) in
+  receiving_split_room steps;
+  application_workflow middle (fuel-rounds) last after history final_history (snd (receiving_split steps));
+  FStar.Classical.exists_intro
+    (fun (rounds:nat{rounds <= fuel}) ->
+      receiving_fuel_receipt fuel after steps last rounds /\
+      application_receipt middle (fuel-rounds) last after history final_history
+        (snd (receiving_split steps)))
+    rounds
