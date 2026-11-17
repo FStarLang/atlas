@@ -1545,6 +1545,16 @@ the causal received-prefix relation. Its remaining alignment premises are the
 client's read-key/sequence state and the next record's position in the full
 command stream; these still need an inductive connection across the paired
 endpoint workflows.
+`ClientFlightStream.installed_read` establishes the initial client read-key
+and sequence alignment from the completed actual handshake installation.
+`step_read` and `prefix_read` preserve the stage-indexed alignment through
+complete-record reception, actual authentication and empty-buffer drains:
+the handshake read sequence is 0, 1, 2 or 3 at the corresponding receive
+stage. The invariant deliberately stops constraining handshake read keys
+after Finished switches to application keys, or after failure. Authentication
+receipts retain the exact read-record state and consumed-wire history.
+Consumed-record position still needs to be connected inductively to the
+causal peer stream, before removing the per-entry stream alignment premise.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

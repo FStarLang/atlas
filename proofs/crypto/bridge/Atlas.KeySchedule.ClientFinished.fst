@@ -443,8 +443,12 @@ let authentication_response_frame (before after:CS.connection_state) (response:C
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
         after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
+        after.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
+        after.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
         after.cs_model.model_handshake.hs_buffers == before.cs_model.model_handshake.hs_buffers)
   =
+  Seq.append_empty_r before.cs_wire_log.raw_received;
+  Seq.lemma_eq_elim (B.append before.cs_wire_log.raw_received B.empty) before.cs_wire_log.raw_received;
   if response.status = CT.StepOk then (
     let ev = ID.indefinite_description_ghost CS.conn_event
       (fun ev -> exists raw_sent raw_received.
@@ -488,6 +492,8 @@ let authentication_frame (step:HT.step)
         step.final_history == step.history /\
         step.after.cs_model.model_handshake.hs_keys == step.before.cs_model.model_handshake.hs_keys /\
         step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
+        step.after.cs_model.model_record.record_read == step.before.cs_model.model_record.record_read /\
+        step.after.cs_wire_log.raw_received == step.before.cs_wire_log.raw_received /\
         step.after.cs_model.model_handshake.hs_buffers == step.before.cs_model.model_handshake.hs_buffers)
   =
   match step.action with
