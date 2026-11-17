@@ -1400,8 +1400,15 @@ corresponding partial installation state; with at least two iterations, it
 identifies client-write then server-read installation, their exact derived
 traffic material and zero-sequence record states, and the remaining journal
 with fuel reduced by two. The prefix preserves entropy, transcript, buffers,
-configuration, master secret and wire log. Application-key installation
-prefixes and the public client receive controller remain separate work.
+configuration, master secret and wire log.
+`application_extract` similarly identifies the one-iteration client
+application-material preparation after verified server Finished, including its
+actual drain and exact zero-fuel exhaustion. It preserves the already-installed
+server application read keys and the entire current record layer: preparing
+client application traffic material does **not** activate application write
+keys, because client Finished must still use the handshake write keys. The
+public client receive controller and subsequent Finished-send activation remain
+separate work.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including

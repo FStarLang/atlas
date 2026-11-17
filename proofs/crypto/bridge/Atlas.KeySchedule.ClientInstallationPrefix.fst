@@ -250,3 +250,163 @@ let extract (origin:CS.connection_state{pending origin})
   =
   initial_state origin;
   extract_from origin 0 fuel last after history final_history steps
+
+let application_pending (st:CS.connection_state) : prop =
+  st.cs_model.model_config.config_role == CS.ClientEndpoint /\
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_master_secret /\
+  st.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_server_application_traffic
+
+let application_install (origin:CS.connection_state{application_pending origin})
+  : GTot CS.traffic_key_install =
+  let hs = origin.cs_model.model_handshake in
+  let traffic = K.client_application_traffic_secret
+    (Some?.v hs.hs_keys.ks_master_secret) (Crypto.sha256 hs.hs_transcript) in
+  { CS.install_epoch=CS.TrafficApplication; CS.install_direction=CS.TrafficWrite;
+    CS.install_material=CS.traffic_key_material_for_secret (CS.negotiated_aead_alg hs) traffic }
+
+[@@"opaque_to_smt"]
+let application_state (origin:CS.connection_state{application_pending origin})
+  : GTot CS.connection_state =
+  CM.installed_traffic_keys_state origin (application_install origin)
+
+let application_model (origin:CS.connection_state{application_pending origin})
+  (install:CS.traffic_key_install)
+  : Lemma
+      (requires CT.local_event_kind_matches origin CT.LocalInstallClientApplicationTrafficKeys B.empty
+          (CS.ConnLocalEvent (CS.LocalInstallTrafficKeys install)) /\
+        CS.traffic_install_matches_key_schedule origin.cs_model.model_handshake install)
+      (ensures CM.installed_traffic_keys_state origin install == application_state origin)
+  = reveal_opaque (`%application_state) application_state
+
+let application_selected (origin:CS.connection_state{application_pending origin}) (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ HT.Local? step.action /\ step.before == origin)
+      (ensures Install.kind step == CT.LocalInstallClientApplicationTrafficKeys /\
+        step.after == application_state origin /\ step.final_history == step.history /\
+        HT.continuing step.action /\ HT.write_complete step.action)
+  =
+  match step.action with
+  | HT.Local result network _ ->
+    assert (C.local_action_enabled origin (B.length network) 0 CT.LocalInstallClientApplicationTrafficKeys);
+    Install.succeeds step;
+    let install = Install.recorded step in
+    legal_material origin install;
+    application_model origin install
+  | _ -> false_elim ()
+
+let application_frame (origin:CS.connection_state{application_pending origin})
+  : Lemma
+      (let after = application_state origin in
+       let material = (application_install origin).install_material in
+       after.cs_model.model_control == origin.cs_model.model_control /\
+       after.cs_model.model_config == origin.cs_model.model_config /\
+       after.cs_model.model_handshake.hs_transcript == origin.cs_model.model_handshake.hs_transcript /\
+       after.cs_model.model_handshake.hs_buffers == origin.cs_model.model_handshake.hs_buffers /\
+       after.cs_model.model_handshake.hs_keys ==
+         {origin.cs_model.model_handshake.hs_keys with ks_client_application_traffic=Some material} /\
+       after.cs_model.model_record == origin.cs_model.model_record /\
+       after.cs_wire_log == origin.cs_wire_log)
+  =
+  reveal_opaque (`%application_state) application_state;
+  Seq.append_empty_r origin.cs_wire_log.raw_sent;
+  Seq.append_empty_r origin.cs_wire_log.raw_received;
+  Seq.lemma_eq_elim (B.append origin.cs_wire_log.raw_sent B.empty) origin.cs_wire_log.raw_sent;
+  Seq.lemma_eq_elim (B.append origin.cs_wire_log.raw_received B.empty) origin.cs_wire_log.raw_received
+
+let application_control (origin:CS.connection_state{application_pending origin})
+  : Lemma ((application_state origin).cs_model.model_control ==
+    CS.ControlHandshaking CS.HsServerFinishedVerified)
+  = reveal_opaque (`%application_state) application_state
+
+#push-options "--fuel 0 --ifuel 0"
+let application_receipt (origin:CS.connection_state{application_pending origin})
+  (fuel:nat) (last:DS.driver_workflow_status)
+  (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step) : GTot prop =
+  if fuel = 0 then
+    steps == [] /\ after == origin /\
+    final_history == history /\ last == DS.DriverWorkflowExhausted
+  else
+    let front, remaining = L.splitAt 2 steps in
+    let middle = application_state origin in
+    steps == L.append front remaining /\ L.length front == 2 /\
+    HT.follows origin middle history history front /\ HT.successful front /\
+    HT.follows middle after history final_history remaining /\
+    Workflow.replay_status (fuel-1) after remaining == Some last
+#pop-options
+
+let local_tail (fuel:pos) (after:CS.connection_state) (first drained:HT.step) (tail:list HT.step)
+  : Lemma
+      (requires Workflow.entry_active first.before /\ HT.Drained? drained.action /\
+        (match first.action with
+         | HT.Local result _ _ ->
+           result.ready_local_processed /\ result.ready_local_resp.status == CT.StepOk /\
+           HT.write_complete first.action
+         | _ -> False))
+      (ensures Workflow.replay_status fuel after (first::drained::tail) ==
+        Workflow.replay_status (fuel-1) after tail)
+  =
+  Workflow.local_continues fuel after first drained;
+  assert (L.append [first;drained] tail == first::drained::tail)
+    by (FStar.Tactics.trefl ())
+
+let successful_pair (first drained:HT.step)
+  : Lemma
+      (requires HT.valid first /\ HT.valid drained /\
+        first.after == drained.before /\ first.final_history == drained.history /\
+        HT.continuing first.action /\ HT.write_complete first.action /\ HT.Drained? drained.action)
+      (ensures HT.follows first.before drained.after first.history drained.final_history [first;drained] /\
+        HT.successful [first;drained])
+  =
+  HT.single first;
+  HT.single drained;
+  HT.append first.before first.after drained.after first.history first.final_history drained.final_history
+    [first] [drained];
+  assert (L.append [first] [drained] == [first;drained]) by (FStar.Tactics.trefl ())
+
+#push-options "--fuel 0 --ifuel 0"
+let application_receipt_intro (origin:CS.connection_state{application_pending origin})
+  (fuel:pos) (last:DS.driver_workflow_status)
+  (after:CS.connection_state) (history final_history:RT.trace)
+  (first drained:HT.step) (tail:list HT.step)
+  : Lemma
+      (requires HT.follows origin (application_state origin) history history [first;drained] /\
+        HT.successful [first;drained] /\
+        HT.follows (application_state origin) after history final_history tail /\
+        Workflow.replay_status (fuel-1) after tail == Some last)
+      (ensures application_receipt origin fuel last after history final_history (first::drained::tail))
+  =
+  assert (L.splitAt 0 tail == ([],tail)) by (FStar.Tactics.trefl ());
+  split_pair 0 first drained tail;
+  assert (L.splitAt 2 (first::drained::tail) == ([first;drained],tail));
+  assert (L.length [first;drained] == 2) by (FStar.Tactics.trefl ());
+  assert (L.append [first;drained] tail == first::drained::tail)
+    by (FStar.Tactics.trefl ())
+#pop-options
+
+let application_extract (origin:CS.connection_state{application_pending origin})
+  (fuel:nat) (last:DS.driver_workflow_status)
+  (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
+  : Lemma
+      (requires HT.follows origin after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last)
+      (ensures application_receipt origin fuel last after history final_history steps)
+  =
+  if fuel = 0 then ()
+  else match steps with
+  | [] -> ()
+  | first::rest ->
+    assert (HT.Local? first.action);
+    application_selected origin first;
+    application_control origin;
+    (match rest with
+     | [] -> ()
+     | drained::tail ->
+       assert (HT.Drained? drained.action);
+       DR.blocked_not_ready drained.before;
+       assert (~(DR.accepted drained.before drained.after));
+       assert (drained.after == drained.before);
+       local_tail fuel after first drained tail;
+       successful_pair first drained;
+       application_receipt_intro origin fuel last after history final_history first drained tail)
