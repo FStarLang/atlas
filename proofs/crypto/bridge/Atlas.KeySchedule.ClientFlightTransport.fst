@@ -41,6 +41,35 @@ let prefix_cancel (prefix first full:B.bytes)
   FStar.Classical.forall_intro point;
   Seq.lemma_eq_intro first (Seq.slice full 0 (B.length first))
 
+let prefix_prepend (prefix first full:B.bytes)
+  : Lemma
+      (requires History.bytes_exact_prefix first full)
+      (ensures History.bytes_exact_prefix (B.append prefix first) (B.append prefix full))
+  =
+  Seq.lemma_eq_intro (B.append prefix first)
+    (Seq.slice (B.append prefix full) 0 (B.length prefix+B.length first))
+
+let read_extends (initial:B.bytes) (chunks:list B.bytes)
+  : Lemma (History.bytes_exact_prefix initial (BS.received_after initial chunks))
+  =
+  Seq.lemma_eq_intro (B.append initial B.empty) initial;
+  Seq.lemma_eq_elim (B.append initial B.empty) initial;
+  Read.received_append initial B.empty chunks;
+  Seq.lemma_eq_intro initial (Seq.slice (BS.received_after initial chunks) 0 (B.length initial))
+
+let rec journal_extends (initial:B.bytes) (steps:list HT.step)
+  : Lemma (History.bytes_exact_prefix initial (HT.received initial steps)) (decreases steps)
+  =
+  match steps with
+  | [] -> Seq.lemma_eq_intro initial (Seq.slice initial 0 (B.length initial))
+  | first::rest ->
+    (match first.action with
+     | HT.Network _ _ _ _ result -> read_extends initial (Ghost.reveal result.completed_drive_read_chunks)
+     | _ -> Seq.lemma_eq_intro initial (Seq.slice initial 0 (B.length initial)));
+    let next = HT.step_received initial first.action in
+    journal_extends next rest;
+    prefix_transitive initial next (HT.received next rest)
+
 let received (step:HT.step) : GTot B.bytes =
   match step.action with
   | HT.Network _ _ _ _ result ->

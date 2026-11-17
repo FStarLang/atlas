@@ -1570,6 +1570,18 @@ server's actual production and the joint probabilistic transport law remains.
 The Finished fuel/completion lemmas now use the receive profile already
 retained in the prefix receipt; they no longer require a redundant input
 profile over the remaining journal.
+`ClientFlightPeer.receive_from_server` now connects this fixed stream to
+the actual checked server flight write journal. `commands_prefix` covers
+both signing outcomes: failed signing emits only the EE/Certificate prefix;
+successful signing fixes the signature and Finished bytes of the full
+flight. No signing-success premise is imposed.
+Recorded client read starts and cumulative chunks lift a received-prefix
+relation with the peer's actual sent bytes to all receive entries. This
+derives the complete client receive/completion receipt without a separate
+semantic input or stream-alignment premise. Initial installed-state facts,
+the actual server command receipt and the physical peer-prefix law remain
+the boundary; their connection to public pre-ServerHello execution and a
+joint probabilistic law is still required for the endpoint crypto theorem.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
