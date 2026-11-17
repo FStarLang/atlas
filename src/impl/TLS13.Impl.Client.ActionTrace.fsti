@@ -40,6 +40,7 @@ let trace (history:RT.trace) (before after:CS.connection_state)
 
 let functional (before after:CS.connection_state)
   (result:DS.ready_local_action_result) (network application:B.bytes) : prop =
+  (result.DS.ready_local_processed ==> result.DS.ready_local_action.CT.next_local_ready) /\
   SZ.v result.DS.ready_local_written <= SZ.v result.DS.ready_local_resp.CT.network_out_len /\
   (if result.DS.ready_local_processed then
     HL.local_execution_result before after result.DS.ready_local_action.CT.next_local_kind
@@ -54,6 +55,7 @@ val from_payload (before after:CS.connection_state)
   : Lemma
       (requires SZ.v result.DS.ready_local_written <= SZ.v result.DS.ready_local_resp.CT.network_out_len /\
         (result.DS.ready_local_processed ==>
+          result.DS.ready_local_action.CT.next_local_ready /\
           HL.local_execution_result before after result.DS.ready_local_action.CT.next_local_kind
             result.DS.ready_local_resp (B.length network) /\
           CT.local_event_end_to_end_correct before after result.DS.ready_local_resp

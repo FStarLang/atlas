@@ -1457,6 +1457,13 @@ the scoped Network entries, including rejection and read-fuel exhaustion.
 It preserves the completion fields, client-application material slot and
 entropy history without requiring success. Establishing this profile for the
 entire receive phase remains a separate scheduling obligation.
+`ActionTrace.functional` now also retains the actual producer's converse
+selection fact: a processed Local action was selected ready. Together with
+the exact selector, `receiving_local` classifies Local entries at the six
+post-ServerHello receive stages as authentication or unprocessed actions,
+provided the handshake secret and both handshake traffic materials are present.
+It does not replace the authentication adapter's possible rejection with
+success.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.

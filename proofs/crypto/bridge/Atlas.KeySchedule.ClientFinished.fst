@@ -406,6 +406,35 @@ let receiving_step (step:HT.step) : GTot prop =
      | BS.DriveExhausted -> True
      | _ -> False)
 
+let receiving_control (st:CS.connection_state) : bool =
+  match st.cs_model.model_control with
+  | CS.ControlHandshaking CS.HsServerHelloReceived
+  | CS.ControlHandshaking CS.HsEncryptedExtensionsReceived
+  | CS.ControlHandshaking CS.HsCertificateReceived
+  | CS.ControlHandshaking CS.HsCertificateValidated
+  | CS.ControlHandshaking CS.HsCertificateVerifyReceived
+  | CS.ControlHandshaking CS.HsCertificateVerifyVerified -> true
+  | _ -> false
+
+let receiving_local (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ HT.Local? step.action /\ receiving_control step.before /\
+        Some? step.before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        Some? step.before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
+        Some? step.before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic)
+      (ensures receiving_step step)
+  =
+  match step.action with
+  | HT.Local result network _ ->
+    if result.ready_local_processed then (
+      assert (result.ready_local_action.next_local_ready);
+      assert (C.local_action_enabled step.before (B.length network) 0 result.ready_local_action.next_local_kind);
+      match result.ready_local_action.next_local_kind with
+      | CT.LocalValidateCertificate -> ()
+      | CT.LocalVerifyCertificateSignature -> ()
+      | _ -> false_elim ())
+  | _ -> false_elim ()
+
 let receiving_step_frame (step:HT.step)
   : Lemma
       (requires HT.valid step /\ receiving_step step /\ completion_frame step.before)
@@ -754,6 +783,10 @@ let prepend_completion (before after:CS.connection_state) (fuel:nat{1 < fuel})
   = ()
 #pop-options
 
+private let positive_tail (fuel:nat)
+  : Lemma (requires fuel <> 0 /\ fuel <> 1) (ensures 0 < fuel - 1)
+  = ()
+
 let application_workflow
   (origin:CS.connection_state{completion_entry origin})
   (fuel:nat) (last:DS.driver_workflow_status)
@@ -786,6 +819,7 @@ let application_workflow
     assert (L.splitAt 2 steps == ([install;drained],remaining));
     if fuel = 1 then ()
     else (
+      positive_tail fuel;
       assert (network_room (drained::remaining));
       assert (network_room remaining);
       assert (HT.follows (Prefix.application_state origin) after history final_history remaining);
