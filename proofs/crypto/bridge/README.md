@@ -1522,6 +1522,16 @@ before Finished remain outcomes. Its initial receive-state facts and
 `flight_networks` input profile still require connection to actual peer
 production and causal transport; this is not yet a complete endpoint crypto
 theorem.
+`ClientFlightWire` proves the next wire-level step: the bounded flight
+messages serialize and parse back exactly, and matched-key protected packets
+decode to those plaintexts. `decoded_prefix` covers every byte prefix of a
+packet followed by arbitrary trailing records: a short prefix is incomplete,
+while a complete first record decodes independently of the trailing bytes.
+`flight_input` derives the semantic client input profile from this
+record-aligned byte-prefix condition. It therefore permits split and coalesced
+TCP reads. Matching read-key/sequence state and alignment with the peer's
+actual emitted record stream still need to be established across the causal
+read/write journals, rather than assumed as whole-execution equivalence.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
