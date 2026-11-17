@@ -1486,10 +1486,16 @@ an exhausted or rejected pre-Finished prefix as a completed reception.
 `receiving_application_workflow` composes that exact split with
 `application_workflow` on the same remaining journal and fuel. Its
 `application_receipt` retains material-preparation exhaustion, activation,
-partial writes and successful completion without new entropy. The concrete
-`completion_entry` at the Finished boundary and the protected input scope
-remain explicit obligations; this is not yet a theorem for every public
-handshake execution.
+partial writes and successful completion without new entropy.
+`finished_material` is preserved by the actual receive prefix, deriving the
+master-secret and server-application-material presence at a Finished boundary.
+`prefix_completion_entry` combines this with the initial client role,
+application-slot absence and preserved write-side fields. The composed
+theorem now needs only pending-buffer emptiness and room for the final
+36 transcript bytes at that boundary, rather than assuming its key/material
+entry conditions. Those two conditions and the protected input scope remain
+explicit obligations; this is not yet a theorem for every public handshake
+execution.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

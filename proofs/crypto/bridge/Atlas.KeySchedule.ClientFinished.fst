@@ -200,6 +200,11 @@ let receiving_exit (st:CS.connection_state) : bool =
    | CS.ControlHandshaking CS.HsServerFinishedVerified | CS.ControlFailed _ -> true
    | _ -> false)
 
+let finished_material (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
+  Some? st.cs_model.model_handshake.hs_keys.ks_master_secret /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_server_application_traffic
+
 let completion_frame (st:CS.connection_state) : prop =
   st.cs_model.model_handshake.hs_client_finished == None /\
   Some? st.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
@@ -234,6 +239,7 @@ let protected_receive_frame (before after:CS.connection_state) (response:CT.clie
         HH.protected_receive_result before after response msg consumed raw /\
         (M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg))
       (ensures completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -257,6 +263,7 @@ let protected_step_frame (before after:CS.connection_state) (step:CS.protected_h
           (M.Finished? step.protected_handshake_message /\
            before.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified))) ==>
         completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -273,6 +280,7 @@ let drained_frame (before after:CS.connection_state)
   : Lemma
       (requires completion_frame before /\ DR.completed before after)
       (ensures completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -300,6 +308,7 @@ let unparsed_execution_frame (before after:CS.connection_state) (response:CT.cli
           Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
         WS.parse_tls_message T.Handshake fragment == None)
       (ensures completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -323,6 +332,7 @@ let direct_network_frame (before after:CS.connection_state) (response:CT.client_
         WS.parse_tls_message T.Handshake fragment == Some (M.TlsHandshake msg) /\
         (M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg))
       (ensures completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -351,6 +361,7 @@ let network_frame (before after:CS.connection_state) (response:CT.client_buffer_
       (requires completion_frame before /\ protected_input before input /\
         DR.network before after response input old_network network old_app app)
       (ensures completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -414,6 +425,7 @@ let authentication_response_frame (before after:CS.connection_state) (response:C
         (kind == CT.LocalValidateCertificate \/ kind == CT.LocalVerifyCertificateSignature) /\
         CT.local_event_end_to_end_correct before after response kind payload network app)
       (ensures completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_control after \/ CS.ControlFailed? after.cs_model.model_control) /\
         (response.status == CT.StepOk ==> receiving_control after) /\
         (receiving_exit before ==> receiving_exit after) /\
@@ -449,6 +461,7 @@ let authentication_frame (step:HT.step)
            result.ready_local_action.next_local_kind == CT.LocalVerifyCertificateSignature
          | _ -> False))
       (ensures completion_frame step.after /\ receiving_keys step.before step.after /\
+        (finished_material step.before ==> finished_material step.after) /\
         (receiving_control step.before ==>
           receiving_control step.after \/ CS.ControlFailed? step.after.cs_model.model_control) /\
         (match step.action with
@@ -527,6 +540,7 @@ let receiving_step_frame (step:HT.step)
   : Lemma
       (requires HT.valid step /\ receiving_step step /\ completion_frame step.before)
       (ensures completion_frame step.after /\ receiving_keys step.before step.after /\
+        (finished_material step.before ==> finished_material step.after) /\
         (receiving_exit step.before ==> receiving_exit step.after) /\
         step.final_history == step.history /\
         step.after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
@@ -555,6 +569,7 @@ let rec receiving_frame (before after:CS.connection_state) (history final_histor
       (requires completion_frame before /\ receiving steps /\
         HT.follows before after history final_history steps)
       (ensures completion_frame after /\ receiving_keys before after /\ final_history == history /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
           before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
@@ -584,6 +599,7 @@ let rec receiving_schedule_frame (before after:CS.connection_state) (history fin
         Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
         receiving_schedule steps /\ HT.follows before after history final_history steps)
       (ensures receiving steps /\ completion_frame after /\ receiving_keys before after /\
+        (finished_material before ==> finished_material after) /\
         (receiving_exit before ==> receiving_exit after) /\
         final_history == history /\
         after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
@@ -623,6 +639,7 @@ let receiving_prefix_receipt (before after:CS.connection_state) (history final_h
   HT.follows before middle history history front /\
   HT.follows middle after history final_history remaining /\
   receiving front /\ completion_frame middle /\ receiving_keys before middle /\
+  (finished_material before ==> finished_material middle) /\
   middle.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
     before.cs_model.model_handshake.hs_keys.ks_client_application_traffic /\
   receiving_exit middle /\
@@ -1052,6 +1069,23 @@ let prepend_receiving_fuel (fuel:pos) (after:CS.connection_state)
   assert (L.length (first::second::front) == 1 + (1 + L.length front))
     by (FStar.Tactics.trefl ())
 
+private let replay_pair_shape (fuel:pos) (after:CS.connection_state)
+  (first second:HT.step) (tail:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Workflow.replay_status fuel after (first::second::tail) == Some last)
+      (ensures (HT.Drained? second.action \/ HT.Network? second.action) /\
+        (match second.action with
+         | HT.Network _ _ _ _ result -> BS.DriveExhausted? result.completed_drive_outcome ==> tail == []
+         | _ -> True))
+  =
+  match first.action, second.action with
+  | HT.Local _ _ _, HT.Drained -> ()
+  | HT.Local _ _ _, HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveExhausted -> ()
+     | _ -> ())
+  | _ -> ()
+
 private let replay_pair_tail (fuel:pos) (after:CS.connection_state)
   (first second:HT.step) (tail:list HT.step) (last:DS.driver_workflow_status)
   : Lemma
@@ -1098,7 +1132,7 @@ let rec receiving_finished_fuel (before after middle:CS.connection_state) (histo
      | [] -> assert False
      | second::tail ->
        assert (receiving_control second.before);
-       assert (HT.Drained? second.action \/ HT.Network? second.action);
+       replay_pair_shape fuel after first second tail last;
        receiving_step_frame second;
        let front, remaining = receiving_split tail in
        assert (receiving_split steps == (first::second::front, remaining));
@@ -1133,22 +1167,39 @@ let rec receiving_split_room (steps:list HT.step)
   | [] -> ()
   | _::rest -> receiving_split_room rest
 
-let receiving_application_workflow (before after:CS.connection_state)
-  (middle:CS.connection_state{completion_entry middle}) (history final_history:RT.trace)
+let prefix_completion_entry (before after middle:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step)
+  : Lemma
+      (requires receiving_prefix_receipt before after history final_history steps middle /\
+        receiving_control before /\ before.cs_model.model_config.config_role == CS.ClientEndpoint /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+        CS.protected_handshake_buffer_empty middle.cs_model /\
+        B.length middle.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len)
+      (ensures completion_entry middle)
+  = ()
+
+let receiving_application_workflow (before after middle:CS.connection_state) (history final_history:RT.trace)
   (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
   : Lemma
-      (requires completion_frame before /\ receiving_exit before /\
+      (requires completion_frame before /\ receiving_control before /\
+        before.cs_model.model_config.config_role == CS.ClientEndpoint /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
         Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
         Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
         receiving_networks steps /\ network_room steps /\
         HT.follows before after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last /\
-        receiving_prefix_receipt before after history final_history steps middle)
+        receiving_prefix_receipt before after history final_history steps middle /\
+        middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+        CS.protected_handshake_buffer_empty middle.cs_model /\
+        B.length middle.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len)
       (ensures exists (rounds:nat{rounds <= fuel}).
         receiving_fuel_receipt fuel after steps last rounds /\
         application_receipt middle (fuel-rounds) last after history final_history
           (snd (receiving_split steps)))
   =
+  prefix_completion_entry before after middle history final_history steps;
   receiving_finished_fuel before after middle history final_history steps fuel last;
   let rounds = ID.indefinite_description_ghost nat (receiving_fuel_receipt fuel after steps last) in
   receiving_split_room steps;
