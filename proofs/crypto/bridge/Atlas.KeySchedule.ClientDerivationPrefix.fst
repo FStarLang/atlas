@@ -20,6 +20,10 @@ module ID = FStar.IndefiniteDescription
 module SH = TLS13.Wire.Generated.ServerHello
 module CLH = TLS13.Impl.ConnectionState.LocalHandshake
 module X = Atlas.KeySchedule.X25519
+module Post = Atlas.KeySchedule.ClientPostHello
+module Flight = Atlas.KeySchedule.ClientFlight
+module Stream = Atlas.KeySchedule.ClientFlightStream
+module History = Common.TCP.History
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -253,3 +257,69 @@ let installations (before:CS.connection_state{pending before}) (after:CS.connect
               after history final_history tail) shared
       )
     | _ -> ()
+
+let server_traffic (shared:C.secret) (hello:B.bytes) : GTot C.secret =
+  K.server_handshake_traffic_secret (K.handshake_secret (K.early_secret B.empty) shared)
+    (C.sha256 hello)
+
+let completion_receipt (flight:Flight.server_flight) (shared:C.secret)
+  (before:CS.connection_state{pending before}) (after:CS.connection_state)
+  (history final_history:RT.trace) (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
+  : GTot prop =
+  receipt before after history final_history steps fuel last /\
+  (if fuel > 0 then
+     match steps with
+     | first::_::tail ->
+       first.after == CM.derived_shared_secret_state before shared /\
+       Post.receipt flight (CM.derived_shared_secret_state before shared)
+         after history final_history tail (fuel-1) last
+     | _ -> False
+   else True)
+
+let from_stream (f:X.functions{X.realizes f}) (flight:Flight.server_flight) (shared:C.secret)
+  (before:CS.connection_state{pending before}) (after:CS.connection_state)
+  (start:CS.handshake_start) (hello:SH.serverHello) (own peer:C.x25519_private)
+  (history final_history:RT.trace) (received:B.bytes) (steps:list HT.step)
+  (fuel:nat) (last:DS.driver_workflow_status) (capacity:nat{58 <= capacity})
+  : Lemma
+      (requires before.cs_model.model_handshake.hs_start == Some start /\
+        before.cs_model.model_handshake.hs_server_hello == Some hello /\
+        before.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        start.start_client_key_share_private == Some own /\
+        CS.server_hello_kex hello == Some (| C.KexX25519, f.public peer |) /\
+        f.shared own (f.public peer) == Some shared /\
+        before.cs_model.model_handshake.hs_client_finished == None /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        CS.protected_handshake_buffer_empty before.cs_model /\
+        before.cs_model.model_handshake.hs_transcript == flight.hello /\
+        HT.follows before after history final_history steps /\ HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some last /\ HT.output_capacity capacity steps /\
+        (3 <= fuel ==>
+          History.bytes_exact_prefix (HT.received received steps)
+            (B.append before.cs_wire_log.raw_received
+              (Stream.wire_prefix flight (CS.negotiated_aead_alg before.cs_model.model_handshake)
+                (server_traffic shared flight.hello) 4))))
+      (ensures completion_receipt flight shared before after history final_history steps fuel last)
+  =
+  extract before after history final_history steps fuel last;
+  if fuel > 0 then
+    match steps with
+    | [] -> false_elim ()
+    | first::rest ->
+      let actual = honest f first start hello own peer in
+      assert (actual == shared);
+      match rest with
+      | [] -> false_elim ()
+      | drained::tail ->
+        let middle = CM.derived_shared_secret_state before shared in
+        derived before shared;
+        assert (HT.Drained? drained.action);
+        assert (L.append [first;drained] tail == first::drained::tail)
+          by (FStar.Tactics.trefl ());
+        assert (Prefix.local_only [first;drained])
+          by (FStar.Tactics.norm [delta_only [`%Prefix.local_only]; iota; zeta]; FStar.Tactics.smt ());
+        Prefix.reads_unchanged received [first;drained];
+        HT.reads_append received [first;drained] tail;
+        assert (HT.output_capacity capacity tail);
+        Post.from_stream flight middle after history final_history received tail (fuel-1) last capacity
+          (CS.negotiated_aead_alg before.cs_model.model_handshake) (server_traffic shared flight.hello)

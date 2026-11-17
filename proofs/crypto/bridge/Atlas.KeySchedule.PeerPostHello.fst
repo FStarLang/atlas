@@ -26,8 +26,43 @@ module E = Atlas.KeySchedule.Encoding
 module History = Common.TCP.History
 module Seq = FStar.Seq
 module ID = FStar.IndefiniteDescription
+module Reach = TLS13.Spec.StateMachine.Reachability
+module Reachable = Atlas.KeySchedule.Reachable
+module Selected = Atlas.KeySchedule.SelectedX25519
+module X = Atlas.KeySchedule.X25519
+module CHello = TLS13.Wire.Generated.ClientHello
+module SHello = TLS13.Wire.Generated.ServerHello
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let traffic (before:CS.connection_state{Prefix.pending before}) : GTot C.secret =
+  (Prefix.handshake_install before CS.TrafficRead).install_material.traffic_secret
+
+let matched_entries (f:X.functions{X.realizes f})
+  (client:CS.connection_state{Prefix.pending client}) (server:CS.connection_state)
+  (start:CS.handshake_start) (selection:CS.server_handshake_selection)
+  (ch:CHello.clientHello) (sh:SHello.serverHello) (client_seed server_seed:C.x25519_private)
+  (server_public:C.x25519_public) (client_shared server_shared:C.secret)
+  : Lemma
+      (requires Reach.connection_state_consistent client /\ Reach.connection_state_consistent server /\
+        Selected.client_snapshot client start ch sh client_seed client_shared /\
+        Selected.server_snapshot server selection ch sh server_seed server_shared /\
+        CS.server_hello_kex sh == Some (| C.KexX25519, server_public |) /\
+        client.cs_model.model_handshake.hs_transcript == server.cs_model.model_handshake.hs_transcript)
+      (ensures client_shared == server_shared /\
+        client.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+          server.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        client.cs_model.model_handshake.hs_keys.ks_master_secret ==
+          server.cs_model.model_handshake.hs_keys.ks_master_secret /\
+        CS.negotiated_aead_alg client.cs_model.model_handshake ==
+          CS.negotiated_aead_alg server.cs_model.model_handshake /\
+        CS.expected_traffic_secret_for_role CS.ServerEndpoint server.cs_model.model_handshake
+          CS.TrafficHandshake CS.TrafficWrite == Some (traffic client))
+  =
+  Selected.matched f client server start selection ch sh client_seed server_seed
+    server_public client_shared server_shared;
+  Reachable.base_secrets client client_shared;
+  Reachable.base_secrets server server_shared
 
 let observed_prefix (flight:Flight.server_flight) (signer:Signing.functions)
   (alg:C.aead_alg) (traffic:C.secret)
@@ -147,3 +182,54 @@ let actual (template:Flight.server_flight) (identity secret:B.bytes)
       (Server.observed_application f server_fuel write index initial
         (E.from_bytes template.hello) (E.encode traffic) sample).draws == HT.draws server_steps /\
       Client.receipt flight before after history final_history steps fuel last) sample
+
+let matched (x:X.functions{X.realizes x}) (template:Flight.server_flight) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer}) (config:CS.server_config)
+  (server_fuel:nat) (server_last:Workflow.handshake_status)
+  (server_before server_after:CS.connection_state) (server_steps:list HT.step) (server_received:B.bytes)
+  (before:CS.connection_state{Prefix.pending before}) (after:CS.connection_state)
+  (start:CS.handshake_start) (selection:CS.server_handshake_selection)
+  (ch:CHello.clientHello) (sh:SHello.serverHello) (client_seed server_seed:C.x25519_private)
+  (server_public:C.x25519_public) (client_shared server_shared:C.secret)
+  (f:Sampling.family{Sampling.realizes template.certificate_chain signer
+    (CS.negotiated_aead_alg before.cs_model.model_handshake) 0 f})
+  (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
+  (history final_history:RT.trace) (received:B.bytes) (steps:list CH.step)
+  (fuel:nat) (last:DS.driver_workflow_status) (capacity:nat{58 <= capacity})
+  : Lemma
+      (requires Reach.connection_state_consistent before /\ Reach.connection_state_consistent server_before /\
+        Selected.client_snapshot before start ch sh client_seed client_shared /\
+        Selected.server_snapshot server_before selection ch sh server_seed server_shared /\
+        CS.server_hello_kex sh == Some (| C.KexX25519, server_public |) /\
+        C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        Install.pending server_before /\
+        server_before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == template.certificate_chain /\
+        server_before.cs_model.model_handshake.hs_transcript == template.hello /\
+        HT.follows identity secret server_before server_after server_steps /\ HT.ordered server_steps /\
+        HT.reads_from server_received server_steps /\
+        Workflow.replay_status server_fuel server_after server_steps == Some server_last /\
+        E.to_bytes initial == server_before.cs_wire_log.raw_sent /\
+        Write.server_policy write (index+2) initial (Server.cut server_fuel server_before server_steps).flight.local_steps /\
+        before.cs_model.model_handshake.hs_client_finished == None /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        CS.protected_handshake_buffer_empty before.cs_model /\
+        before.cs_model.model_handshake.hs_transcript == template.hello /\
+        before.cs_wire_log.raw_received == E.to_bytes initial /\
+        CH.follows before after history final_history steps /\ CH.reads_from received steps /\
+        CW.replay_status fuel after steps == Some last /\ CH.output_capacity capacity steps /\
+        History.bytes_exact_prefix (CH.received received steps) (HT.sent (E.to_bytes initial) server_steps))
+      (ensures exists sample.
+        let flight = Peer.sampled_flight template signer 4096 sample (traffic before) in
+        E.to_bytes (Server.observed f server_fuel write index initial
+          (E.from_bytes template.hello) (E.encode (traffic before)) sample).output.sent ==
+          HT.sent (E.to_bytes initial) server_steps /\
+        (Server.observed_application f server_fuel write index initial
+          (E.from_bytes template.hello) (E.encode (traffic before)) sample).draws == HT.draws server_steps /\
+        Client.receipt flight before after history final_history steps fuel last)
+  =
+  matched_entries x before server_before start selection ch sh client_seed server_seed
+    server_public client_shared server_shared;
+  actual template identity secret signer (CS.negotiated_aead_alg before.cs_model.model_handshake)
+    (traffic before) config server_fuel server_last server_before server_after server_steps server_received
+    f write index initial before after history final_history received steps fuel last capacity

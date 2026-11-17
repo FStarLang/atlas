@@ -1628,6 +1628,21 @@ exact shared secret on the actual journal. No runtime branch is changed;
 unsupported, missing-input and rejecting-input behavior outside this profile
 remains in the general receipt. This is a scoped completeness result, not a
 joint probabilistic execution law.
+`ClientDerivationPrefix.from_stream` composes that successful actual derivation
+with installation, reception and client Finished completion on the remaining
+same journal. The source stream uses the traffic secret computed from the
+primitive's shared value and the hello transcript; no independently matched
+client traffic key is assumed. The derivation/drain prefix preserves cumulative
+reads and entropy, consumes exactly one iteration, and retains zero-fuel and
+partial-installation exhaustion.
+`PeerPostHello.matched_entries` derives shared, handshake and master-secret
+agreement, the common AEAD algorithm and matching server-write/client-read
+traffic from reachable selected-X25519 snapshots with common hellos and
+transcript. `PeerPostHello.matched` uses these derived keys in the full paired
+controller theorem rather than requiring a separate matched-key premise.
+These snapshots and the common entry transcript still need to be obtained from
+the public pre-ServerHello controllers; the joint probability transfer is not
+established by these deterministic compositions.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
