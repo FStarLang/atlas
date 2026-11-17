@@ -191,6 +191,130 @@ let completion_frame (st:CS.connection_state) : prop =
   Some? st.cs_model.model_record.record_write.R.static_iv /\
   U64.fits (st.cs_model.model_record.record_write.R.seq + 1)
 
+let installed_frame (origin:CS.connection_state{Prefix.pending origin})
+  : Lemma
+      (requires origin.cs_model.model_handshake.hs_client_finished == None)
+      (ensures completion_frame (Prefix.state origin 2))
+  =
+  Prefix.completed_keys origin;
+  reveal_opaque (`%Prefix.state) Prefix.state
+
+let protected_receive_frame (before after:CS.connection_state) (response:CT.client_response)
+  (msg:M.handshake_msg) (consumed:nat) (raw:B.bytes)
+  : Lemma
+      (requires completion_frame before /\
+        HH.protected_receive_result before after response msg consumed raw /\
+        (M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg))
+      (ensures completion_frame after /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  match msg with
+  | M.EncryptedExtensions _ -> ()
+  | M.Certificate _ -> ()
+  | M.CertificateVerify _ -> ()
+  | M.Finished _ -> ()
+  | _ -> false_elim ()
+
+let drained_frame (before after:CS.connection_state)
+  : Lemma
+      (requires completion_frame before /\ DR.completed before after)
+      (ensures completion_frame after /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  let quiet = ID.indefinite_description_ghost bool (fun quiet -> DR.completion before after quiet) in
+  let calls = ID.indefinite_description_ghost nat
+    (fun calls -> exists result. DR.receipt calls before after quiet result) in
+  if calls = 1 then () else (
+    assert (DR.accepted before after);
+    let response = ID.indefinite_description_ghost CT.client_response
+      (fun response -> DR.operation before after (Some response) /\ response.CT.status == CT.StepOk) in
+    match C.pending_prefix before with
+    | None -> false_elim ()
+    | Some (msg, consumed) ->
+      assert (CS.step_protected_handshake before.cs_model (C.pending_step before msg consumed) ==
+        Some after.cs_model);
+      match msg with
+      | M.Certificate _ -> ()
+      | M.CertificateVerify _ -> ()
+      | M.Finished _ -> ()
+      | _ -> false_elim ())
+
+let direct_network_frame (before after:CS.connection_state) (response:CT.client_buffer_response)
+  (input:B.bytes) (count:nat{count <= B.length input}) (fragment:B.bytes) (msg:M.handshake_msg)
+  (old_network network old_app app:B.bytes)
+  : Lemma
+      (requires completion_frame before /\
+        DR.network before after response input old_network network old_app app /\
+        DW.buffered_plaintext before.cs_model.model_record.record_read input ==
+          Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
+        WS.parse_tls_message T.Handshake fragment == Some (M.TlsHandshake msg) /\
+        (M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg))
+      (ensures completion_frame after /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  let middle = ID.indefinite_description_ghost CS.connection_state
+    (fun middle -> C.coalesced_execution before middle response input old_network network old_app app /\
+      DR.completed middle after) in
+  assert (C.direct_execution before middle response input);
+  protected_receive_frame before middle response.response msg (B.length fragment) (Seq.slice input 0 count);
+  drained_frame middle after
+
+let authentication_response_frame (before after:CS.connection_state) (response:CT.client_response)
+  (kind:CT.local_event_kind) (payload network app:B.bytes)
+  : Lemma
+      (requires completion_frame before /\
+        (kind == CT.LocalValidateCertificate \/ kind == CT.LocalVerifyCertificateSignature) /\
+        CT.local_event_end_to_end_correct before after response kind payload network app)
+      (ensures completion_frame after /\
+        after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
+        after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
+        after.cs_model.model_handshake.hs_buffers == before.cs_model.model_handshake.hs_buffers)
+  =
+  if response.status = CT.StepOk then (
+    let ev = ID.indefinite_description_ghost CS.conn_event
+      (fun ev -> exists raw_sent raw_received.
+        CT.legal_local_response before after response kind payload ev raw_sent raw_received network app) in
+    let raw_sent = ID.indefinite_description_ghost B.bytes
+      (fun raw_sent -> exists raw_received.
+        CT.legal_local_response before after response kind payload ev raw_sent raw_received network app) in
+    let raw_received = ID.indefinite_description_ghost B.bytes
+      (fun raw_received ->
+        CT.legal_local_response before after response kind payload ev raw_sent raw_received network app) in
+    assert (CS.step_model before.cs_model ev == Some after.cs_model);
+    match ev with
+    | CS.ConnLocalEvent local ->
+      (match local with
+       | CS.LocalValidateCertificate _ -> ()
+       | CS.LocalVerifyCertificateSignature _ -> ()
+       | _ -> false_elim ())
+    | _ -> false_elim ())
+
+let authentication_frame (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ completion_frame step.before /\
+        (match step.action with
+         | HT.Local result _ _ ->
+           result.ready_local_action.next_local_kind == CT.LocalValidateCertificate \/
+           result.ready_local_action.next_local_kind == CT.LocalVerifyCertificateSignature
+         | _ -> False))
+      (ensures completion_frame step.after /\ step.final_history == step.history /\
+        step.after.cs_model.model_handshake.hs_keys == step.before.cs_model.model_handshake.hs_keys /\
+        step.after.cs_model.model_handshake.hs_transcript == step.before.cs_model.model_handshake.hs_transcript /\
+        step.after.cs_model.model_handshake.hs_buffers == step.before.cs_model.model_handshake.hs_buffers)
+  =
+  match step.action with
+  | HT.Local result network app ->
+    if result.ready_local_processed then (
+      let payload = ID.indefinite_description_ghost B.bytes
+        (fun payload -> CT.local_event_end_to_end_correct step.before step.after result.ready_local_resp
+          result.ready_local_action.next_local_kind payload network app) in
+      authentication_response_frame step.before step.after result.ready_local_resp
+        result.ready_local_action.next_local_kind payload network app)
+  | _ -> false_elim ()
+
 let completion_entry (st:CS.connection_state) : prop =
   Prefix.application_pending st /\ completion_frame st /\
   CS.protected_handshake_buffer_empty st.cs_model /\

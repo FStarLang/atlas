@@ -1435,6 +1435,16 @@ buffer, and 72 bytes of transcript room for both Finished messages.
 `pending_completion_entry` covers accepted reassembled Finished when its
 consumption reaches the pending buffer's end; it does not discard trailing
 bytes or assume that rejected reception enables completion.
+`installed_frame` derives the write-side completion fields from the completed
+handshake-key installation prefix, provided no client Finished was already
+stored. `direct_network_frame` preserves them through complete protected
+EE/Certificate/CV/Finished dispatch and the following pending drain, including
+rejection. `authentication_frame` retains these fields, all key material,
+transcript, pending buffers and entropy across actual certificate-validation
+and signature-verification Local entries. It also covers rejected or
+unprocessed actions; it does not assert that the authentication callbacks
+succeed. Combining these facts across the full client receive controller,
+including all head/buffering routes and transcript bounds, remains separate.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.
