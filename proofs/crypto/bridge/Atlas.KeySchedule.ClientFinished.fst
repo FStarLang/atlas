@@ -216,6 +216,29 @@ let protected_receive_frame (before after:CS.connection_state) (response:CT.clie
   | M.Finished _ -> ()
   | _ -> false_elim ()
 
+let protected_step_frame (before after:CS.connection_state) (step:CS.protected_handshake_step)
+  : Lemma
+      (requires completion_frame before)
+      (ensures
+        (CS.step_protected_handshake before.cs_model step == Some after.cs_model /\
+         (step.protected_handshake_buffering \/
+          M.EncryptedExtensions? step.protected_handshake_message \/
+          M.Certificate? step.protected_handshake_message \/
+          M.CertificateVerify? step.protected_handshake_message \/
+          (M.Finished? step.protected_handshake_message /\
+           before.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified))) ==>
+        completion_frame after /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  if step.protected_handshake_buffering then () else
+  match step.protected_handshake_message with
+  | M.EncryptedExtensions _ -> ()
+  | M.Certificate _ -> ()
+  | M.CertificateVerify _ -> ()
+  | M.Finished _ -> ()
+  | _ -> ()
+
 let drained_frame (before after:CS.connection_state)
   : Lemma
       (requires completion_frame before /\ DR.completed before after)
@@ -235,11 +258,27 @@ let drained_frame (before after:CS.connection_state)
     | Some (msg, consumed) ->
       assert (CS.step_protected_handshake before.cs_model (C.pending_step before msg consumed) ==
         Some after.cs_model);
-      match msg with
-      | M.Certificate _ -> ()
-      | M.CertificateVerify _ -> ()
-      | M.Finished _ -> ()
-      | _ -> false_elim ())
+      protected_step_frame before after (C.pending_step before msg consumed))
+
+let unparsed_execution_frame (before after:CS.connection_state) (response:CT.client_buffer_response)
+  (input:B.bytes) (count:nat) (fragment:B.bytes) (old_network network old_app app:B.bytes)
+  : Lemma
+      (requires completion_frame before /\
+        C.coalesced_execution before after response input old_network network old_app app /\
+        DW.buffered_plaintext before.cs_model.model_record.record_read input ==
+          Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
+        WS.parse_tls_message T.Handshake fragment == None)
+      (ensures completion_frame after /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  protected_step_frame before after (C.buffer_step fragment);
+  (match WS.parse_handshake fragment with
+   | None -> ()
+   | Some (msg, consumed) ->
+     protected_step_frame before after (C.head_step fragment msg consumed));
+  if response.response.status <> CT.StepOk then
+    assert (C.direct_execution before after response input)
 
 let direct_network_frame (before after:CS.connection_state) (response:CT.client_buffer_response)
   (input:B.bytes) (count:nat{count <= B.length input}) (fragment:B.bytes) (msg:M.handshake_msg)
@@ -261,6 +300,44 @@ let direct_network_frame (before after:CS.connection_state) (response:CT.client_
   assert (C.direct_execution before middle response input);
   protected_receive_frame before middle response.response msg (B.length fragment) (Seq.slice input 0 count);
   drained_frame middle after
+
+let protected_input (before:CS.connection_state) (input:B.bytes) : GTot prop =
+  match DW.buffered_plaintext before.cs_model.model_record.record_read input with
+  | None -> True
+  | Some (_, protected, pt) ->
+    protected /\ pt.M.content_type == T.Handshake /\
+    (match WS.parse_tls_message T.Handshake pt.M.fragment with
+     | None -> True
+     | Some (M.TlsHandshake msg) ->
+       M.EncryptedExtensions? msg \/ M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg
+     | _ -> False)
+
+let network_frame (before after:CS.connection_state) (response:CT.client_buffer_response)
+  (input old_network network old_app app:B.bytes)
+  : Lemma
+      (requires completion_frame before /\ protected_input before input /\
+        DR.network before after response input old_network network old_app app)
+      (ensures completion_frame after /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  let middle = ID.indefinite_description_ghost CS.connection_state
+    (fun middle -> C.coalesced_execution before middle response input old_network network old_app app /\
+      DR.completed middle after) in
+  match DW.buffered_plaintext before.cs_model.model_record.record_read input with
+  | None ->
+    assert (C.direct_execution before middle response input);
+    assert (completion_frame middle);
+    drained_frame middle after
+  | Some (count, _, pt) ->
+    (match WS.parse_tls_message T.Handshake pt.M.fragment with
+     | None ->
+       unparsed_execution_frame before middle response input count pt.M.fragment old_network network old_app app;
+       drained_frame middle after
+     | Some (M.TlsHandshake msg) ->
+       assert (C.direct_execution before middle response input);
+       direct_network_frame before after response input count pt.M.fragment msg old_network network old_app app
+     | _ -> false_elim ())
 
 let authentication_response_frame (before after:CS.connection_state) (response:CT.client_response)
   (kind:CT.local_event_kind) (payload network app:B.bytes)

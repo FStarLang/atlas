@@ -1443,8 +1443,13 @@ rejection. `authentication_frame` retains these fields, all key material,
 transcript, pending buffers and entropy across actual certificate-validation
 and signature-verification Local entries. It also covers rejected or
 unprocessed actions; it does not assert that the authentication callbacks
-succeed. Combining these facts across the full client receive controller,
-including all head/buffering routes and transcript bounds, remains separate.
+succeed. `network_frame` additionally covers incomplete or rejected decoding,
+protected-prefix dispatch, reassembly buffering and direct fallback, followed
+by the actual pending drain. Its explicit `protected_input` profile restricts
+successfully decoded inputs to protected handshake plaintext that is either
+unparsed or one of EE/Certificate/CV/Finished; it does not claim coverage of
+arbitrary accepted message classes. Combining these facts across the full
+client receive controller and deriving transcript bounds remains separate.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.
