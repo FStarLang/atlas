@@ -990,7 +990,7 @@ private let positive_tail (fuel:nat)
   = ()
 
 let application_receipt
-  (origin:CS.connection_state{completion_entry origin})
+  (origin:CS.connection_state{Prefix.application_pending origin})
   (fuel:nat) (last:DS.driver_workflow_status)
   (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
   : GTot prop =

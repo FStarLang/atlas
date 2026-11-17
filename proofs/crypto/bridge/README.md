@@ -1496,6 +1496,17 @@ theorem now needs only pending-buffer emptiness and room for the final
 entry conditions. Those two conditions and the protected input scope remain
 explicit obligations; this is not yet a theorem for every public handshake
 execution.
+`ClientFlight.whole_input` narrows this scope to complete semantic handshake
+messages whenever decoding succeeds; decoder failure or incompleteness remains
+allowed. It does not require each TCP read to contain a complete record.
+`empty_drain`, `network_empty` and `prefix_empty` prove that these actual
+receive/authentication entries preserve an initially empty pending buffer,
+including rejection and exhaustion. `ClientFlight.application_workflow`
+therefore derives the Finished-boundary buffer condition instead of assuming
+it, and retains the same exact fuel and completion receipt. The narrower
+input profile still needs to be connected to the honest server's separate
+protected records and actual causal reads; final transcript room remains an
+explicit boundary obligation.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
