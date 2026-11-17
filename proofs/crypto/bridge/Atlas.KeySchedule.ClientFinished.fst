@@ -26,6 +26,7 @@ module BS = Common.BufferedStream
 module WS = TLS13.Wire.Spec
 module T = TLS13.Types
 module Seq = FStar.Seq
+module L = FStar.List.Tot
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -266,3 +267,133 @@ let workflow (fuel:pos) (first:HT.step) (after:CS.connection_state)
        assert (HT.follows drained.after after drained.final_history final_history rest);
        completed_tail (fuel-1) drained.after after first.history final_history rest last)
   else ()
+
+let ready_selected (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\
+        (match step.action with
+         | HT.Local _ network _ -> CLS.client_finished_ready step.before (B.length network)
+         | _ -> False))
+      (ensures selected step)
+  =
+  match step.action with
+  | HT.Local _ network _ ->
+    readiness step.before (B.length network);
+    assert (C.local_action_enabled step.before (B.length network) 0 CT.LocalSendClientFinished)
+  | _ -> false_elim ()
+
+let rec network_room (steps:list HT.step) : prop =
+  match steps with
+  | [] -> True
+  | first::rest ->
+    (match first.action with
+     | HT.Local _ network _ -> 58 <= B.length network
+     | _ -> True) /\ network_room rest
+
+let ready_capacity (before:CS.connection_state) (capacity:nat{58 <= capacity})
+  : Lemma
+      (requires CLS.client_finished_ready before 58)
+      (ensures CLS.client_finished_ready before capacity)
+  = ()
+
+let replay_local (fuel:pos) (after:CS.connection_state)
+  (first:HT.step) (tail:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Workflow.replay_status fuel after (first::tail) == Some last)
+      (ensures HT.Local? first.action)
+  = ()
+
+let prepared_workflow (before:CS.connection_state) (fuel:pos)
+  (last:DS.driver_workflow_status) (after:CS.connection_state)
+  (history final_history:RT.trace) (steps:list HT.step)
+  : Lemma
+      (requires CLS.client_finished_ready before 58 /\ network_room steps /\
+        HT.follows before after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last)
+      (ensures final_history == history /\
+        (exists (first:HT.step) (tail:list HT.step).
+          steps == first::tail /\ first.before == before /\ selected first /\ HT.valid first /\
+          after == first.after /\ activated first.before after /\
+          L.length steps == (if HT.write_complete first.action then 2 else 1) /\
+          last == (if HT.write_complete first.action then
+            (if fuel = 1 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
+            else DS.DriverWorkflowStepFailed)))
+  =
+  match steps with
+  | [] -> ()
+  | first::tail ->
+    assert (HT.valid first /\ first.before == before /\ first.history == history);
+    replay_local fuel after first tail last;
+    (match first.action with
+     | HT.Local _ network _ -> ready_capacity before (B.length network)
+     | _ -> false_elim ());
+    ready_selected first;
+    workflow fuel first after final_history tail last;
+    assert (L.length tail == (if HT.write_complete first.action then 1 else 0));
+    assert (L.length (first::tail) == 1 + L.length tail) by (FStar.Tactics.trefl ());
+    activation first
+
+#push-options "--fuel 0 --ifuel 0"
+let prepend_completion (before after:CS.connection_state) (fuel:nat{1 < fuel})
+  (last:DS.driver_workflow_status) (steps remaining:list HT.step)
+  : Lemma
+      (requires snd (L.splitAt 2 steps) == remaining /\ L.length steps == 2 + L.length remaining /\
+        (exists (first:HT.step) (tail:list HT.step).
+          remaining == first::tail /\ first.before == before /\ selected first /\ HT.valid first /\
+          after == first.after /\ activated first.before after /\
+          L.length remaining == (if HT.write_complete first.action then 2 else 1) /\
+          last == (if HT.write_complete first.action then
+            (if fuel-1 = 1 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
+            else DS.DriverWorkflowStepFailed)))
+      (ensures exists (first:HT.step) (tail:list HT.step).
+        snd (L.splitAt 2 steps) == first::tail /\
+        first.before == before /\ selected first /\ HT.valid first /\
+        after == first.after /\ activated first.before after /\
+        L.length steps == (if HT.write_complete first.action then 4 else 3) /\
+        last == (if HT.write_complete first.action then
+          (if fuel = 2 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
+          else DS.DriverWorkflowStepFailed))
+  = ()
+#pop-options
+
+let application_workflow
+  (origin:CS.connection_state{Prefix.application_pending origin})
+  (fuel:nat) (last:DS.driver_workflow_status)
+  (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
+  : Lemma
+      (requires CLS.client_finished_ready (Prefix.application_state origin) 58 /\
+        network_room steps /\
+        HT.follows origin after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last)
+      (ensures final_history == history /\
+        (if fuel = 0 then steps == [] /\ after == origin /\ last == DS.DriverWorkflowExhausted
+         else if fuel = 1 then
+           L.length steps == 2 /\ after == Prefix.application_state origin /\
+           last == DS.DriverWorkflowExhausted
+         else exists (first:HT.step) (tail:list HT.step).
+           snd (L.splitAt 2 steps) == first::tail /\
+           first.before == Prefix.application_state origin /\ selected first /\ HT.valid first /\
+           after == first.after /\ activated first.before after /\
+           L.length steps == (if HT.write_complete first.action then 4 else 3) /\
+           last == (if HT.write_complete first.action then
+             (if fuel = 2 then DS.DriverWorkflowExhausted else DS.DriverWorkflowOk)
+             else DS.DriverWorkflowStepFailed)))
+  =
+  Prefix.application_extract origin fuel last after history final_history steps;
+  if fuel = 0 then ()
+  else match steps with
+  | install::drained::remaining ->
+    Prefix.split_pair 0 install drained remaining;
+    assert (L.splitAt 0 remaining == ([],remaining)) by (FStar.Tactics.trefl ());
+    assert (L.splitAt 2 steps == ([install;drained],remaining));
+    if fuel = 1 then ()
+    else (
+      assert (network_room (drained::remaining));
+      assert (network_room remaining);
+      assert (HT.follows (Prefix.application_state origin) after history final_history remaining);
+      assert (Workflow.replay_status (fuel-1) after remaining == Some last);
+      prepared_workflow (Prefix.application_state origin) (fuel-1) last after history final_history remaining;
+      assert (L.length (install::drained::remaining) == 1 + (1 + L.length remaining))
+        by (FStar.Tactics.trefl ());
+      prepend_completion (Prefix.application_state origin) after fuel last steps remaining)
+  | _ -> ()

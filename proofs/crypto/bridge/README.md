@@ -1410,6 +1410,14 @@ unchanged, installs application read keys at sequence zero, and establishes the
 application-material preparation entry condition when client application
 material was absent. This theorem concerns a processed complete record, not
 read-fuel exhaustion or fragmented Finished delivery.
+`ClientFinished.application_workflow` composes application-material preparation
+with the final client Finished send. Its explicit entry conditions require the
+prepared state to satisfy the actual send guard and local output buffers to
+hold the 58-byte record. Fuel zero performs nothing; fuel one only prepares
+material. A complete write with fuel two still reports Exhausted, while fuel
+three or more reports Ok. A partial write reports StepFailed after activating
+write keys, with no trailing drain. The suffix uses no entropy. Deriving these
+entry/capacity conditions for the full public handshake remains separate work.
 `Client.next_local_action_exact` additionally characterizes the actual local
 selector, including its no-action result, payload tag and installation priority.
 Its `local_action_enabled` predicate includes the exact role, stored-material,
