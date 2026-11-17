@@ -415,6 +415,7 @@ let authentication_response_frame (before after:CS.connection_state) (response:C
         CT.local_event_end_to_end_correct before after response kind payload network app)
       (ensures completion_frame after /\ receiving_keys before after /\
         (receiving_control after \/ CS.ControlFailed? after.cs_model.model_control) /\
+        (response.status == CT.StepOk ==> receiving_control after) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
         after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
@@ -450,6 +451,11 @@ let authentication_frame (step:HT.step)
       (ensures completion_frame step.after /\ receiving_keys step.before step.after /\
         (receiving_control step.before ==>
           receiving_control step.after \/ CS.ControlFailed? step.after.cs_model.model_control) /\
+        (match step.action with
+         | HT.Local result _ _ ->
+           result.ready_local_processed /\ result.ready_local_resp.status == CT.StepOk ==>
+             receiving_control step.after
+         | _ -> True) /\
         (receiving_exit step.before ==> receiving_exit step.after) /\
         step.final_history == step.history /\
         step.after.cs_model.model_handshake.hs_keys == step.before.cs_model.model_handshake.hs_keys /\
@@ -1008,3 +1014,104 @@ let application_workflow
         by (FStar.Tactics.trefl ());
       prepend_completion (Prefix.application_state origin) after fuel last steps remaining)
   | _ -> ()
+
+let receiving_prefix_stops (before after middle:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step)
+  : Lemma
+      (requires receiving_prefix_receipt before after history final_history steps middle /\
+        not (receiving_control before))
+      (ensures receiving_split steps == ([],steps) /\ middle == before)
+  =
+  match steps with
+  | [] -> ()
+  | first::_ ->
+    if receiving_control first.before then assert False
+
+let receiving_fuel_receipt (fuel:nat) (after:CS.connection_state) (steps:list HT.step)
+  (last:DS.driver_workflow_status) (rounds:nat) : GTot prop =
+  let front, remaining = receiving_split steps in
+  L.length front == 2*rounds /\ rounds <= fuel /\
+  Workflow.replay_status (fuel-rounds) after remaining == Some last
+
+let prepend_receiving_fuel (fuel:pos) (after:CS.connection_state)
+  (first second:HT.step) (tail:list HT.step) (last:DS.driver_workflow_status) (rounds:nat)
+  : Lemma
+      (requires receiving_control first.before /\ receiving_control second.before /\
+        receiving_fuel_receipt (fuel-1) after tail last rounds)
+      (ensures receiving_fuel_receipt fuel after (first::second::tail) last (rounds+1))
+  =
+  let front, remaining = receiving_split tail in
+  assert (receiving_split (first::second::tail) == (first::second::front,remaining));
+  assert (L.length (first::second::front) == 1 + (1 + L.length front))
+    by (FStar.Tactics.trefl ())
+
+private let replay_pair_tail (fuel:pos) (after:CS.connection_state)
+  (first second:HT.step) (tail:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Workflow.replay_status fuel after (first::second::tail) == Some last /\
+        HT.continuing second.action)
+      (ensures Workflow.replay_status (fuel-1) after tail == Some last)
+  =
+  match first.action, second.action with
+  | HT.Local _ _ _, HT.Drained -> ()
+  | HT.Local _ _ _, HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield _ _ _ _ -> ()
+     | _ -> ())
+  | _ -> ()
+
+let rec receiving_finished_fuel (before after middle:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires completion_frame before /\ receiving_exit before /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
+        Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
+        receiving_networks steps /\ HT.follows before after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        receiving_prefix_receipt before after history final_history steps middle /\
+        middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified)
+      (ensures exists rounds. receiving_fuel_receipt fuel after steps last rounds)
+      (decreases fuel)
+  =
+  if not (receiving_control before) then (
+    receiving_prefix_stops before after middle history final_history steps;
+    FStar.Classical.exists_intro (receiving_fuel_receipt fuel after steps last) 0
+  ) else match steps with
+  | [] -> assert False
+  | first::rest ->
+    assert (0 < fuel);
+    replay_local fuel after first rest last;
+    receiving_local first;
+    (match first.action with
+     | HT.Local result _ _ ->
+       if result.ready_local_processed then authentication_frame first
+     | _ -> false_elim ());
+    receiving_step_frame first;
+    (match rest with
+     | [] -> assert False
+     | second::tail ->
+       assert (receiving_control second.before);
+       assert (HT.Drained? second.action \/ HT.Network? second.action);
+       receiving_step_frame second;
+       let front, remaining = receiving_split tail in
+       assert (receiving_split steps == (first::second::front, remaining));
+       assert (receiving_prefix_receipt second.after after history final_history tail middle);
+       (match second.action with
+        | HT.Drained -> ()
+        | HT.Network old_network network old_app app result ->
+          (match result.completed_drive_outcome with
+           | BS.DriveYield _ _ _ _ -> ()
+           | BS.DriveReject input _ _ ->
+             rejected_network second.before second.after input.buffered_network_read.network_read_buffer_resp
+               (BN.result_input input) old_network network old_app app;
+             receiving_prefix_stops second.after after middle history final_history tail;
+             assert False
+           | BS.DriveExhausted -> assert False
+           | _ -> false_elim ())
+        | _ -> false_elim ());
+       replay_pair_tail fuel after first second tail last;
+       receiving_finished_fuel second.after after middle history final_history tail (fuel-1) last;
+       let rounds = ID.indefinite_description_ghost nat
+         (receiving_fuel_receipt (fuel-1) after tail last) in
+       prepend_receiving_fuel fuel after first second tail last rounds;
+       FStar.Classical.exists_intro (receiving_fuel_receipt fuel after steps last) (rounds+1))

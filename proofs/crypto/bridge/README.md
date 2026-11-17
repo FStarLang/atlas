@@ -1478,7 +1478,11 @@ the same journal and retains both ordered segments, exact key/write-state
 preservation and unchanged entropy through the prefix. A nonempty remainder
 starts at Finished-verified or failure; an exhausted journal need not have
 reached either. The protected Network-input scope is still explicit, and
-workflow fuel accounting across this split remains separate.
+`receiving_finished_fuel` retains exact workflow fuel when that same boundary
+is Finished-verified: the prefix has two entries per consumed outer round,
+consumes no more than the supplied fuel, and the remaining journal replays
+with the remaining fuel and original terminal status. It does not reinterpret
+an exhausted or rejected pre-Finished prefix as a completed reception.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
