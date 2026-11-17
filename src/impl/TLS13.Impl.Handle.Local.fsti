@@ -89,6 +89,15 @@ let local_execution_result
      else
        resp.CT.status == CT.IllegalTransition /\ resp.CT.network_out_len == 0sz /\
        after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  else if kind = CT.LocalDeriveSharedSecret then
+    resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
+    (if resp.CT.status == CT.StepOk then
+       exists shared.
+         after == CM.derived_shared_secret_state before shared /\
+         CS.legal_event before.CS.cs_model (CS.ConnLocalEvent (CS.LocalDeriveSharedSecret shared))
+     else
+       resp.CT.status == CT.IllegalTransition /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error)
   else True
 
 let local_event_trace

@@ -1607,6 +1607,20 @@ and the exact client installation/receive/completion split. Shared entry
 transcript and handshake traffic, reachable post-ServerHello entry states,
 transport policy and physical read causality are still premises; deriving them
 from the pre-ServerHello execution and a joint probabilistic law remains.
+`ClientDerivationPrefix` moves the client entry one action earlier. The actual
+local handler now retains its precise shared-secret derivation response:
+success records the derived state and legal event; failure records the
+unexpected-message failed state; both emit no bytes and preserve entropy.
+`extract` identifies this selected action and its state-preserving drain in the
+same bounded workflow, including zero-fuel exhaustion and derivation failure.
+`installations` composes successful derivation with the actual two-installation
+prefix using the remaining fuel. The resulting entry has the exact no-PSK
+early, handshake and master secrets and preserves the transcript, pending
+buffer, record layer and wire history. For an X25519 ServerHello, `x25519`
+identifies any successful result with the selected private-key/peer-share
+primitive call. It does not yet prove that the lower-level derivation helper
+succeeds on every honest supported input; its existing negative contract does
+not characterize that decision.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
