@@ -85,7 +85,9 @@ let state (before:CS.connection_state{profile before}) (after:CS.connection_stat
         after.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
         after.cs_model.model_handshake.hs_transcript ==
           B.append before.cs_model.model_handshake.hs_transcript
-            (W.serialize_handshake (M.ServerHello (message before payload))))
+            (W.serialize_handshake (M.ServerHello (message before payload))) /\
+        B.length after.cs_model.model_handshake.hs_transcript <=
+          B.length before.cs_model.model_handshake.hs_transcript + 122)
   =
   classical before after payload result;
   let selected = ID.indefinite_description_ghost CS.connection_state

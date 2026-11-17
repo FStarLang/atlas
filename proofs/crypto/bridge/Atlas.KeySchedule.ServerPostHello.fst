@@ -164,6 +164,21 @@ let application_partition (identity secret:B.bytes) (fuel:nat)
   LP.append_assoc part.installations.front part.flight.front (L.append app.front app.remaining);
   LP.append_assoc (front part) app.front app.remaining
 
+let actual_observation chain identity secret signer hello alg traffic config fuel last before after steps received
+    f write index initial =
+  let result = actual_application chain identity secret signer hello alg traffic config
+    fuel last before after steps f write index initial in
+  let app = application_cut fuel before steps in
+  application_partition identity secret fuel before after steps;
+  application_reads fuel before steps received;
+  if result.output.status = Write.Finished then
+    Await.silent identity secret (fuel-8) last app.middle after app.remaining
+      received (E.to_bytes result.output.sent);
+  HT.sent_append (E.to_bytes initial) (application_front fuel before steps) app.remaining;
+  draws_append (application_front fuel before steps) app.remaining;
+  LP.append_l_nil result.draws;
+  result
+
 let completed chain identity secret signer hello alg traffic config fuel before after steps received
     f write index initial =
   let result = actual_application chain identity secret signer hello alg traffic config

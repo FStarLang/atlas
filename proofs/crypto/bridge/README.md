@@ -1727,6 +1727,20 @@ Flight. `partitioned_expectation` splits a successful 128-byte draw into
 independent 32-byte random, 32-byte private seed and 64-byte remainder under
 the existing per-call randomness assumption. This is a law for one attempted
 refresh, not yet the joint adaptive transport and endpoint-execution law.
+`ServerHelloPostHello.actual` composes that actual refresh/Hello prefix with
+the post-hello installations, signed flight, application-key activation and
+silent receive-loop suffix. It derives the selected snapshot, transcript
+bound and traffic-secret input at the produced Hello boundary. On a complete
+Hello write, the same-journal suffix uses one less iteration and retains
+exact whole-workflow output and entropy, including signing failure, partial
+protected writes and exhaustion. Earlier refresh, derivation and partial
+Hello-write outcomes remain terminating cases of the prefix receipt.
+`wire_prefix` identifies the emitted bytes as a prefix of the actual
+cleartext ServerHello followed by the sampled protected flight. The shared
+`ServerPostHello.actual_observation` lemma also supplies the existing paired
+post-hello proof, rather than duplicating its receive-loop argument.
+This composition still starts after ClientHello reception, and does not
+establish the joint endpoint sampling law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

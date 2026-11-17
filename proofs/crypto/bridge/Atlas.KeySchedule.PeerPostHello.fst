@@ -147,19 +147,8 @@ let actual (template:Flight.server_flight) (identity secret:B.bytes)
           (E.from_bytes template.hello) (E.encode traffic) sample).draws == HT.draws server_steps /\
         Client.receipt flight before after history final_history steps fuel last)
   =
-  let result = Server.actual_application template.certificate_chain identity secret signer template.hello alg traffic config
-    server_fuel server_last server_before server_after server_steps f write index initial in
-  let app = Server.application_cut server_fuel server_before server_steps in
-  Server.application_partition identity secret server_fuel server_before server_after server_steps;
-  Server.application_reads server_fuel server_before server_steps server_received;
-  if result.output.status = Write.Finished then
-    Await.silent identity secret (server_fuel-8) server_last app.middle server_after app.remaining
-      server_received (E.to_bytes result.output.sent);
-  HT.sent_append (E.to_bytes initial) (Server.application_front server_fuel server_before server_steps) app.remaining;
-  Server.draws_append (Server.application_front server_fuel server_before server_steps) app.remaining;
-  FStar.List.Tot.Properties.append_l_nil result.draws;
-  assert (E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) server_steps /\
-    result.draws == HT.draws server_steps);
+  let result = Server.actual_observation template.certificate_chain identity secret signer template.hello alg traffic config
+    server_fuel server_last server_before server_after server_steps server_received f write index initial in
   let sample = ID.indefinite_description_ghost (option Signing.nonce)
     (fun sample -> result == Server.observed_application f server_fuel write index initial
       (E.from_bytes template.hello) (E.encode traffic) sample) in

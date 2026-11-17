@@ -251,6 +251,34 @@ val application_partition (identity secret:B.bytes) (fuel:nat)
       (ensures steps == L.append (application_front fuel before steps)
         (application_cut fuel before steps).remaining)
 
+val actual_observation (chain:Flight.chain) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer})
+  (hello:B.bytes{B.length hello <= 16762}) (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
+  (fuel:nat) (last:Workflow.handshake_status)
+  (before after:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  (f:Sampling.family{Sampling.realizes chain signer alg 0 f})
+  (write:Write.writer) (index:nat) (initial:TLS.Types.bytes)
+  : Ghost Sampling.outcome
+      (requires C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        Install.pending before /\
+        before.cs_model.model_config.config_server == Some config /\ config.server_certificate_chain == chain /\
+        before.cs_model.model_handshake.hs_transcript == hello /\
+        CS.negotiated_aead_alg before.cs_model.model_handshake == alg /\
+        CS.expected_traffic_secret_for_role CS.ServerEndpoint before.cs_model.model_handshake
+          CS.TrafficHandshake CS.TrafficWrite == Some traffic /\
+        HT.follows identity secret before after steps /\ HT.ordered steps /\ HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        E.to_bytes initial == before.cs_wire_log.raw_sent /\
+        Write.server_policy write (index+2) initial (cut fuel before steps).flight.local_steps)
+      (ensures (fun result ->
+        E.to_bytes result.output.sent == HT.sent (E.to_bytes initial) steps /\
+        result.draws == HT.draws steps /\ result.output.status <> Write.NotReady /\
+        (result.output.status == Write.TransportFailed ==> last == Workflow.HandshakeTransportFailed) /\
+        (result.output.status == Write.ProtocolFailed ==> last == Workflow.HandshakeStepFailed) /\
+        (result.output.status == Write.FuelExhausted ==> last == Workflow.HandshakeExhausted) /\
+        (exists sample.
+          result == observed_application f fuel write index initial (E.from_bytes hello) (E.encode traffic) sample)))
+
 val completed (chain:Flight.chain) (identity secret:B.bytes)
   (signer:Signing.functions{Signing.realizes identity secret signer})
   (hello:B.bytes{B.length hello <= 16762}) (alg:C.aead_alg) (traffic:C.secret) (config:CS.server_config)
