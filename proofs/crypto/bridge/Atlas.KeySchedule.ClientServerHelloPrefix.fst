@@ -22,6 +22,11 @@ module Derive = Atlas.KeySchedule.ClientDerivationPrefix
 module History = Common.TCP.History
 module L = FStar.List.Tot
 module SZ = FStar.SizeT
+module C = TLS13.Crypto.Spec
+module X = Atlas.KeySchedule.X25519
+module Flight = Atlas.KeySchedule.ClientFlight
+module Stream = Atlas.KeySchedule.ClientFlightStream
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -202,5 +207,74 @@ let installations (hello:SH.serverHello{Wire.profile hello}) (before:CS.connecti
       if HT.continuing net.action then (
         assert (Derive.pending net.after);
         Derive.installations net.after after history final_history suffix (fuel-1) last
+      )
+    | _ -> false_elim ()
+
+let entry (hello:SH.serverHello) (before:CS.connection_state) : GTot CS.connection_state =
+  CM.received_server_hello_state before hello (Wire.packet hello)
+
+let stream (hello:SH.serverHello) (before:CS.connection_state)
+  (flight:Flight.server_flight) (shared:C.secret) : GTot B.bytes =
+  Stream.wire_prefix flight
+    (CS.negotiated_aead_alg (entry hello before).cs_model.model_handshake)
+    (Derive.server_traffic shared flight.hello) 4
+
+let completion_receipt (hello:SH.serverHello) (flight:Flight.server_flight) (shared:C.secret)
+  (before after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
+  : GTot prop =
+  receipt hello before after history final_history steps fuel last /\
+  (if fuel > 0 then
+     match steps with
+     | _::net::tail ->
+       if HT.continuing net.action then
+         Derive.pending net.after /\
+         Derive.completion_receipt flight shared net.after after history final_history tail (fuel-1) last
+       else True
+     | _ -> False
+   else True)
+
+let from_stream (f:X.functions{X.realizes f}) (hello:SH.serverHello{Wire.profile hello})
+  (flight:Flight.server_flight) (shared:C.secret) (before:CS.connection_state{pending before})
+  (after:CS.connection_state) (start:CS.handshake_start) (own peer:C.x25519_private)
+  (history final_history:RT.trace) (received:B.bytes) (steps:list HT.step)
+  (fuel:nat) (last:DS.driver_workflow_status) (capacity:nat{58 <= capacity})
+  : Lemma
+      (requires before.cs_model.model_handshake.hs_start == Some start /\
+        before.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        start.start_client_key_share_private == Some own /\
+        CS.server_hello_kex hello == Some (| C.KexX25519, f.public peer |) /\
+        f.shared own (f.public peer) == Some shared /\
+        before.cs_model.model_handshake.hs_client_finished == None /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        flight.hello == B.append before.cs_model.model_handshake.hs_transcript
+          (W.serialize_handshake (M.ServerHello hello)) /\
+        HT.follows before after history final_history steps /\ HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some last /\ HT.output_capacity capacity steps /\
+        History.bytes_exact_prefix (HT.received received steps)
+          (B.append before.cs_wire_log.raw_received
+            (B.append (Wire.packet hello) (stream hello before flight shared))))
+      (ensures completion_receipt hello flight shared before after history final_history steps fuel last)
+  =
+  extract hello before after history final_history received steps fuel last (stream hello before flight shared);
+  if fuel > 0 then
+    match steps with
+    | local::net::tail ->
+      if HT.continuing net.action then (
+        assert (net.after == entry hello before /\ Derive.pending net.after);
+        let midway = HT.step_received received net.action in
+        assert (HT.reads_from midway tail);
+        assert (HT.received received steps == HT.received midway tail);
+        Receive.derivation_entry hello before net.after (Wire.packet hello);
+        assert (net.after.cs_wire_log.raw_received ==
+          B.append before.cs_wire_log.raw_received (Wire.packet hello));
+        Seq.append_assoc before.cs_wire_log.raw_received (Wire.packet hello)
+          (stream hello before flight shared);
+        Seq.lemma_eq_elim
+          (B.append before.cs_wire_log.raw_received
+            (B.append (Wire.packet hello) (stream hello before flight shared)))
+          (B.append net.after.cs_wire_log.raw_received (stream hello before flight shared));
+        Derive.from_stream f flight shared net.after after start hello own peer
+          history final_history midway tail (fuel-1) last capacity
       )
     | _ -> false_elim ()

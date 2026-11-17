@@ -1679,6 +1679,15 @@ exhaustion leave the TLS state unchanged; gate rejection retains the precise
 unexpected-message failed state. `installations` composes accepted reception
 with shared-secret derivation and the two handshake-key installations, without
 assuming derivation or transport success.
+`ClientServerHelloPrefix.from_stream` further composes honest-X25519 derivation
+through reception of the protected flight and client Finished completion.
+The single causal stream begins with the cleartext ServerHello and continues
+with records computed from the selected DH shared value. Consuming ServerHello
+advances the wire-history prefix, while the same cumulative reads and remaining
+journal feed the post-hello proof. It derives the hello transcript and
+negotiated algorithm at that boundary rather than assuming a separately
+initialized receive state. Rejected ServerHello, exhausted reads, failed
+authentication and partial Finished writes remain possible outcomes.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
