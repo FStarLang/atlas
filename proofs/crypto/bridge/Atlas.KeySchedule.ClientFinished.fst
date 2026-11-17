@@ -27,6 +27,7 @@ module WS = TLS13.Wire.Spec
 module T = TLS13.Types
 module Seq = FStar.Seq
 module L = FStar.List.Tot
+module Connect = TLS13.Impl.Client.Driver.Connect
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -345,6 +346,26 @@ let rec network_room (steps:list HT.step) : prop =
     (match first.action with
      | HT.Local _ network _ -> 58 <= B.length network
      | _ -> True) /\ network_room rest
+
+let rec capacity_room (capacity:nat{58 <= capacity}) (steps:list HT.step)
+  : Lemma
+      (requires HT.output_capacity capacity steps)
+      (ensures network_room steps)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | _::rest -> capacity_room capacity rest
+
+let public_network_room (before after:CS.connection_state) (history final_history:RT.trace)
+  (fuel:nat) (status:DS.driver_workflow_status) (last:option DS.driver_workflow_status)
+  (steps:list HT.step)
+  : Lemma
+      (requires Connect.completion before after history final_history fuel status last steps)
+      (ensures network_room steps)
+  =
+  assert_norm (SZ.v DS.driver_network_out_capacity == 20000);
+  capacity_room (SZ.v DS.driver_network_out_capacity) steps
 
 let ready_capacity (before:CS.connection_state) (capacity:nat{58 <= capacity})
   : Lemma

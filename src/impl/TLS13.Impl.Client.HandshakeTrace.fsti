@@ -108,6 +108,20 @@ let rec successful (steps:list step) : prop =
   | [] -> True
   | s::rest -> continuing s.action /\ write_complete s.action /\ successful rest
 
+let rec output_capacity (capacity:nat) (steps:list step) : prop =
+  match steps with
+  | [] -> True
+  | s::rest ->
+    (match s.action with
+     | Local _ network _ -> B.length network == capacity
+     | _ -> True) /\ output_capacity capacity rest
+
+val capacity_append (capacity:nat) (left right:list step)
+  : Lemma
+      (requires output_capacity capacity left /\ output_capacity capacity right)
+      (ensures output_capacity capacity (L.append left right))
+      (decreases left)
+
 let rec ordered (steps:list step) : prop =
   match steps with
   | [] -> True

@@ -1425,7 +1425,13 @@ hold the 58-byte record. Fuel zero performs nothing; fuel one only prepares
 material. A complete write with fuel two still reports Exhausted, while fuel
 three or more reports Ok. A partial write reports StepFailed after activating
 write keys, with no trailing drain. The suffix uses no entropy. Deriving these
-entry/capacity conditions for the full public handshake remains separate work.
+state-entry conditions for the full public handshake remains separate work.
+The actual indexed Core workflow now retains the network-output capacity on
+the same journal witness as its replay and ownership receipt. Public Connect
+fixes this capacity at 20000 bytes and preserves it in every completion case.
+`ClientFinished.public_network_room` therefore derives the 58-byte buffer
+requirement from the public completion receipt, rather than assuming it.
+The generic Core API still permits other output capacities.
 `Client.next_local_action_exact` additionally characterizes the actual local
 selector, including its no-action result, payload tag and installation priority.
 Its `local_action_enabled` predicate includes the exact role, stored-material,

@@ -18,6 +18,11 @@ module LP = FStar.List.Tot.Properties
 
 #set-options "--z3rlimit 10 --fuel 2 --ifuel 1"
 
+let rec capacity_append capacity left right =
+  match left with
+  | [] -> ()
+  | _::rest -> capacity_append capacity rest right
+
 let single s = ()
 
 let rec append before middle after history midway final_history left right =

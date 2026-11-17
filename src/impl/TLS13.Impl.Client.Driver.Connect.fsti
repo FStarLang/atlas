@@ -29,7 +29,8 @@ open TLS13.Impl.Client.Driver.State
 let completion (before after:CS.connection_state) (history final_history:RT.trace)
   (fuel:nat) (status:driver_workflow_status) (last:option driver_workflow_status)
   (steps:list HT.step) : prop =
-  match last with
+  HT.output_capacity (SZ.v driver_network_out_capacity) steps /\
+  (match last with
   | None ->
     steps == [] /\ before == after /\ history == final_history /\
     status == DriverWorkflowStepFailed
@@ -40,7 +41,7 @@ let completion (before after:CS.connection_state) (history final_history:RT.trac
       (status == DriverWorkflowOk <==>
         client_driver_received_no_read_ahead after (HT.received B.empty steps) /\
         CS.application_record_keys_installed_for_role CS.ClientEndpoint after.CS.cs_model)
-    else status == inner)
+    else status == inner))
 
 let traced_outputs (hist:MR.mref CI.io_history_preorder)
   (before after:CS.connection_state) (history final_history:RT.trace)
