@@ -537,6 +537,22 @@ fn can_receive_client_finished
     obligation for the selection naming *that* suite, so the caller can hand
     the same wire code to the ServerHello builder and the two stay in step by
     construction. *)
+let server_parameters_ready (st:CS.connection_state) : prop =
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+  server_selection_absent st.cs_model.model_handshake /\
+  st.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+  (match st.cs_model.model_handshake.hs_client_hello, st.cs_model.model_config.config_server with
+   | Some ch, Some cfg ->
+     (CS.cipher_suite_offered (Sem.clientHello_cipher_suites ch) T.TLS_CHACHA20_POLY1305_SHA256 \/
+      CS.cipher_suite_offered (Sem.clientHello_cipher_suites ch) T.TLS_AES_128_GCM_SHA256) /\
+     (match Sem.clientHello_sig_algs ch with
+      | Some schemes ->
+        CS.signature_scheme_offered schemes
+          (CryptoSpec.credential_signature_scheme cfg.CS.server_credential_identity)
+      | None -> False)
+   | _, _ -> False)
+
 fn select_supported_server_parameters_runtime
   (c:connection_state)
   (cred_scheme:U16.t)
@@ -574,6 +590,7 @@ fn select_supported_server_parameters_runtime
                    | _, _ -> True))
   returns suite: U16.t
   ensures connection_exactly c st0 **
+          pure (suite <> 0us <==> server_parameters_ready st0) **
           pure (suite <> 0us ==>
             (suite == 0x1303us \/ suite == 0x1301us) /\
             st0.CS.cs_model.CS.model_control ==

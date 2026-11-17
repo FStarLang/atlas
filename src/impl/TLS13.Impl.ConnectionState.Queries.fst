@@ -2369,6 +2369,84 @@ fn scan_u16_for
   result
 }
 
+private let rec lemma_signature_schemes_match_absent_offer
+  (wire:Seq.seq U16.t) (len:nat) (schemes:list T.signature_scheme)
+  (target:U16.t) (scheme:T.signature_scheme)
+  : Lemma
+      (requires IM.signature_schemes_match wire len schemes /\
+        IM.signature_scheme_matches target scheme /\ len <= Seq.length wire /\
+        (forall (i:nat). i < len ==> Seq.index wire i <> target))
+      (ensures ~(CS.signature_scheme_offered schemes scheme))
+      (decreases len)
+  =
+  if len = 0 then ()
+  else match schemes with
+  | head::rest ->
+    if head = scheme then (
+      assert (U16.v (Seq.index wire 0) == U16.v target);
+      U16.v_inj (Seq.index wire 0) target;
+      assert False
+    );
+    let tail = Seq.slice wire 1 (Seq.length wire) in
+    assert (forall (i:nat). i < len-1 ==> Seq.index tail i == Seq.index wire (i+1));
+    lemma_signature_schemes_match_absent_offer tail (len-1) rest target scheme
+  | [] -> lemma_signature_schemes_match_length wire len schemes
+
+private let lemma_scan_decides_cipher_offer
+  (wire:Seq.seq U16.t) (len:nat) (suites:list T.cipher_suite)
+  (target:U16.t{target == 0x1303us \/ target == 0x1301us}) (found:bool)
+  : Lemma
+      (requires IM.cipher_suites_match wire len suites /\ len <= Seq.length wire /\
+        (found ==> (exists (i:nat). i < len /\ Seq.index wire i == target)) /\
+        (not found ==> (forall (i:nat). i < len ==> Seq.index wire i <> target)))
+      (ensures found <==> CS.cipher_suite_offered suites (IM.cipher_suite_of_u16 target))
+  =
+  if found then lemma_cipher_suites_match_exists_offer wire len suites target
+  else lemma_cipher_suites_match_absent_offer wire len suites target
+
+private let lemma_server_parameter_scans
+  (st:CS.connection_state) (ciphers signatures:Seq.seq U16.t) (clen slen:nat)
+  (credential:U16.t) (chacha aes signature:bool)
+  : Lemma
+      (requires clen <= Seq.length ciphers /\ slen <= Seq.length signatures /\
+        (chacha <==> (exists (i:nat). i < clen /\ Seq.index ciphers i == 0x1303us)) /\
+        (aes <==> (exists (i:nat). i < clen /\ Seq.index ciphers i == 0x1301us)) /\
+        (signature <==> (exists (i:nat). i < slen /\ Seq.index signatures i == credential)) /\
+        (match st.cs_model.model_handshake.hs_client_hello, st.cs_model.model_config.config_server with
+         | Some ch, Some cfg ->
+           IM.cipher_suites_match ciphers clen (Sem.clientHello_cipher_suites ch) /\
+           IM.signature_scheme_matches credential
+             (CryptoSpec.credential_signature_scheme cfg.CS.server_credential_identity) /\
+           (match Sem.clientHello_sig_algs ch with
+            | Some schemes -> IM.signature_schemes_match signatures slen schemes
+            | None -> False)
+         | _, _ -> True))
+      (ensures
+        (match st.cs_model.model_handshake.hs_client_hello, st.cs_model.model_config.config_server with
+         | Some ch, Some cfg ->
+           (chacha <==> CS.cipher_suite_offered (Sem.clientHello_cipher_suites ch) T.TLS_CHACHA20_POLY1305_SHA256) /\
+           (aes <==> CS.cipher_suite_offered (Sem.clientHello_cipher_suites ch) T.TLS_AES_128_GCM_SHA256) /\
+           (signature <==>
+             (match Sem.clientHello_sig_algs ch with
+              | Some schemes -> CS.signature_scheme_offered schemes
+                  (CryptoSpec.credential_signature_scheme cfg.CS.server_credential_identity)
+              | None -> False))
+         | _, _ -> True))
+  =
+  match st.cs_model.model_handshake.hs_client_hello, st.cs_model.model_config.config_server with
+  | Some ch, Some cfg ->
+    IM.lemma_cipher_suite_of_u16_chacha ();
+    IM.lemma_cipher_suite_of_u16_aes ();
+    lemma_scan_decides_cipher_offer ciphers clen (Sem.clientHello_cipher_suites ch) 0x1303us chacha;
+    lemma_scan_decides_cipher_offer ciphers clen (Sem.clientHello_cipher_suites ch) 0x1301us aes;
+    (match Sem.clientHello_sig_algs ch with
+     | Some schemes ->
+       let scheme = CryptoSpec.credential_signature_scheme cfg.CS.server_credential_identity in
+       if signature then lemma_signature_schemes_match_exists_offer signatures slen schemes credential scheme
+       else lemma_signature_schemes_match_absent_offer signatures slen schemes credential scheme
+     | None -> false_elim ())
+  | _, _ -> ()
+
 fn select_supported_server_parameters_runtime
   (c:connection_state)
   (cred_scheme:U16.t)
@@ -2406,6 +2484,7 @@ fn select_supported_server_parameters_runtime
                   | _, _ -> True))
   returns suite: U16.t
   ensures connection_exactly c st0 **
+          pure (suite <> 0us <==> server_parameters_ready st0) **
           pure (suite <> 0us ==>
             (suite == 0x1303us \/ suite == 0x1301us) /\
             st0.CS.cs_model.CS.model_control ==
@@ -2533,6 +2612,8 @@ fn select_supported_server_parameters_runtime
               (st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret)));
   let shared_secret_is_present = !c.handshake.keys.shared_secret.present;
   assert (pure (shared_secret_is_present == shared_secret_present));
+  assert (pure (not shared_secret_is_present <==>
+    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret == None));
   fold (optional_shared_secret_exactly
     c.handshake.keys.shared_secret
     st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret);
@@ -2541,6 +2622,14 @@ fn select_supported_server_parameters_runtime
     st0.CS.cs_model.CS.model_handshake.CS.hs_keys);
 
   let control_ok = (tag = 1uy) && (stage = 13uy) && role_ok;
+  assert (pure (control_ok <==>
+    st0.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+    st0.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint));
+  assert (pure (has_client_hello <==> Some? st0.CS.cs_model.CS.model_handshake.CS.hs_client_hello));
+  assert (pure (not has_selection <==> server_selection_absent st0.CS.cs_model.CS.model_handshake));
+  lemma_server_parameter_scans st0 ch_cipher_suites ch_signature_schemes
+    (SZ.v cipher_suites_len) (SZ.v signature_schemes_len) cred_scheme
+    offers_chacha offers_aes offers_credential_scheme;
   let selection_absent = not has_selection;
   let shared_secret_absent = not shared_secret_is_present;
   let cipher_nonempty = SZ.gt cipher_suites_len 0sz;
@@ -7668,9 +7757,7 @@ let lemma_scan_decides_chacha_offer
                 (forall (i:nat). i < len ==> Seq.index wire i <> 0x1303us)))
     (ensures cipher_suite_offered_b suites T.TLS_CHACHA20_POLY1305_SHA256 == found)
   = IM.lemma_cipher_suite_of_u16_chacha ();
-    if found
-    then lemma_cipher_suites_match_exists_offer wire len suites 0x1303us
-    else lemma_cipher_suites_match_absent_offer wire len suites 0x1303us
+    lemma_scan_decides_cipher_offer wire len suites 0x1303us found
 
 fn read_negotiated_server_suite
   (c:connection_state)

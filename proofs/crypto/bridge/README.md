@@ -1710,9 +1710,17 @@ distinct terminating cases. Successful production exposes the same-journal
 post-hello suffix with one less iteration; zero fuel leaves the state
 unchanged. The prefix performs no reads. A recorded sentinel collision now
 retains equality of the actual draw's first 32 bytes with the HRR sentinel;
-produced flights retain the opposite result. The exact negative selection
-test still needs to be retained, and these outcome predicates still need to
-be connected to the joint sampling law.
+produced flights retain the opposite result.
+The server's negotiation query also characterizes its zero/refusal result:
+the exact role, stage, absent-selection/shared-secret and offered cipher and
+credential-signature gates are necessary and sufficient. This includes
+negative array scans, not just witnesses for accepted offers. The actual
+refresh journal retains this result, including that selection refusal occurs
+before the sentinel comparison. `selected_draw` identifies the same 128-byte
+entropy event and proves an exhaustive, mutually exclusive classification
+into random failure, selection refusal, sentinel collision or Flight.
+These outcome predicates still need to be connected to the joint sampling
+law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

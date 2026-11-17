@@ -10,6 +10,10 @@ module Install = Atlas.KeySchedule.ServerKeyInstallation
 module Wire = Atlas.KeySchedule.ClientServerHelloWire
 module History = Common.TCP.History
 module CPI = Common.ProtocolImplementation
+module Q = TLS13.Impl.ConnectionState.Queries
+module RT = TLS13.Crypto.RandomTrace
+module CL = TLS13.ConnectionLog
+module GSH = TLS13.Wire.Generated.ServerHello_body
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -18,6 +22,43 @@ let refresh_status (reason:HT.refresh_stop) : Workflow.handshake_status =
   | HT.RefreshRandomFailed -> Workflow.HandshakeRandomFailed
   | HT.RefreshSelectionNotReady -> Workflow.HandshakeSelectionNotReady
   | HT.RefreshSentinelCollision -> Workflow.HandshakeSentinelCollision
+
+let refresh_outcome (action:HT.action{HT.Flight? action \/ HT.StoppedRefresh? action})
+  : GTot (option HT.refresh_stop) =
+  match action with
+  | HT.Flight _ _ _ -> None
+  | HT.StoppedRefresh reason _ -> Some reason
+  | _ -> false_elim ()
+
+let collision (event:RT.event) : prop =
+  match event.value with
+  | Some payload -> CL.raw_slice payload 0 32 == GSH.serverHello_body_cst
+  | None -> False
+
+let selected_draw (identity secret:B.bytes)
+  (first:HT.step{HT.valid identity secret first /\
+    (HT.Flight? first.action \/ HT.StoppedRefresh? first.action)})
+  : GTot (event:RT.event{
+      event.width == 128 /\ HT.step_draws first.action == [event] /\
+      (refresh_outcome first.action == Some HT.RefreshRandomFailed <==> event.value == None) /\
+      (refresh_outcome first.action == Some HT.RefreshSelectionNotReady <==>
+        Some? event.value /\ ~(Q.server_parameters_ready first.before)) /\
+      (refresh_outcome first.action == Some HT.RefreshSentinelCollision <==>
+        Some? event.value /\ Q.server_parameters_ready first.before /\ collision event) /\
+      (refresh_outcome first.action == None <==>
+        Some? event.value /\ Q.server_parameters_ready first.before /\ ~(collision event))})
+  =
+  match first.action with
+  | HT.Flight _ material _ ->
+    reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced;
+    {RT.width=128; RT.value=Some material}
+  | HT.StoppedRefresh reason event ->
+    (match reason with
+     | HT.RefreshRandomFailed -> ()
+     | HT.RefreshSelectionNotReady -> ()
+     | HT.RefreshSentinelCollision -> ());
+    event
+  | _ -> false_elim ()
 
 let produced (step:HT.step) : GTot prop =
   match step.action with

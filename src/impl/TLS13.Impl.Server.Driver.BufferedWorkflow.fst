@@ -415,6 +415,7 @@ ghost fn record_flight
   requires BH.current_flight_indexed d 'model 'received 'committed before after 'certificate_chain identity 'buffered 'buffered_len flight **
     pure (BH.selection_payload_transition before after material /\ Sig.same before after /\
       BH.server_hello_produced before after material flight /\
+      CQ.server_parameters_ready before /\
       before.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
       event == { RT.width = 128; RT.value = Some material })
   ensures exists* events.
@@ -512,6 +513,7 @@ fn selection_ready
   ensures
     DS.buffered_driver_indexed d 'st0 'certificate_chain 'credential_identity
       'buffered 'buffered_len 'model 'received 'committed 'sent **
+    pure (ready <==> CQ.server_parameters_ready 'st0) **
     pure (
       ready ==>
       CR.server_selection_absent

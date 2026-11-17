@@ -15,6 +15,7 @@ module Sig = TLS13.Impl.Server.SignaturePreservation
 module SZ = FStar.SizeT
 module L = FStar.List.Tot
 module Schedule = TLS13.Impl.Server.Schedule
+module Q = TLS13.Impl.ConnectionState.Queries
 
 type refresh_stop =
   | RefreshRandomFailed
@@ -51,6 +52,7 @@ let valid (identity secret:B.bytes) (s:step) : prop =
     selection_same s.before s.after
   | Flight status material output ->
     s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+    Q.server_parameters_ready s.before /\
     BH.flight_output_correct s.before s.after status output /\
     BH.server_hello_produced s.before s.after material status /\
     BH.selection_payload_transition s.before s.after material /\ Sig.same s.before s.after
@@ -62,7 +64,9 @@ let valid (identity secret:B.bytes) (s:step) : prop =
     s.before.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
     s.before == s.after /\ event.RT.width == 128 /\
     (reason == RefreshRandomFailed <==> event.RT.value == None) /\
+    (reason == RefreshSelectionNotReady ==> ~(Q.server_parameters_ready s.before)) /\
     (reason == RefreshSentinelCollision ==>
+      Q.server_parameters_ready s.before /\
       (match event.RT.value with
        | Some payload ->
          CL.raw_slice payload 0 32 == TLS13.Wire.Generated.ServerHello_body.serverHello_body_cst
