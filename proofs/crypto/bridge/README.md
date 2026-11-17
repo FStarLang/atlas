@@ -1402,6 +1402,14 @@ installation. Direct decode and transition errors report zero consumed bytes,
 even when outer framing succeeded; other results retain the decoded prefix
 length. Exact pre-ServerHello handling, other message kinds and composition of
 the full client receive controller remain separate work.
+`ClientFinished.received_step` extracts complete server Finished reception from
+an actual conclusive Network journal entry. Acceptance is equivalent to the
+real readiness/MAC gate; rejection retains the failed state. The following
+internal drain stutters in both cases. Successful reception leaves write keys
+unchanged, installs application read keys at sequence zero, and establishes the
+application-material preparation entry condition when client application
+material was absent. This theorem concerns a processed complete record, not
+read-fuel exhaustion or fragmented Finished delivery.
 `Client.next_local_action_exact` additionally characterizes the actual local
 selector, including its no-action result, payload tag and installation priority.
 Its `local_action_enabled` predicate includes the exact role, stored-material,

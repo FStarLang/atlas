@@ -19,8 +19,109 @@ module G = TLS13.Wire.Generated.Finished
 module R = TLS13.Record.Spec
 module SZ = FStar.SizeT
 module ID = FStar.IndefiniteDescription
+module HH = TLS13.Impl.Handle.Handshake
+module DW = TLS13.Impl.Parser.DecoderWF
+module BN = TLS13.Impl.Client.Driver.BufferedNetwork
+module BS = Common.BufferedStream
+module WS = TLS13.Wire.Spec
+module T = TLS13.Types
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let received_drain (before after:CS.connection_state)
+  : Lemma
+      (requires DR.completed before after /\
+        (before.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified \/
+         CS.ControlFailed? before.cs_model.model_control))
+      (ensures before == after)
+  =
+  (match C.pending_prefix before with
+   | None -> ()
+   | Some (msg, _) -> (match msg with
+     | M.Certificate _ -> ()
+     | M.CertificateVerify _ -> ()
+     | M.Finished _ -> ()
+     | _ -> ()));
+  assert (~(C.pending_dispatch_ready before));
+  assert (~(DR.accepted before after))
+
+let received (before after:CS.connection_state) (response:CT.client_buffer_response)
+  (input:B.bytes) (count:nat{count <= B.length input}) (fragment:B.bytes) (fin:G.finished)
+  (old_network network old_app app:B.bytes)
+  : Lemma
+      (requires DR.network before after response input old_network network old_app app /\
+        DW.buffered_plaintext before.cs_model.model_record.record_read input ==
+          Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
+        WS.parse_tls_message T.Handshake fragment == Some (M.TlsHandshake (M.Finished fin)))
+      (ensures
+        HH.protected_receive_result before after response.response (M.Finished fin)
+          (B.length fragment) (Seq.slice input 0 count) /\
+        SZ.v response.consumed_len == (if response.response.status = CT.StepOk then count else 0))
+  =
+  let middle = ID.indefinite_description_ghost CS.connection_state
+    (fun middle -> C.coalesced_execution before middle response input old_network network old_app app /\
+      DR.completed middle after) in
+  assert (C.direct_execution before middle response input);
+  assert (HH.protected_receive_result before middle response.response (M.Finished fin)
+    (B.length fragment) (Seq.slice input 0 count));
+  if response.response.status = CT.StepOk then (
+    assert (Some? before.cs_model.model_handshake.hs_keys.ks_master_secret);
+    assert (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified)
+  ) else assert (CS.ControlFailed? middle.cs_model.model_control);
+  received_drain middle after
+
+let received_application (before:CS.connection_state) (fin:G.finished) (raw:B.bytes)
+  : Lemma
+      (requires HH.protected_receive_ready before (M.Finished fin) 36 /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None)
+      (ensures
+        (let after = CM.received_server_finished_state before fin raw in
+        Prefix.application_pending after /\
+        after.cs_model.model_record.record_write == before.cs_model.model_record.record_write /\
+        after.cs_model.model_record.record_read.R.epoch == R.Application /\
+        after.cs_model.model_record.record_read.R.seq == 0))
+  = ()
+
+let received_input (step:HT.step) (input:B.bytes) : prop =
+  match step.action with
+  | HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield network _ _ _ | BS.DriveReject network _ _ ->
+       BN.result_input network == input
+     | _ -> False)
+  | _ -> False
+
+let received_step (step:HT.step) (input:B.bytes) (count:nat{count <= B.length input})
+  (fragment:B.bytes) (fin:G.finished)
+  : Lemma
+      (requires HT.valid step /\ received_input step input /\
+        DW.buffered_plaintext step.before.cs_model.model_record.record_read input ==
+          Some (count, true, {M.content_type=T.Handshake; M.fragment=fragment}) /\
+        WS.parse_tls_message T.Handshake fragment == Some (M.TlsHandshake (M.Finished fin)))
+      (ensures step.final_history == step.history /\
+        (HT.continuing step.action <==>
+          HH.protected_receive_ready step.before (M.Finished fin) (B.length fragment)) /\
+        (if HT.continuing step.action then
+           step.after == CM.received_server_finished_state step.before fin (Seq.slice input 0 count) /\
+           (step.before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None ==>
+             Prefix.application_pending step.after /\
+             step.after.cs_model.model_record.record_write == step.before.cs_model.model_record.record_write /\
+             step.after.cs_model.model_record.record_read.R.epoch == R.Application /\
+             step.after.cs_model.model_record.record_read.R.seq == 0)
+         else step.after == CM.local_fail_state step.before CM.tls_unexpected_message_error))
+  =
+  match step.action with
+  | HT.Network old_network network old_app app result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield input_result _ _ _ | BS.DriveReject input_result _ _ ->
+       received step.before step.after input_result.buffered_network_read.network_read_buffer_resp
+         input count fragment fin old_network network old_app app;
+       if HT.continuing step.action &&
+          None? step.before.cs_model.model_handshake.hs_keys.ks_client_application_traffic
+       then received_application step.before fin (Seq.slice input 0 count)
+     | _ -> false_elim ())
+  | _ -> false_elim ()
 
 let selected (step:HT.step) : prop =
   match step.action with
