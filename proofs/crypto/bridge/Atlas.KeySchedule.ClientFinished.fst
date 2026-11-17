@@ -392,6 +392,60 @@ let authentication_frame (step:HT.step)
         result.ready_local_action.next_local_kind payload network app)
   | _ -> false_elim ()
 
+let receiving_step (step:HT.step) : GTot prop =
+  match step.action with
+  | HT.Local result _ _ ->
+    not result.ready_local_processed \/
+    result.ready_local_action.next_local_kind == CT.LocalValidateCertificate \/
+    result.ready_local_action.next_local_kind == CT.LocalVerifyCertificateSignature
+  | HT.Drained -> True
+  | HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield network _ _ _ | BS.DriveReject network _ _ ->
+       protected_input step.before (BN.result_input network)
+     | BS.DriveExhausted -> True
+     | _ -> False)
+
+let receiving_step_frame (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ receiving_step step /\ completion_frame step.before)
+      (ensures completion_frame step.after /\ step.final_history == step.history /\
+        step.after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          step.before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+  =
+  match step.action with
+  | HT.Local result _ _ ->
+    if result.ready_local_processed then authentication_frame step
+  | HT.Drained -> drained_frame step.before step.after
+  | HT.Network old_network network old_app app result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+       network_frame step.before step.after input.buffered_network_read.network_read_buffer_resp
+         (BN.result_input input) old_network network old_app app
+     | BS.DriveExhausted -> ()
+     | _ -> false_elim ())
+
+let rec receiving (steps:list HT.step) : GTot prop =
+  match steps with
+  | [] -> True
+  | step::rest -> receiving_step step /\ receiving rest
+
+let rec receiving_frame (before after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step)
+  : Lemma
+      (requires completion_frame before /\ receiving steps /\
+        HT.follows before after history final_history steps)
+      (ensures completion_frame after /\ final_history == history /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic ==
+          before.cs_model.model_handshake.hs_keys.ks_client_application_traffic)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | step::rest ->
+    receiving_step_frame step;
+    receiving_frame step.after after step.final_history final_history rest
+
 let completion_entry (st:CS.connection_state) : prop =
   Prefix.application_pending st /\ completion_frame st /\
   CS.protected_handshake_buffer_empty st.cs_model /\

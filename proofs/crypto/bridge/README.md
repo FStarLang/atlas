@@ -1450,6 +1450,13 @@ successfully decoded inputs to protected handshake plaintext that is either
 unparsed or one of EE/Certificate/CV/Finished; it does not claim coverage of
 arbitrary accepted message classes. Combining these facts across the full
 client receive controller and deriving transcript bounds remains separate.
+`receiving_frame` now lifts the preservation facts inductively over actual
+`HandshakeTrace.follows` journals. Its explicit `receiving` profile permits
+authentication Local entries, unprocessed local actions, pending drains and
+the scoped Network entries, including rejection and read-fuel exhaustion.
+It preserves the completion fields, client-application material slot and
+entropy history without requiring success. Establishing this profile for the
+entire receive phase remains a separate scheduling obligation.
 The actual indexed Core workflow now retains the network-output capacity on
 the same journal witness as its replay and ownership receipt. Public Connect
 fixes this capacity at 20000 bytes and preserves it in every completion case.
