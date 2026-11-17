@@ -1128,7 +1128,7 @@ let rec receiving_finished_fuel (before after middle:CS.connection_state) (histo
       (requires completion_frame before /\ receiving_exit before /\
         Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
         Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
-        receiving_networks steps /\ HT.follows before after history final_history steps /\
+        HT.follows before after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last /\
         receiving_prefix_receipt before after history final_history steps middle /\
         middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified)
@@ -1208,7 +1208,7 @@ let receiving_application_workflow (before after middle:CS.connection_state) (hi
         before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
         Some? before.cs_model.model_handshake.hs_keys.ks_handshake_secret /\
         Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic /\
-        receiving_networks steps /\ network_room steps /\
+        network_room steps /\
         HT.follows before after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last /\
         receiving_prefix_receipt before after history final_history steps middle /\

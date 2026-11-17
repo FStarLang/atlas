@@ -1555,6 +1555,21 @@ after Finished switches to application keys, or after failure. Authentication
 receipts retain the exact read-record state and consumed-wire history.
 Consumed-record position still needs to be connected inductively to the
 causal peer stream, before removing the per-entry stream alignment premise.
+That connection is now available in `ClientFlightStream.stream_prefix`:
+`wire_alignment` tracks the exact consumed prefix of the four protected
+records, and `network_aligned` derives both the next decoded message and the
+updated record position from cumulative TCP reads. `step_state` preserves
+this together with read-key/sequence alignment, exact transcript and empty
+pending buffer through actual reception, authentication and drains.
+`ClientFlightStream.receive_workflow` consequently requires only the initial
+installed-state facts and cumulative reads that are prefixes of the fixed
+flight stream, not per-entry semantic messages or record/key alignment.
+It derives the same prefix and bounded completion receipt, retaining
+rejection and exhaustion. Connecting the fixed flight stream to the paired
+server's actual production and the joint probabilistic transport law remains.
+The Finished fuel/completion lemmas now use the receive profile already
+retained in the prefix receipt; they no longer require a redundant input
+profile over the remaining journal.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

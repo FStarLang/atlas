@@ -10,6 +10,8 @@ module CS = TLS13.Spec.StateMachine
 module DW = TLS13.Impl.Parser.DecoderWF
 module Flight = Atlas.KeySchedule.ClientFlight
 module Records = Atlas.KeySchedule.Records
+module History = Common.TCP.History
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -75,3 +77,16 @@ val flight_input (flight:Flight.server_flight) (msg:M.handshake_msg)
       (ensures Flight.input flight before
         (FStar.Seq.slice
           (B.append (Records.packet alg sequence traffic (W.serialize_handshake msg)) tail) 0 count))
+
+val complete_message_prefix (flight:Flight.server_flight) (msg:M.handshake_msg)
+  (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (bytes tail:B.bytes)
+  : Lemma
+      (requires Flight.message flight msg /\ not (W.record_prefix_incomplete bytes) /\
+        History.bytes_exact_prefix bytes
+          (B.append (Records.packet alg sequence traffic (W.serialize_handshake msg)) tail))
+      (ensures
+        (let packet = Records.packet alg sequence traffic (W.serialize_handshake msg) in
+         B.length packet <= B.length bytes /\
+         Seq.slice bytes 0 (B.length packet) == packet /\
+         DW.buffered_plaintext (Records.traffic_state epoch alg sequence traffic) bytes ==
+           Some (B.length packet, true, {M.content_type=T.Handshake; M.fragment=W.serialize_handshake msg})))

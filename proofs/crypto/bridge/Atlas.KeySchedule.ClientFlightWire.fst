@@ -164,3 +164,27 @@ let flight_input flight msg before epoch alg sequence traffic tail count =
   | M.CertificateVerify _ -> ()
   | M.Finished _ -> ()
   | _ -> false_elim ()
+
+let complete_message_prefix flight msg epoch alg sequence traffic bytes tail =
+  message_roundtrip flight msg;
+  message_bound flight msg;
+  let fragment = W.serialize_handshake msg in
+  let packet = Records.packet alg sequence traffic fragment in
+  let source = B.append packet tail in
+  Seq.lemma_eq_elim bytes (Seq.slice source 0 (B.length bytes));
+  decoded_prefix epoch alg sequence traffic fragment tail (B.length bytes);
+  if B.length bytes < B.length packet then (
+    Seq.lemma_eq_intro bytes (Seq.slice packet 0 (B.length bytes));
+    Seq.lemma_eq_elim bytes (Seq.slice packet 0 (B.length bytes));
+    packet_partial epoch alg sequence traffic fragment (B.length bytes);
+    assert False
+  ) else (
+    Seq.lemma_eq_intro (Seq.slice bytes 0 (B.length packet)) packet;
+    Seq.lemma_eq_elim (Seq.slice bytes 0 (B.length packet)) packet;
+    match msg with
+    | M.EncryptedExtensions _ -> ()
+    | M.Certificate _ -> ()
+    | M.CertificateVerify _ -> ()
+    | M.Finished _ -> ()
+    | _ -> false_elim ()
+  )

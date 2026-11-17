@@ -48,16 +48,18 @@ let received (step:HT.step) : GTot B.bytes =
       (Ghost.reveal result.completed_drive_read_chunks)
   | _ -> step.before.cs_wire_log.raw_received
 
-let network_from_stream (flight:Flight.server_flight) (msg:M.handshake_msg) (step:HT.step)
-  (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (tail:B.bytes)
+let input_prefix (step:HT.step) (source:B.bytes)
   : Lemma
       (requires HT.valid step /\ HT.Network? step.action /\ F.receiving_control step.before /\
-        Flight.message flight msg /\
-        step.before.cs_model.model_record.record_read == Records.traffic_state epoch alg sequence traffic /\
         History.bytes_exact_prefix (received step)
-          (B.append step.before.cs_wire_log.raw_received
-            (B.append (Records.packet alg sequence traffic (W.serialize_handshake msg)) tail)))
-      (ensures Flight.flight_network flight step)
+          (B.append step.before.cs_wire_log.raw_received source))
+      (ensures (match step.action with
+        | HT.Network _ _ _ _ result ->
+          (match result.completed_drive_outcome with
+           | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+             History.bytes_exact_prefix (BN.result_input input) source
+           | _ -> True)
+        | _ -> False))
   =
   match step.action with
   | HT.Network _ _ _ _ result ->
@@ -73,8 +75,29 @@ let network_from_stream (flight:Flight.server_flight) (msg:M.handshake_msg) (ste
      | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
        let bytes = BN.result_input input in
        Seq.lemma_eq_elim bytes (BS.received_after pending chunks);
-       let source = B.append (Records.packet alg sequence traffic (W.serialize_handshake msg)) tail in
-       prefix_cancel step.before.cs_wire_log.raw_received bytes source;
+       prefix_cancel step.before.cs_wire_log.raw_received bytes source
+     | BS.DriveExhausted -> ()
+     | _ -> false_elim ())
+  | _ -> false_elim ()
+
+let network_from_stream (flight:Flight.server_flight) (msg:M.handshake_msg) (step:HT.step)
+  (epoch:R.epoch) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (tail:B.bytes)
+  : Lemma
+      (requires HT.valid step /\ HT.Network? step.action /\ F.receiving_control step.before /\
+        Flight.message flight msg /\
+        step.before.cs_model.model_record.record_read == Records.traffic_state epoch alg sequence traffic /\
+        History.bytes_exact_prefix (received step)
+          (B.append step.before.cs_wire_log.raw_received
+            (B.append (Records.packet alg sequence traffic (W.serialize_handshake msg)) tail)))
+      (ensures Flight.flight_network flight step)
+  =
+  let source = B.append (Records.packet alg sequence traffic (W.serialize_handshake msg)) tail in
+  input_prefix step source;
+  match step.action with
+  | HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+       let bytes = BN.result_input input in
        Seq.lemma_eq_elim bytes (Seq.slice source 0 (B.length bytes));
        Wire.flight_input flight msg step.before epoch alg sequence traffic tail (B.length bytes)
      | BS.DriveExhausted -> ()
