@@ -97,6 +97,7 @@ fn dispatch_network_event
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                execution_result 'st0 st1 resp content_type 'fragment_bytes 'raw_bytes /\
                 CT.legal_network_response
                   'st0
                   st1

@@ -33,51 +33,17 @@ let connection_released (c:client) (st:CS.connection_state) : slprop =
 
 let protected_drain_ready
   (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat) : prop =
-  let model = st.CS.cs_model in
-  let hs = model.CS.model_handshake in
-  model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-  FStar.UInt64.fits (model.CS.model_record.CS.record_read.R.seq + 1) /\
-  CS.legal_event model (CS.ConnNetworkEvent {
-    TLS13.ConnectionLog.message_direction = TLS13.ConnectionLog.Received;
-    TLS13.ConnectionLog.message_value = M.TlsHandshake msg;
-  }) /\
-  (match msg with
-   | M.Certificate cert ->
-     model.CS.model_control == CS.ControlHandshaking CS.HsEncryptedExtensionsReceived /\
-     hs.CS.hs_certificate == None /\
-     hs.CS.hs_buffers.CS.hb_certificate_leaf_der == None /\
-     Sem.certificate_entries cert <> [] /\
-     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
-   | M.CertificateVerify _ ->
-     model.CS.model_control == CS.ControlHandshaking CS.HsCertificateValidated /\
-     hs.CS.hs_certificate_verify == None /\
-     hs.CS.hs_buffers.CS.hb_certificate_verify_input == None /\
-     Some? hs.CS.hs_validated_peer /\
-     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
-   | M.Finished _ ->
-     model.CS.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified /\
-     hs.CS.hs_server_finished == None /\
-     Some? hs.CS.hs_keys.CS.ks_server_handshake_traffic /\
-     Some? hs.CS.hs_keys.CS.ks_master_secret /\
-     B.length hs.CS.hs_transcript + 36 <= Bounds.max_transcript_len
-   | _ -> False)
+  match msg with
+  | M.Certificate _ | M.CertificateVerify _ | M.Finished _ ->
+    TLS13.Impl.Handle.Handshake.protected_receive_ready st msg consumed
+  | _ -> False
 
 let protected_head_ready
   (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat) : prop =
   CS.protected_handshake_buffer_empty st.CS.cs_model /\
   (match msg with
-   | M.EncryptedExtensions _ ->
-     st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-     st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
-     st.CS.cs_model.CS.model_handshake.CS.hs_encrypted_extensions == None /\
-     Some? st.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_handshake_traffic /\
-     FStar.UInt64.fits (st.CS.cs_model.CS.model_record.CS.record_read.R.seq + 1) /\
-     B.length st.CS.cs_model.CS.model_handshake.CS.hs_transcript + consumed <= Bounds.max_transcript_len /\
-     CS.legal_event st.CS.cs_model (CS.ConnNetworkEvent {
-       TLS13.ConnectionLog.message_direction = TLS13.ConnectionLog.Received;
-       TLS13.ConnectionLog.message_value = M.TlsHandshake msg;
-     })
-   | M.Certificate _ | M.CertificateVerify _ -> protected_drain_ready st msg consumed
+   | M.EncryptedExtensions _ | M.Certificate _ | M.CertificateVerify _ ->
+     TLS13.Impl.Handle.Handshake.protected_receive_ready st msg consumed
    | _ -> False)
 
 let head_step (fragment:B.bytes) (msg:M.handshake_msg) (consumed:nat)
@@ -124,11 +90,35 @@ let coalesced_protected_response
   CT.protected_handshake_step_correct st0 st1 response.CT.response step
     (CT.network_consumed_prefix input response.CT.consumed_len) network app
 
+let direct_execution
+  (before after:CS.connection_state) (result:CT.client_buffer_response) (input:B.bytes) : prop =
+  let response = result.CT.response in
+  match TLS13.Impl.Parser.DecoderWF.buffered_plaintext
+    before.CS.cs_model.CS.model_record.CS.record_read input with
+  | None ->
+    result.CT.consumed_len == 0sz /\
+    response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
+    (if WS.record_prefix_incomplete input then
+       response.CT.status == CT.NeedMoreInput /\ after == before
+     else response.CT.status == CT.DecodeError /\
+       after == TLS13.Impl.ConnectionState.Model.local_fail_state before
+         TLS13.Impl.ConnectionState.Model.tls_decode_error)
+  | Some (count, _, pt) ->
+    (if count <= B.length input then
+       TLS13.Impl.Handle.Dispatch.message_execution before after response
+         (WS.parse_tls_message pt.M.content_type pt.M.fragment) (B.length pt.M.fragment)
+         (Seq.slice input 0 count)
+     else False) /\
+    SZ.v result.CT.consumed_len ==
+      (if response.CT.status = CT.DecodeError || response.CT.status = CT.IllegalTransition
+       then 0 else count)
+
 let coalesced_execution
   (st0 st1:CS.connection_state) (response:CT.client_buffer_response)
   (input old_network network old_app app:B.bytes) : prop =
   let direct = CT.network_bytes_end_to_end_correct
-    st0 st1 response input old_network network old_app app in
+    st0 st1 response input old_network network old_app app /\
+    direct_execution st0 st1 response input in
   match TLS13.Impl.Parser.DecoderWF.buffered_plaintext
     st0.CS.cs_model.CS.model_record.CS.record_read input with
   | Some (count, true, pt) ->

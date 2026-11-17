@@ -14,6 +14,71 @@ module M = TLS13.Messages
 module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module WS = TLS13.Wire.Spec
+module CM = TLS13.Impl.ConnectionState.Model
+module Bounds = TLS13.Impl.ConnectionState.Bounds
+module DW = TLS13.Impl.Parser.DecoderWF
+module Sem = TLS13.Wire.Semantics
+module R = TLS13.Record.Spec
+
+let protected_receive_ready
+  (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat) : prop =
+  let model = st.CS.cs_model in
+  let hs = model.CS.model_handshake in
+  model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  FStar.UInt64.fits (model.CS.model_record.CS.record_read.R.seq + 1) /\
+  CS.legal_event model (CS.ConnNetworkEvent {
+    TLS13.ConnectionLog.message_direction = TLS13.ConnectionLog.Received;
+    TLS13.ConnectionLog.message_value = M.TlsHandshake msg;
+  }) /\
+  (match msg with
+   | M.EncryptedExtensions _ ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
+     hs.CS.hs_encrypted_extensions == None /\
+     Some? hs.CS.hs_keys.CS.ks_server_handshake_traffic /\
+     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
+   | M.Certificate cert ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsEncryptedExtensionsReceived /\
+     hs.CS.hs_certificate == None /\
+     hs.CS.hs_buffers.CS.hb_certificate_leaf_der == None /\
+     Sem.certificate_entries cert <> [] /\
+     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
+   | M.CertificateVerify _ ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsCertificateValidated /\
+     hs.CS.hs_certificate_verify == None /\
+     hs.CS.hs_buffers.CS.hb_certificate_verify_input == None /\
+     Some? hs.CS.hs_validated_peer /\
+     B.length hs.CS.hs_transcript + consumed <= Bounds.max_transcript_len
+   | M.Finished _ ->
+     model.CS.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified /\
+     hs.CS.hs_server_finished == None /\
+     Some? hs.CS.hs_keys.CS.ks_server_handshake_traffic /\
+     Some? hs.CS.hs_keys.CS.ks_master_secret /\
+     B.length hs.CS.hs_transcript + 36 <= Bounds.max_transcript_len
+   | _ -> False)
+
+let protected_receive_result
+  (before after:CS.connection_state) (response:CT.client_response)
+  (msg:M.handshake_msg) (consumed:nat) (raw:B.bytes) : prop =
+  let result (expected:CS.connection_state) =
+    response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
+    (response.CT.status == CT.StepOk <==> protected_receive_ready before msg consumed) /\
+    (if response.CT.status = CT.StepOk then after == expected
+     else response.CT.status == CT.IllegalTransition /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error) in
+  match msg with
+  | M.EncryptedExtensions ee -> result (CM.received_encrypted_extensions_state before ee raw)
+  | M.Certificate cert -> result (CM.received_certificate_state before cert raw)
+  | M.CertificateVerify cv -> result (CM.received_certificate_verify_state before cv raw)
+  | M.Finished fin -> result (CM.received_server_finished_state before fin raw)
+  | _ -> True
+
+let protected_fragment_result
+  (before after:CS.connection_state) (response:CT.client_response)
+  (content_type:U8.t) (fragment raw:B.bytes) : prop =
+  match WS.parse_tls_message (DW.fragment_type content_type) fragment with
+  | Some (M.TlsHandshake msg) ->
+    protected_receive_result before after response msg (B.length fragment) raw
+  | _ -> True
 
 fn handle_handshake_message
   (c:CR.connection_state)
@@ -65,6 +130,7 @@ fn handle_handshake_message
           pts_to app_out 'old_app_out **
           pure (B.length 'old_network_out == SZ.v network_out_len /\
                B.length 'old_app_out == SZ.v app_out_len /\
+               protected_fragment_result 'st0 st1 resp content_type 'fragment_bytes 'raw_bytes /\
                CT.legal_network_response
                  'st0
                  st1

@@ -14,6 +14,28 @@ module SZ = FStar.SizeT
 module T = TLS13.Types
 module U8 = FStar.UInt8
 module WS = TLS13.Wire.Spec
+module CS = TLS13.Spec.StateMachine
+module CM = TLS13.Impl.ConnectionState.Model
+module DW = TLS13.Impl.Parser.DecoderWF
+module HHandshake = TLS13.Impl.Handle.Handshake
+
+let message_execution
+  (before after:CS.connection_state) (response:CT.client_response)
+  (parsed:option M.tls_message) (fragment_len:nat) (raw:B.bytes) : prop =
+  match parsed with
+  | None ->
+    response.CT.status == CT.DecodeError /\
+    response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
+    after == CM.local_fail_state before CM.tls_decode_error
+  | Some (M.TlsHandshake msg) ->
+    HHandshake.protected_receive_result before after response msg fragment_len raw
+  | Some _ -> True
+
+let execution_result
+  (before after:CS.connection_state) (response:CT.client_response)
+  (content_type:U8.t) (fragment raw:B.bytes) : prop =
+  message_execution before after response
+    (WS.parse_tls_message (DW.fragment_type content_type) fragment) (B.length fragment) raw
 
 (**
   TCB boundary for the extraction-facing parsed-message dispatcher.
@@ -78,6 +100,7 @@ fn dispatch_network_event
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                execution_result 'st0 st1 resp content_type 'fragment_bytes 'raw_bytes /\
                 CT.legal_network_response
                   'st0
                   st1

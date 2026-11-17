@@ -24,6 +24,7 @@ module U8 = FStar.UInt8
 module WS = TLS13.Wire.Spec
 module Sem = TLS13.Wire.Semantics
 module H = TLS13.Handshake.Spec
+module DW = TLS13.Impl.Parser.DecoderWF
 
 inline_for_extraction
 let tls_handshake_message_tag (l:L.tls_message) : FStar.UInt64.t =
@@ -182,6 +183,7 @@ fn handle_handshake_message
           pts_to app_out 'old_app_out **
           pure (B.length 'old_network_out == SZ.v network_out_len /\
                 B.length 'old_app_out == SZ.v app_out_len /\
+                protected_fragment_result 'st0 st1 resp content_type 'fragment_bytes 'raw_bytes /\
                 CT.legal_network_response
                   'st0
                   st1
@@ -326,6 +328,9 @@ fn handle_handshake_message
             (Ghost.reveal 'fragment_bytes)
             (L.LTlsHandshake (L.LServerHello lsh))
             (M.TlsHandshake (M.ServerHello sh))));
+          DW.lemma_message_allowed_exact true true T.Application_data
+            content_type 'fragment_bytes (L.LTlsHandshake (L.LServerHello lsh))
+            (M.TlsHandshake (M.ServerHello sh));
           assert (pure (CT.wire_parse_success
             content_type
             (Ghost.reveal 'fragment_bytes)
@@ -459,6 +464,9 @@ fn handle_handshake_message
             (Ghost.reveal 'fragment_bytes)
             (L.LTlsHandshake (L.LEncryptedExtensions lee))
             (M.TlsHandshake (M.EncryptedExtensions ee))));
+          DW.lemma_message_allowed_exact true true T.Application_data
+            content_type 'fragment_bytes (L.LTlsHandshake (L.LEncryptedExtensions lee))
+            (M.TlsHandshake (M.EncryptedExtensions ee));
           assert (pure (CT.wire_parse_success
             content_type
             (Ghost.reveal 'fragment_bytes)
@@ -576,6 +584,9 @@ fn handle_handshake_message
             (Ghost.reveal 'fragment_bytes)
             (L.LTlsHandshake (L.LCertificate lcert))
             (M.TlsHandshake (M.Certificate cert))));
+          DW.lemma_message_allowed_exact true true T.Application_data
+            content_type 'fragment_bytes (L.LTlsHandshake (L.LCertificate lcert))
+            (M.TlsHandshake (M.Certificate cert));
           assert (pure (CT.wire_parse_success
             content_type
             (Ghost.reveal 'fragment_bytes)
@@ -693,6 +704,9 @@ fn handle_handshake_message
             (Ghost.reveal 'fragment_bytes)
             (L.LTlsHandshake (L.LCertificateVerify lcv))
             (M.TlsHandshake (M.CertificateVerify cv))));
+          DW.lemma_message_allowed_exact true true T.Application_data
+            content_type 'fragment_bytes (L.LTlsHandshake (L.LCertificateVerify lcv))
+            (M.TlsHandshake (M.CertificateVerify cv));
           assert (pure (CT.wire_parse_success
             content_type
             (Ghost.reveal 'fragment_bytes)
@@ -810,6 +824,9 @@ fn handle_handshake_message
             (Ghost.reveal 'fragment_bytes)
             (L.LTlsHandshake (L.LFinished lfin))
             (M.TlsHandshake (M.Finished fin))));
+          DW.lemma_message_allowed_exact true true T.Application_data
+            content_type 'fragment_bytes (L.LTlsHandshake (L.LFinished lfin))
+            (M.TlsHandshake (M.Finished fin));
           assert (pure (CT.wire_parse_success
             content_type
             (Ghost.reveal 'fragment_bytes)

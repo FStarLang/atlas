@@ -2082,8 +2082,8 @@ ghost fn forget_buffered_message_receipt
 // is a single `ConnNetworkEvent`: alerts, change-cipher-spec, application data,
 // post-handshake messages, and the two cleartext handshake messages covered by
 // the documented Phase 6 exception (`ServerHello`, `HelloRetryRequest`).
-// Protected handshake records do not come here; they enter the internal-event
-// pipeline in `process_coalesced_network_bytes`.
+// Complete protected handshake messages also take this path. Unparsed
+// protected plaintext first tries the coalesced head/buffering pipeline.
 fn process_network_bytes
   (c:client)
   (raw:array U8.t)
@@ -2108,6 +2108,7 @@ fn process_network_bytes
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                direct_execution 'st0 st1 buffer_resp 'raw_bytes /\
                 CT.network_bytes_end_to_end_correct
                   'st0
                   st1
@@ -2271,6 +2272,8 @@ fn process_network_bytes
       with raw_record_bytes fragment_bytes.
         assert (V.pts_to decoded_buffer.L.decoded_buffer_raw_record raw_record_bytes **
                 V.pts_to decoded_buffer.L.decoded_buffer_fragment fragment_bytes);
+      Seq.lemma_eq_elim raw_record_bytes
+        (Seq.slice 'raw_bytes 0 (SZ.v decoded_buffer.L.decoded_buffer_consumed_len));
       forget_buffered_message_receipt decoded_buffer.L.decoded_buffer_parsed
         decoded_buffer.L.decoded_buffer_content_type decoded_buffer.L.decoded_buffer_consumed_len
         #'st0 #'raw_bytes #fragment_bytes;
@@ -2519,6 +2522,7 @@ fn process_direct_record
           pts_to app_out app_out_bytes **
           pure (B.length network_out_bytes == SZ.v network_out_len /\
                 B.length app_out_bytes == SZ.v app_out_len /\
+                direct_execution 'st0 st1 buffer_resp 'raw_bytes /\
                 CT.network_bytes_end_to_end_correct
                   'st0 st1 buffer_resp (Ghost.reveal 'raw_bytes)
                   'old_network_out network_out_bytes

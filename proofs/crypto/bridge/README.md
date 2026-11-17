@@ -1390,9 +1390,18 @@ tries its parsed head, then buffering, then the direct fallback. Selected heads
 and buffering retain their precise steps, state transitions and consumed counts.
 `DrainReplay.network` carries this receipt for the same intermediate state as the
 subsequent drain, through the buffered adapter and actual Network journal entries.
-The direct branch retains its existing end-to-end relation; exact direct-message
-execution and composition of the full client receive controller remain separate
-work.
+The direct branch additionally retains `Client.direct_execution`: incomplete
+outer input stutters, rejected decoding fails exactly, and successful fragment
+decoding reaches the actual parsed-message dispatcher. Semantic parse rejection
+is a decode failure. EncryptedExtensions, Certificate, CertificateVerify and
+server Finished retain exact readiness, success/failure status and state.
+`Handle.Handshake.protected_receive_ready` is shared with the head and drain
+selectors, without erasing their different supported-message restrictions.
+Finished reception includes its MAC check and atomic application-read-key
+installation. Direct decode and transition errors report zero consumed bytes,
+even when outer framing succeeded; other results retain the decoded prefix
+length. Exact pre-ServerHello handling, other message kinds and composition of
+the full client receive controller remain separate work.
 `Client.next_local_action_exact` additionally characterizes the actual local
 selector, including its no-action result, payload tag and installation priority.
 Its `local_action_enabled` predicate includes the exact role, stored-material,
