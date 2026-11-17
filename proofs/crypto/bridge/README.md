@@ -1719,8 +1719,14 @@ refresh journal retains this result, including that selection refusal occurs
 before the sentinel comparison. `selected_draw` identifies the same 128-byte
 entropy event and proves an exhaustive, mutually exclusive classification
 into random failure, selection refusal, sentinel collision or Flight.
-These outcome predicates still need to be connected to the joint sampling
-law.
+`ServerHelloSampling.actual` identifies the recorded decision and draw with a
+total refresh controller, using the exact selection gate. Its conditional
+sampling refinement preserves all probability mass, including failed draws,
+selection refusal and sentinel collision; it does not condition on reaching
+Flight. `partitioned_expectation` splits a successful 128-byte draw into
+independent 32-byte random, 32-byte private seed and 64-byte remainder under
+the existing per-call randomness assumption. This is a law for one attempted
+refresh, not yet the joint adaptive transport and endpoint-execution law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
