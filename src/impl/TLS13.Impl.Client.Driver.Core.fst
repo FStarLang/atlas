@@ -1231,6 +1231,8 @@ fn process_ready_internal_local_action_once_indexed
            pure (B.length network_out_bytes == SZ.v network_out_len /\
                  B.length app_out_bytes == SZ.v app_out_len /\
                  SZ.v result.ready_local_written <= SZ.v result.ready_local_resp.CT.network_out_len /\
+                 C.next_local_action_exact 'st0 (SZ.v network_out_len)
+                   (SZ.v certificate_public_key_len) result.ready_local_action /\
                  C.next_local_action_sound
                    'st0
                    network_out_len
@@ -1614,6 +1616,8 @@ fn driver_handshake_step_indexed
            pure (B.length network_out_bytes == SZ.v network_out_len /\
                  B.length app_out_bytes == SZ.v app_out_len /\
                  SZ.v result.ready_local_written <= SZ.v result.ready_local_resp.CT.network_out_len /\
+                 C.next_local_action_exact 'st0 (SZ.v network_out_len)
+                   (SZ.v certificate_public_key_len) result.ready_local_action /\
                  C.next_local_action_sound
                    'st0
                    network_out_len
@@ -2025,6 +2029,19 @@ fn driver_progress_buffered_network_step
   result
 }
 
+#push-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+let normalize_certificate_capacity (st:CS.connection_state) (network_len certificate_len:nat)
+  (action:CT.next_local_action)
+  : Lemma
+      (requires certificate_len <= Bounds.max_public_key_len /\
+        C.next_local_action_exact st network_len certificate_len action)
+      (ensures C.next_local_action_exact st network_len 0 action)
+=
+  assert (forall kind.
+    C.local_action_enabled st network_len certificate_len kind <==>
+    C.local_action_enabled st network_len 0 kind)
+#pop-options
+
 fn top_driver_process_one_local_action_indexed
   (#log:GR.ref RT.trace)
   (d:top_driver)
@@ -2069,6 +2086,8 @@ fn top_driver_process_one_local_action_indexed
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
+           pure (C.next_local_action_exact 'st0 (B.length network_out_bytes) 0
+             result.ready_local_action) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -2113,6 +2132,8 @@ fn top_driver_process_one_local_action_indexed
             pts_to network_out network_out_bytes **
             pts_to app_out app_out_bytes);
   with step_history. assert (GR.pts_to log step_history);
+  normalize_certificate_capacity 'st0 (SZ.v network_out_len)
+    (SZ.v certificate_public_key_len) step.ready_local_action;
   assert (pure (B.length network_out_bytes == SZ.v network_out_len));
   assert (pure (B.length app_out_bytes == SZ.v app_out_len));
   assert (pure (st1.CS.cs_model.CS.model_config ==
@@ -2718,7 +2739,8 @@ ghost fn record_local_outputs
   requires ready_action_ownership_indexed d 'model received 'committed
     before after network result 'buffered 'pending_len **
     ready_action_observation d.top_driver_core.driver_tcp_history before network result **
-    pure (AT.functional before after result network application /\
+    pure (C.next_local_action_exact before (B.length network) 0 result.ready_local_action /\
+      AT.functional before after result network application /\
       AT.trace history before after result final_history)
   returns steps:Ghost.erased (list HT.step)
   ensures HTO.io_journal d received before after history final_history 'buffered 'pending_len 1
@@ -3076,6 +3098,9 @@ fn rec driver_handshake_indexed
               result.driver_workflow_status;
             result
           } else {
+            Workflow.local_stops (SZ.v fuel) st_local
+              {HT.before='st0; HT.after=st_local; HT.history='history; HT.final_history=local_history;
+               HT.action=HT.Local local network_out_local app_out_local};
             Workflow.finish d #'received #(Ghost.reveal prefix) #'st0 #st_local #'history #local_history
               1 (SZ.v fuel) (not (ready_write_complete local))
               DriverWorkflowStepFailed;
@@ -3093,6 +3118,9 @@ fn rec driver_handshake_indexed
           RTrace.weaken 1 (SZ.v fuel) false false 'history local_history;
           let still_ready = local.ready_local_action.CT.next_local_ready;
           if still_ready {
+            Workflow.local_stops (SZ.v fuel) st_local
+              {HT.before='st0; HT.after=st_local; HT.history='history; HT.final_history=local_history;
+               HT.action=HT.Local local network_out_local app_out_local};
             Workflow.finish d #'received #(Ghost.reveal prefix) #'st0 #st_local #'history #local_history
               1 (SZ.v fuel) (not (ready_write_complete local))
               DriverWorkflowStepFailed;

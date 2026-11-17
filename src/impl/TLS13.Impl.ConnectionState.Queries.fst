@@ -1393,7 +1393,7 @@ fn can_send_client_hello_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsStarted /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -1433,6 +1433,7 @@ fn can_send_client_hello_runtime
   assert (Box.pts_to c.handshake.messages.client_hello_present ch_present);
   assert (pure (has_start == start_present));
   assert (pure (has_client_hello == ch_present));
+  handshake_start_presence c.handshake.start start_present;
   assert (pure (B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript == SZ.v transcript_len));
 
   assert (pure (SZ.v max_transcript_len_sz == max_transcript_len /\
@@ -3584,7 +3585,7 @@ fn can_install_handshake_traffic_keys
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerHelloReceived /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -3663,7 +3664,7 @@ fn can_install_application_traffic_keys
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerFinishedVerified /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -4996,7 +4997,7 @@ fn can_validate_certificate
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsCertificateReceived /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -5299,7 +5300,7 @@ fn can_verify_certificate_signature
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -5743,7 +5744,7 @@ fn can_verify_server_finished
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerFinishedReceived /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -6756,7 +6757,7 @@ fn can_send_client_finished_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsServerFinishedVerified /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
@@ -7311,7 +7312,7 @@ fn can_send_key_update_runtime_gen
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control == CS.ControlApplicationData /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             (need_pending ==> st0.CS.cs_model.CS.model_application.CS.app_key_update_response_pending) /\
@@ -7519,7 +7520,7 @@ fn can_send_key_update_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control == CS.ControlApplicationData /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
             st0.CS.cs_model.CS.model_application.CS.app_key_update_response_pending /\

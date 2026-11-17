@@ -2746,7 +2746,7 @@ let can_send_key_update_sizes
   : Pure bool
       (requires True)
       (ensures fun ok ->
-        ok ==> 27 <= SZ.v network_out_len)
+        ok <==> 27 <= SZ.v network_out_len)
 =
   let out_room = sizet_lte_plain 27sz network_out_len in
   lemma_sizet_lte_plain 27sz network_out_len;

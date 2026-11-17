@@ -4,6 +4,7 @@ module B = TLS13.Bytes
 module CS = TLS13.Spec.StateMachine
 module CL = TLS13.ConnectionLog
 module CT = TLS13.Impl.Client.Types
+module C = TLS13.Impl.Client
 module DS = TLS13.Impl.Client.Driver.State
 module AT = TLS13.Impl.Client.ActionTrace
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
@@ -31,6 +32,7 @@ noeq type step = {
 let valid (s:step) : prop =
   match s.action with
   | Local result network application ->
+    C.next_local_action_exact s.before (B.length network) 0 result.DS.ready_local_action /\
     AT.functional s.before s.after result network application /\
     AT.trace s.history s.before s.after result s.final_history
   | Drained ->

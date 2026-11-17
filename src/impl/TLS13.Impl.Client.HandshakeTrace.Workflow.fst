@@ -75,6 +75,18 @@ let rec replay_status (fuel:nat) (after:CS.connection_state) (steps:list HT.step
          | [] -> None)
     | _ -> None
 
+let local_stops (fuel:pos) (after:CS.connection_state) (local:HT.step)
+  : Lemma
+      (requires entry_active local.before /\
+        (match local.action with
+         | HT.Local result _ _ ->
+           if result.ready_local_processed then
+             result.ready_local_resp.status <> CT.StepOk \/ not (HT.write_complete local.action)
+           else result.ready_local_action.next_local_ready
+         | _ -> False))
+      (ensures replay_status fuel after [local] == Some DS.DriverWorkflowStepFailed)
+= ()
+
 let local_continues (fuel:pos) (after:CS.connection_state) (local drained:HT.step)
   : Lemma
       (requires entry_active local.before /\ HT.Drained? drained.action /\

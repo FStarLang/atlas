@@ -74,6 +74,78 @@ let pending_step (st:CS.connection_state) (msg:M.handshake_msg) (consumed:nat)
     CS.protected_handshake_buffering = false;
   }
 
+let local_action_enabled (st:CS.connection_state) (network_len certificate_len:nat)
+  (kind:CT.local_event_kind) : prop =
+  let model = st.CS.cs_model in
+  let hs = model.CS.model_handshake in
+  let keys = hs.CS.hs_keys in
+  let client = model.CS.model_config.CS.config_role == CS.ClientEndpoint in
+  match kind with
+  | CT.LocalStartHandshake ->
+    client /\ model.CS.model_control == CS.ControlNew /\ hs.CS.hs_start == None
+  | CT.LocalSendClientHello ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsStarted /\
+    Some? hs.CS.hs_start /\ hs.CS.hs_client_hello == None /\
+    B.length hs.CS.hs_transcript <= Bounds.max_transcript_len - Bounds.max_client_hello_len /\
+    1766 <= network_len
+  | CT.LocalDeriveSharedSecret ->
+    model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
+    not (Some? keys.CS.ks_handshake_secret)
+  | CT.LocalInstallClientHandshakeTrafficKeys ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
+    Some? keys.CS.ks_handshake_secret /\ not (Some? keys.CS.ks_client_handshake_traffic)
+  | CT.LocalInstallServerHandshakeTrafficKeys ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
+    Some? keys.CS.ks_handshake_secret /\ Some? keys.CS.ks_client_handshake_traffic /\
+    not (Some? keys.CS.ks_server_handshake_traffic)
+  | CT.LocalValidateCertificate ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsCertificateReceived /\
+    hs.CS.hs_validated_peer == None /\ Some? hs.CS.hs_certificate /\
+    Some? hs.CS.hs_buffers.CS.hb_certificate_leaf_der /\ certificate_len <= Bounds.max_public_key_len
+  | CT.LocalVerifyCertificateSignature ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
+    Some? hs.CS.hs_validated_peer /\ Some? hs.CS.hs_certificate_verify /\
+    Some? hs.CS.hs_buffers.CS.hb_certificate_verify_input /\
+    hs.CS.hs_certificate_verify_verified == false
+  | CT.LocalVerifyFinished ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedReceived /\
+    Some? hs.CS.hs_server_finished /\ Some? keys.CS.ks_server_handshake_traffic /\
+    hs.CS.hs_server_finished_verified == false /\
+    B.length hs.CS.hs_transcript + 36 <= Bounds.max_transcript_len
+  | CT.LocalInstallClientApplicationTrafficKeys ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+    Some? keys.CS.ks_master_secret /\ not (Some? keys.CS.ks_client_application_traffic)
+  | CT.LocalInstallServerApplicationTrafficKeys ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+    Some? keys.CS.ks_master_secret /\ Some? keys.CS.ks_client_application_traffic /\
+    not (Some? keys.CS.ks_server_application_traffic)
+  | CT.LocalSendClientFinished ->
+    client /\ model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+    CS.protected_handshake_buffer_empty model /\ hs.CS.hs_client_finished == None /\
+    Some? keys.CS.ks_client_handshake_traffic /\ Some? keys.CS.ks_client_application_traffic /\
+    Some? keys.CS.ks_server_application_traffic /\
+    Some? model.CS.model_record.CS.record_write.R.key /\
+    Some? model.CS.model_record.CS.record_write.R.static_iv /\
+    FStar.UInt64.fits (model.CS.model_record.CS.record_write.R.seq + 1) /\
+    B.length hs.CS.hs_transcript + 36 <= Bounds.max_transcript_len /\ 58 <= network_len
+  | CT.LocalSendKeyUpdate ->
+    client /\ model.CS.model_control == CS.ControlApplicationData /\
+    model.CS.model_application.CS.app_key_update_response_pending /\
+    Some? keys.CS.ks_client_application_traffic /\
+    FStar.UInt64.fits (model.CS.model_record.CS.record_write.R.seq + 1) /\ 27 <= network_len
+  | _ -> False
+
+let next_local_action_exact (st:CS.connection_state) (network_len certificate_len:nat)
+  (action:CT.next_local_action) : prop =
+  (action.CT.next_local_ready <==>
+    local_action_enabled st network_len certificate_len action.CT.next_local_kind) /\
+  (forall kind. local_action_enabled st network_len certificate_len kind ==>
+    action.CT.next_local_ready /\ action.CT.next_local_kind == kind) /\
+  (not action.CT.next_local_ready ==> action.CT.next_local_kind == CT.LocalFail) /\
+  action.CT.next_local_payload ==
+    (if action.CT.next_local_ready && CT.LocalValidateCertificate? action.CT.next_local_kind
+     then CT.LocalPayloadCertificatePublicKey else CT.LocalPayloadNone)
+
 noextract
 let next_local_action_internal_input_ready
   (st:CS.connection_state)
@@ -327,7 +399,9 @@ fn next_local_action
             network_out_len
             certificate_public_key_len
             server_finished_payload_len
-            action)
+            action /\
+            next_local_action_exact 'st0 (SZ.v network_out_len)
+              (SZ.v certificate_public_key_len) action)
 
 fn copy_certificate_leaf_der
   (c:client)

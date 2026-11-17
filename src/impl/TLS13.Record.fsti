@@ -59,7 +59,7 @@ fn has_seal_keys (st: record_state)
   requires is_record_state st 's
   returns ok: bool
   ensures is_record_state st 's **
-          pure (ok ==> (match 's.R.key, 's.R.static_iv with
+          pure (ok <==> (match 's.R.key, 's.R.static_iv with
                         | Some _, Some _ -> True
                         | _, _ -> False))
 

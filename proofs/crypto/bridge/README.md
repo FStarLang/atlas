@@ -1369,6 +1369,18 @@ conclusive reads, tying the exact drain to the same intermediate coalesced-head
 transition. An incomplete outer record still returns without draining, and
 read-fuel exhaustion still suppresses processing altogether. Exact head-message
 dispatch and the public client receive controller remain separate work.
+`Client.next_local_action_exact` additionally characterizes the actual local
+selector, including its no-action result, payload tag and installation priority.
+Its `local_action_enabled` predicate includes the exact role, stored-material,
+transcript, sequence and output-capacity gates; sending client Finished also
+requires an empty protected buffer and installed write-record key/IV.
+The existing role-free shared-secret derivation test is preserved, as is the
+fixed 36-byte readiness check for legacy Finished verification. These are
+selection facts, not claims that certificate validation or a selected action
+succeeds. The indexed Core path preserves them into actual local journal
+entries. Since that path bounds the certificate-output capacity, the journal
+normalizes that selector argument to zero without changing availability; it
+retains the actual network-output capacity.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including
