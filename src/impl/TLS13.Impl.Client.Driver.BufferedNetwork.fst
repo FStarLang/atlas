@@ -1234,6 +1234,7 @@ fn process_local_event_indexed
         (B.append 'st0.CS.cs_wire_log.CL.raw_sent
           (CPI.output_prefix network_out_bytes result.DS.local_write_written)) **
       HLocal.traced_local_event log 'history 'st0 st1 kind result.local_write_resp **
+      pure (HLocal.local_execution_result 'st0 st1 kind result.local_write_resp (SZ.v network_out_len)) **
       pts_to payload 'payload_bytes **
       pts_to network_out network_out_bytes **
       pts_to app_out app_out_bytes **

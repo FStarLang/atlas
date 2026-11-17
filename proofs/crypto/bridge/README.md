@@ -1407,8 +1407,16 @@ actual drain and exact zero-fuel exhaustion. It preserves the already-installed
 server application read keys and the entire current record layer: preparing
 client application traffic material does **not** activate application write
 keys, because client Finished must still use the handshake write keys. The
-public client receive controller and subsequent Finished-send activation remain
-separate work.
+public client receive controller remains separate work.
+`ClientFinished` retains exact execution of selected client Finished, including
+the output-capacity gate, the 58-byte record, the actual bounded physical write,
+and activation of the prepared application write keys at sequence zero. These
+are separate events: the TLS state advances even if the subsequent transport
+write is partial, and the workflow then fails without claiming delivery. A
+complete write is followed by a state-preserving drain and no further journal
+entries. The actual fuel priority is retained: one remaining outer iteration
+reports exhaustion even though the TLS state is application-ready; two or more
+report successful completion.
 The underlying prefix parsers now retain negative results as well as parsed
 messages. `Wire.Spec.lemma_parse_handshake_validated_prefix` connects the
 generated validator's exact consumed prefix to message parsing, including

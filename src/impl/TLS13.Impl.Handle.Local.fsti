@@ -13,6 +13,7 @@ module SZ = FStar.SizeT
 module U8 = FStar.UInt8
 module CM = TLS13.Impl.ConnectionState.Model
 module CLH = TLS13.Impl.ConnectionState.LocalHandshake
+module CLS = TLS13.Impl.ConnectionState.LocalSend
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module L = FStar.List.Tot
@@ -74,6 +75,22 @@ let installation_response
     installation_result before after CS.TrafficApplication CS.TrafficRead resp
   | _ -> True
 
+let local_execution_result
+  (before after:CS.connection_state) (kind:CT.local_event_kind)
+  (resp:CT.client_response) (network_len:nat) : prop =
+  if kind = CT.LocalSendClientFinished then
+    (resp.CT.status == CT.StepOk <==> CLS.client_finished_ready before network_len) /\
+    resp.CT.app_out_len == 0sz /\
+    (if resp.CT.status == CT.StepOk then
+       resp.CT.network_out_len == 58sz /\
+       exists fin raw_sent.
+         after == CM.sent_client_finished_state before fin raw_sent /\
+         CM.can_send_client_finished before fin raw_sent
+     else
+       resp.CT.status == CT.IllegalTransition /\ resp.CT.network_out_len == 0sz /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  else True
+
 let local_event_trace
   (history:RT.trace)
   (before after:CS.connection_state)
@@ -118,6 +135,7 @@ fn handle_local_event_traced
   ensures exists* st1 network_out_bytes app_out_bytes.
           CR.connection_exactly c st1 **
           traced_local_event log 'history 'st0 st1 kind resp **
+          pure (local_execution_result 'st0 st1 kind resp (SZ.v network_out_len)) **
           pts_to payload 'payload_bytes **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **

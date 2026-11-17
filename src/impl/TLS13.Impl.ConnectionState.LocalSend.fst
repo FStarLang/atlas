@@ -483,7 +483,8 @@ fn try_send_client_finished
            ArrPts.pts_to network_out 'old_network_out **
            pure (B.length 'old_network_out == SZ.v network_out_len)
   returns ok: bool
-  ensures (if ok then
+  ensures pure (ok <==> client_finished_ready st0 (SZ.v network_out_len)) **
+          (if ok then
             exists* fin raw_sent network_out_bytes.
               connection_exactly c (sent_client_finished_state st0 fin raw_sent) **
               ArrPts.pts_to network_out network_out_bytes **

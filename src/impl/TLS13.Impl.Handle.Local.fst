@@ -225,6 +225,7 @@ fn handle_local_event_traced_core
   returns resp: CT.client_response
   ensures exists* st1 network_out_bytes app_out_bytes.
           CR.connection_exactly c st1 **
+          pure (local_execution_result 'st0 st1 kind resp (SZ.v network_out_len)) **
           (exists* final_history.
              GR.pts_to log final_history **
              pure (local_event_trace 'history 'st0 st1 kind resp final_history)) **
@@ -1820,6 +1821,7 @@ fn handle_local_event_traced
   ensures exists* st1 network_out_bytes app_out_bytes.
           CR.connection_exactly c st1 **
           traced_local_event log 'history 'st0 st1 kind resp **
+          pure (local_execution_result 'st0 st1 kind resp (SZ.v network_out_len)) **
           pts_to payload 'payload_bytes **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **

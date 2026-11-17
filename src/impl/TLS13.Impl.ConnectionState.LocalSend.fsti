@@ -109,6 +109,22 @@ fn mark_sent_client_finished
           ArrPts.pts_to handshake_bytes 'handshake_storage **
           ArrPts.pts_to network_out 'network_out_bytes
 
+let client_finished_ready (st:CS.connection_state) (network_len:nat) : prop =
+  st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  CS.protected_handshake_buffer_empty st.CS.cs_model /\
+  st.CS.cs_model.CS.model_handshake.CS.hs_client_finished == None /\
+  Some? st.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_handshake_traffic /\
+  Some? st.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_client_application_traffic /\
+  Some? st.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_application_traffic /\
+  (match st.CS.cs_model.CS.model_record.CS.record_write.R.key,
+         st.CS.cs_model.CS.model_record.CS.record_write.R.static_iv with
+   | Some _, Some _ -> True
+   | _, _ -> False) /\
+  U64.fits (st.CS.cs_model.CS.model_record.CS.record_write.R.seq + 1) /\
+  B.length st.CS.cs_model.CS.model_handshake.CS.hs_transcript + 36 <= max_transcript_len /\
+  58 <= network_len
+
 fn try_send_client_finished
   (c:connection_state)
   (network_out:array U8.t)
@@ -118,7 +134,8 @@ fn try_send_client_finished
            ArrPts.pts_to network_out 'old_network_out **
            pure (B.length 'old_network_out == SZ.v network_out_len)
   returns ok: bool
-  ensures (if ok then
+  ensures pure (ok <==> client_finished_ready st0 (SZ.v network_out_len)) **
+          (if ok then
             exists* fin raw_sent network_out_bytes.
               connection_exactly c (sent_client_finished_state st0 fin raw_sent) **
               ArrPts.pts_to network_out network_out_bytes **

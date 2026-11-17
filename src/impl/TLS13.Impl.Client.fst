@@ -3144,6 +3144,7 @@ fn process_local_event_traced
   ensures exists* st1 network_out_bytes app_out_bytes.
           CR.connection_exactly c st1 **
           HLocal.traced_local_event log 'history 'st0 st1 kind resp **
+          pure (HLocal.local_execution_result 'st0 st1 kind resp (SZ.v network_out_len)) **
           pts_to payload 'payload_bytes **
           pts_to network_out network_out_bytes **
           pts_to app_out app_out_bytes **
