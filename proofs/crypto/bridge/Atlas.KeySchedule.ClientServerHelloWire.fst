@@ -95,6 +95,12 @@ let input (hello:SH.serverHello{profile hello}) (before:CS.connection_state) (by
   Seq.lemma_eq_elim bytes (Seq.slice (B.append (packet hello) tail) 0 (B.length bytes));
   decoded_prefix hello before.cs_model.model_record.record_read tail (B.length bytes)
 
+let complete_message_prefix hello state bytes tail =
+  Seq.lemma_eq_elim bytes (Seq.slice (B.append (packet hello) tail) 0 (B.length bytes));
+  decoded_prefix hello state tail (B.length bytes);
+  if B.length bytes < B.length (packet hello) then assert False
+  else Seq.lemma_eq_intro (Seq.slice bytes 0 (B.length (packet hello))) (packet hello)
+
 let network_from_stream (hello:SH.serverHello{profile hello}) (step:HT.step) (tail:B.bytes)
   : Lemma
       (requires HT.valid step /\ HT.Network? step.action /\

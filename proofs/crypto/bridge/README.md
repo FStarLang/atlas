@@ -1668,6 +1668,17 @@ read-prefix argument as protected-flight reception. The peer's full emitted
 stream still needs to be derived from the public pre-ServerHello controller;
 these lemmas do not yet identify that whole workflow or a joint probability
 law.
+`ClientServerHelloPrefix.extract` identifies the actual first workflow round
+after ClientHello: the local selector is unavailable and state-preserving,
+then the buffered Network action either exhausts its read budget, accepts the
+exact ServerHello record, or rejects its readiness gate. A complete valid
+record cannot produce a decoder failure in this causal stream profile.
+Reception consumes one outer iteration, preserves entropy, and exposes the
+same-journal suffix with fuel reduced by one. Zero outer fuel and read
+exhaustion leave the TLS state unchanged; gate rejection retains the precise
+unexpected-message failed state. `installations` composes accepted reception
+with shared-secret derivation and the two handshake-key installations, without
+assuming derivation or transport success.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

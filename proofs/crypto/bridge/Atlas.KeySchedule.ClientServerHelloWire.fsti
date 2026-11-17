@@ -39,6 +39,17 @@ val input (hello:SH.serverHello{profile hello}) (before:CS.connection_state) (by
       (requires History.bytes_exact_prefix bytes (B.append (packet hello) tail))
       (ensures Receive.input hello before bytes)
 
+val complete_message_prefix (hello:SH.serverHello{profile hello}) (state:R.direction_state)
+  (bytes tail:B.bytes)
+  : Lemma
+      (requires not (W.record_prefix_incomplete bytes) /\
+        History.bytes_exact_prefix bytes (B.append (packet hello) tail))
+      (ensures B.length (packet hello) <= B.length bytes /\
+        Seq.slice bytes 0 (B.length (packet hello)) == packet hello /\
+        DW.buffered_plaintext state bytes ==
+          Some (B.length (packet hello), false,
+            {M.content_type=T.Handshake; M.fragment=W.serialize_handshake (M.ServerHello hello)}))
+
 val network_from_stream (hello:SH.serverHello{profile hello}) (step:HT.step) (tail:B.bytes)
   : Lemma
       (requires HT.valid step /\ HT.Network? step.action /\
