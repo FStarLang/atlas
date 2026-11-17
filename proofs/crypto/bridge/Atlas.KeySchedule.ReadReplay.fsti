@@ -60,6 +60,11 @@ let rec policy (read:reader) (index:nat) (received pending:TLS.Types.bytes) (chu
     policy read (index+1) (Write.extend received (E.from_bytes chunk))
       (Write.extend pending (E.from_bytes chunk)) rest
 
+val received_append (prefix pending:B.bytes) (chunks:list B.bytes)
+  : Lemma (BS.received_after (B.append prefix pending) chunks ==
+      B.append prefix (BS.received_after pending chunks))
+      (decreases chunks)
+
 val bounded (fuel:nat) (more:classifier) (read:reader) (index:nat)
   (received pending:TLS.Types.bytes)
   : Lemma

@@ -1532,6 +1532,19 @@ record-aligned byte-prefix condition. It therefore permits split and coalesced
 TCP reads. Matching read-key/sequence state and alignment with the peer's
 actual emitted record stream still need to be established across the causal
 read/write journals, rather than assumed as whole-execution equivalence.
+`ClientFlightTransport.network_from_stream` now derives the input profile of
+an actual Network entry from its recorded cumulative TCP reads and a
+record-aligned stream prefix. It cancels the already-consumed wire history,
+using the shared `ReadReplay.received_append` lemma, rather than assuming
+the buffered decoder input equals a supplied packet.
+`WriteReplay.written_prefix` proves that every checked write outcome produces
+a prefix of its command byte stream, including partial writes, protocol
+failure, unavailable actions and fuel exhaustion.
+`network_from_server` composes this with the actual server write journal and
+the causal received-prefix relation. Its remaining alignment premises are the
+client's read-key/sequence state and the next record's position in the full
+command stream; these still need an inductive connection across the paired
+endpoint workflows.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

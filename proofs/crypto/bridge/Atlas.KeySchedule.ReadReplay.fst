@@ -5,6 +5,7 @@ module E = Atlas.KeySchedule.Encoding
 module Write = Atlas.KeySchedule.WriteReplay
 module L = FStar.List.Tot
 module W = TLS13.Wire.Spec
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -13,6 +14,13 @@ let record_more_realizes () =
     : Lemma (record_more input <==> W.record_prefix_incomplete (E.to_bytes input)) =
     if L.length input >= 5 then W.lemma_read_u16_definition (E.to_bytes input) 3 in
   FStar.Classical.forall_intro law
+
+let rec received_append prefix pending chunks =
+  match chunks with
+  | [] -> ()
+  | chunk::rest ->
+    Seq.append_assoc prefix pending chunk;
+    received_append prefix (B.append pending chunk) rest
 
 let rec bounded fuel more read index received pending =
   if fuel > 0 && more pending then

@@ -42,6 +42,28 @@ let rec checked_bound fuel ready write index initial commands =
         checked_bound (fuel-1) ready write (index+1) (extend initial observed.R.sent) rest
     )
 
+let rec written_prefix fuel ready write index initial commands =
+  let full = B.append (E.to_bytes initial) (wire commands) in
+  match commands with
+  | [] -> Seq.append_empty_r (E.to_bytes initial)
+  | command::rest ->
+    if fuel = 0 || not (ready index) then
+      Seq.lemma_eq_intro (E.to_bytes initial) (Seq.slice full 0 (L.length initial))
+    else (
+      let written = write index initial command.wire in
+      let packet = E.to_bytes command.wire in
+      let observed = R.observe_write command.wire written in
+      E.bytes_inverse (Seq.slice packet 0 written);
+      let next = extend initial observed.R.sent in
+      E.bytes_inverse (B.append (E.to_bytes initial) (Seq.slice packet 0 written));
+      if observed.R.complete && command.successful then (
+        Seq.lemma_eq_intro (Seq.slice packet 0 written) packet;
+        Seq.append_assoc (E.to_bytes initial) packet (wire rest);
+        written_prefix (fuel-1) ready write (index+1) next rest
+      ) else
+        Seq.lemma_eq_intro (E.to_bytes next) (Seq.slice full 0 (L.length next))
+    )
+
 let rec checked_split fuel ready write index initial left right =
   match left with
   | [] -> ()

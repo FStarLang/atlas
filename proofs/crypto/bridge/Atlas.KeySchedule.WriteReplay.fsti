@@ -15,6 +15,7 @@ module CS = TLS13.Spec.StateMachine
 module CL = TLS13.ConnectionLog
 module M = TLS13.Messages
 module W = TLS13.Wire.Spec
+module History = Common.TCP.History
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -109,6 +110,19 @@ val checked_bound (fuel:nat) (ready:gate) (write:writer) (index:nat)
   : Lemma
       ((run_checked fuel ready write index initial commands).attempted <= fuel /\
        (run_checked fuel ready write index initial commands).attempted <= L.length commands)
+      (decreases fuel)
+
+let rec wire (commands:list command) : B.bytes =
+  match commands with
+  | [] -> B.empty
+  | command::rest -> B.append (E.to_bytes command.wire) (wire rest)
+
+val written_prefix (fuel:nat) (ready:gate) (write:writer) (index:nat)
+  (initial:TLS.Types.bytes) (commands:list command)
+  : Lemma
+      (History.bytes_exact_prefix
+        (E.to_bytes (run_checked fuel ready write index initial commands).sent)
+        (B.append (E.to_bytes initial) (wire commands)))
       (decreases fuel)
 
 let split_checked (fuel:nat) (ready:gate) (write:writer) (index:nat)

@@ -42,17 +42,6 @@ let pending_input (before after:CS.connection_state) (received pending:B.bytes)
   Seq.lemma_eq_elim received (B.append before.cs_wire_log.raw_received saved);
   SP.lemma_append_inj before.cs_wire_log.raw_received pending before.cs_wire_log.raw_received saved
 
-let rec received_append (prefix pending:B.bytes) (chunks:list B.bytes)
-  : Lemma (BS.received_after (B.append prefix pending) chunks ==
-      B.append prefix (BS.received_after pending chunks))
-      (decreases chunks)
-  =
-  match chunks with
-  | [] -> ()
-  | chunk::rest ->
-    Seq.append_assoc prefix pending chunk;
-    received_append prefix (B.append pending chunk) rest
-
 let advance (committed pending received:B.bytes) (chunks:list B.bytes)
   (consumed:nat{consumed <= B.length (BS.received_after pending chunks)})
   : Lemma
@@ -64,7 +53,7 @@ let advance (committed pending received:B.bytes) (chunks:list B.bytes)
             (E.to_bytes (tail (E.from_bytes (BS.received_after pending chunks)) consumed)))
   =
   let accumulated = BS.received_after pending chunks in
-  received_append committed pending chunks;
+  Read.received_append committed pending chunks;
   E.bytes_inverse accumulated;
   E.bytes_inverse (Seq.slice accumulated consumed (B.length accumulated));
   SP.lemma_split accumulated consumed;
