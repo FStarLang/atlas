@@ -22,6 +22,7 @@ module SP = FStar.Seq.Properties
 module SZ = FStar.SizeT
 module ID = FStar.IndefiniteDescription
 module Selected = Atlas.KeySchedule.SelectedX25519
+module K = TLS13.Keys
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -46,6 +47,19 @@ let snapshot (before after:CS.connection_state) (payload:B.bytes_of_len 128) : G
     Selected.server_snapshot after selection ch (message before payload)
       (CL.raw_slice payload 32 64) shared
   | _, _, _ -> False
+
+let derived (before after:CS.connection_state) (payload:B.bytes_of_len 128) : GTot prop =
+  match before.cs_model.model_handshake.hs_client_hello with
+  | Some ch ->
+    exists (shared:C.secret) (public:C.x25519_public).
+    after.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
+    CS.client_hello_kex ch C.KexX25519 == Some public /\
+    C.x25519_shared (CL.raw_slice payload 32 64) public == Some shared /\
+    after.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+      Some (K.handshake_secret (K.early_secret B.empty) shared) /\
+    after.cs_model.model_handshake.hs_keys.ks_master_secret ==
+      Some (K.master_secret (K.handshake_secret (K.early_secret B.empty) shared))
+  | None -> False
 
 let classical (before after:CS.connection_state) (payload:B.bytes) (result:BH.server_flight_result)
   : Lemma
@@ -76,7 +90,9 @@ let state (before:CS.connection_state{profile before}) (after:CS.connection_stat
       (requires BH.server_hello_produced before after payload result /\
         (result == BH.ServerFlightOk \/ result == BH.ServerFlightTransportFailed))
       (ensures
-        Wire.profile (message before payload) /\ snapshot before after payload /\
+        Wire.profile (message before payload) /\ snapshot before after payload /\ derived before after payload /\
+        CS.server_hello_kex (message before payload) ==
+          Some (| C.KexX25519, C.x25519_public_from_private (CL.raw_slice payload 32 64) |) /\
         Install.pending after /\ after.cs_model.model_config == before.cs_model.model_config /\
         after.cs_model.model_handshake.hs_server_hello == Some (message before payload) /\
         Some? after.cs_model.model_handshake.hs_server_selection /\
@@ -119,6 +135,7 @@ let state (before:CS.connection_state{profile before}) (after:CS.connection_stat
   Seq.append_empty_r derived.cs_wire_log.raw_received;
   selection_wire_frame before selected payload;
   assert (derived.cs_wire_log == before.cs_wire_log);
+  assert (CM.stored_client_hello_kex_group selected == C.KexX25519);
   assert (CM.stored_client_hello_kex_group derived == C.KexX25519);
   assert (CM.stored_client_hello_session_id derived == CM.stored_client_hello_session_id before);
   assert (CM.server_selected_suite derived == CM.server_selected_suite before);
@@ -135,7 +152,15 @@ let state (before:CS.connection_state{profile before}) (after:CS.connection_stat
     (CM.stored_client_hello_session_id before) (CM.server_selected_suite before);
   W.lemma_serialize_tls_message_handshake (M.ServerHello (message before payload));
   assert (after == CM.sent_server_hello_state derived (message before payload)
-    (Wire.packet (message before payload)))
+    (Wire.packet (message before payload)));
+  assert (after.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
+    after.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+      Some (K.handshake_secret (K.early_secret B.empty) shared) /\
+    after.cs_model.model_handshake.hs_keys.ks_master_secret ==
+      Some (K.master_secret (K.handshake_secret (K.early_secret B.empty) shared)));
+  assert (exists (public:C.x25519_public).
+    CS.client_hello_kex (Some?.v before.cs_model.model_handshake.hs_client_hello) C.KexX25519 == Some public /\
+    C.x25519_shared (CL.raw_slice payload 32 64) public == Some shared)
 
 let written (before:CS.connection_state{profile before}) (after:CS.connection_state)
   (payload:B.bytes_of_len 128) (result:BH.server_flight_result) (output:BH.flight_output)

@@ -77,17 +77,15 @@ let received (step:HT.step) : GTot B.bytes =
       (Ghost.reveal result.completed_drive_read_chunks)
   | _ -> step.before.cs_wire_log.raw_received
 
-let input_prefix (step:HT.step) (source:B.bytes)
+let input_history (step:HT.step)
   : Lemma
       (requires HT.valid step /\ HT.Network? step.action /\
-        TLS13.Impl.Client.Types.connection_control_not_failed step.before /\
-        History.bytes_exact_prefix (received step)
-          (B.append step.before.cs_wire_log.raw_received source))
+        TLS13.Impl.Client.Types.connection_control_not_failed step.before)
       (ensures (match step.action with
         | HT.Network _ _ _ _ result ->
           (match result.completed_drive_outcome with
            | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
-             History.bytes_exact_prefix (BN.result_input input) source
+             received step == B.append step.before.cs_wire_log.raw_received (BN.result_input input)
            | _ -> True)
         | _ -> False))
   =
@@ -104,10 +102,32 @@ let input_prefix (step:HT.step) (source:B.bytes)
     (match result.completed_drive_outcome with
      | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
        let bytes = BN.result_input input in
-       Seq.lemma_eq_elim bytes (BS.received_after pending chunks);
-       prefix_cancel step.before.cs_wire_log.raw_received bytes source
+       Seq.lemma_eq_elim bytes (BS.received_after pending chunks)
      | BS.DriveExhausted -> ()
      | _ -> false_elim ())
+  | _ -> false_elim ()
+
+let input_prefix (step:HT.step) (source:B.bytes)
+  : Lemma
+      (requires HT.valid step /\ HT.Network? step.action /\
+        TLS13.Impl.Client.Types.connection_control_not_failed step.before /\
+        History.bytes_exact_prefix (received step)
+          (B.append step.before.cs_wire_log.raw_received source))
+      (ensures (match step.action with
+         | HT.Network _ _ _ _ result ->
+           (match result.completed_drive_outcome with
+            | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+              History.bytes_exact_prefix (BN.result_input input) source
+            | _ -> True)
+         | _ -> False))
+  =
+  input_history step;
+  match step.action with
+  | HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+       prefix_cancel step.before.cs_wire_log.raw_received (BN.result_input input) source
+     | _ -> ())
   | _ -> false_elim ()
 
 let network_from_stream (flight:Flight.server_flight) (msg:M.handshake_msg) (step:HT.step)

@@ -1741,6 +1741,22 @@ cleartext ServerHello followed by the sampled protected flight. The shared
 post-hello proof, rather than duplicating its receive-loop argument.
 This composition still starts after ClientHello reception, and does not
 establish the joint endpoint sampling law.
+`PeerServerHello.actual` connects a completely written actual ServerHello
+and its protected suffix to client reception through completion. It derives
+the server's concrete DH call and base keys from production, uses honest
+X25519 agreement, and transfers the physical causal-read prefix to the
+client proof. No common post-ServerHello snapshot or separately supplied
+shared secret is assumed. The selected signing sample still identifies
+the same whole server output and entropy journal. `partial` proves that a
+partial ServerHello write leaves the bounded client exhausted, unchanged
+and without new entropy. `no_hello` proves the same client outcome for
+zero server fuel, failed refresh, or derivation/send-readiness failure.
+These use exact cumulative input-history correspondence and the new
+`ClientServerHelloPrefix.short_stream` and `empty_stream` lemmas.
+The paired theorem still assumes matched ClientHello-prefix transcripts,
+the client's selected private seed, its public share in the received
+ClientHello, and the initial wire-history alignment; deriving those from
+the public pre-Hello workflows remains work.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

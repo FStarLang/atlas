@@ -176,6 +176,84 @@ let extract (hello:SH.serverHello{Wire.profile hello}) (before:CS.connection_sta
       assert (receipt hello before after history final_history (local::net::suffix) fuel last)
         by (FStar.Tactics.norm [delta_only [`%receipt]; iota; zeta]; FStar.Tactics.smt ())
 
+let short_stream (hello:SH.serverHello{Wire.profile hello}) (before:CS.connection_state{pending before})
+  (after:CS.connection_state) (history final_history:RT.trace) (received:B.bytes)
+  (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires HT.follows before after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\ HT.reads_from received steps /\
+        History.bytes_exact_prefix (HT.received received steps)
+          (B.append before.cs_wire_log.raw_received (Wire.packet hello)) /\
+        B.length (HT.received received steps) <
+          B.length before.cs_wire_log.raw_received + B.length (Wire.packet hello))
+      (ensures after == before /\ final_history == history /\ last == DS.DriverWorkflowExhausted)
+  =
+  Seq.append_empty_r (Wire.packet hello);
+  extract hello before after history final_history received steps fuel last B.empty;
+  if fuel > 0 then
+    match steps with
+    | _::net::tail ->
+      let midway = HT.step_received received net.action in
+      Transport.journal_extends midway tail;
+      assert (Transport.received net == midway);
+      Transport.prefix_transitive midway (HT.received received steps)
+        (B.append before.cs_wire_log.raw_received (Wire.packet hello));
+      Transport.input_history net;
+      Transport.input_prefix net (B.append (Wire.packet hello) B.empty);
+      (match net.action with
+       | HT.Network _ _ _ _ result ->
+         (match result.completed_drive_outcome with
+          | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+            Wire.complete_message_prefix hello before.cs_model.model_record.record_read
+              (BN.result_input input) B.empty;
+            false_elim ()
+          | BS.DriveExhausted -> ()
+          | _ -> false_elim ())
+       | _ -> false_elim ())
+    | _ -> false_elim ()
+
+let empty_stream (before:CS.connection_state{pending before}) (after:CS.connection_state)
+  (history final_history:RT.trace) (received:B.bytes) (steps:list HT.step)
+  (fuel:nat) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires HT.follows before after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\ HT.reads_from received steps /\
+        History.bytes_exact_prefix (HT.received received steps) before.cs_wire_log.raw_received)
+      (ensures after == before /\ final_history == history /\ last == DS.DriverWorkflowExhausted)
+  =
+  if fuel = 0 then ()
+  else match steps with
+  | local::net::tail ->
+    assert (HT.Local? local.action);
+    unavailable local;
+    assert (HT.Network? net.action /\ net.before == before /\ net.history == history);
+    assert (HT.follows net.after after net.final_history final_history tail);
+    let midway = HT.step_received received net.action in
+    Transport.journal_extends midway tail;
+    assert (Transport.received net == midway);
+    Transport.input_history net;
+    (match net.action with
+     | HT.Network _ _ _ _ result ->
+       (match result.completed_drive_outcome with
+        | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+          let bytes = BN.result_input input in
+          assert (B.length bytes == 0);
+          Seq.lemma_eq_intro bytes B.empty;
+          Seq.lemma_eq_elim bytes B.empty;
+          assert (W.record_prefix_incomplete bytes);
+          false_elim ()
+        | BS.DriveExhausted ->
+          assert (tail == []);
+          assert (after == net.after /\ final_history == net.final_history);
+          assert (net.after == before /\ net.final_history == history)
+        | _ -> false_elim ())
+     | _ -> false_elim ())
+  | [] -> false_elim ()
+  | [local] ->
+    assert (HT.Local? local.action);
+    unavailable local;
+    false_elim ()
+
 let installation_receipt (hello:SH.serverHello) (before after:CS.connection_state)
   (history final_history:RT.trace) (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
   : GTot prop =
