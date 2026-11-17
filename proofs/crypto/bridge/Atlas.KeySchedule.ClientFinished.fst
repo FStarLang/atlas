@@ -418,6 +418,16 @@ let rejected_network (before after:CS.connection_state) (response:CT.client_buff
   assert (CS.ControlFailed? middle.cs_model.model_control);
   received_drain middle after
 
+let authentication_control (before after:CS.connection_state) (kind:CT.local_event_kind) : prop =
+  match kind with
+  | CT.LocalValidateCertificate ->
+    before.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateReceived /\
+    after.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateValidated
+  | CT.LocalVerifyCertificateSignature ->
+    before.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
+    after.cs_model.model_control == CS.ControlHandshaking CS.HsCertificateVerifyVerified
+  | _ -> False
+
 let authentication_response_frame (before after:CS.connection_state) (response:CT.client_response)
   (kind:CT.local_event_kind) (payload network app:B.bytes)
   : Lemma
@@ -428,6 +438,8 @@ let authentication_response_frame (before after:CS.connection_state) (response:C
         (finished_material before ==> finished_material after) /\
         (receiving_control after \/ CS.ControlFailed? after.cs_model.model_control) /\
         (response.status == CT.StepOk ==> receiving_control after) /\
+        (if response.status = CT.StepOk then authentication_control before after kind
+         else CS.ControlFailed? after.cs_model.model_control) /\
         (receiving_exit before ==> receiving_exit after) /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
         after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
@@ -466,8 +478,11 @@ let authentication_frame (step:HT.step)
           receiving_control step.after \/ CS.ControlFailed? step.after.cs_model.model_control) /\
         (match step.action with
          | HT.Local result _ _ ->
-           result.ready_local_processed /\ result.ready_local_resp.status == CT.StepOk ==>
-             receiving_control step.after
+           result.ready_local_processed ==>
+             (if result.ready_local_resp.status = CT.StepOk then
+                receiving_control step.after /\
+                authentication_control step.before step.after result.ready_local_action.next_local_kind
+              else CS.ControlFailed? step.after.cs_model.model_control)
          | _ -> True) /\
         (receiving_exit step.before ==> receiving_exit step.after) /\
         step.final_history == step.history /\

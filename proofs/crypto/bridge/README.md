@@ -1505,8 +1505,23 @@ including rejection and exhaustion. `ClientFlight.application_workflow`
 therefore derives the Finished-boundary buffer condition instead of assuming
 it, and retains the same exact fuel and completion receipt. The narrower
 input profile still needs to be connected to the honest server's separate
-protected records and actual causal reads; final transcript room remains an
-explicit boundary obligation.
+protected records and actual causal reads.
+`ClientFlight.server_flight` further fixes the bounded hello transcript, empty
+EE extensions, bounded certificate chain, P-256 CertificateVerify signature
+and server Finished value. Its `transcript` invariant records the exact
+serialized transcript at each receive/authentication stage. The actual
+authentication receipt now also retains the precise successful control
+transition and failed-state alternative; it does not assume either callback
+accepts. `prefix_transcript` lifts the invariant through the same actual
+receive prefix. At server-Finished-verified, `finished_room` derives the
+33507-byte transcript bound and room for the final client Finished.
+`receive_workflow` derives the prefix receipt itself and composes completion
+conditionally on reaching that boundary, without assuming boundary buffer
+emptiness, transcript room or successful reception. Rejection and exhaustion
+before Finished remain outcomes. Its initial receive-state facts and
+`flight_networks` input profile still require connection to actual peer
+production and causal transport; this is not yet a complete endpoint crypto
+theorem.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
