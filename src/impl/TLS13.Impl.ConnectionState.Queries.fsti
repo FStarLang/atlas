@@ -369,6 +369,14 @@ let client_start_ready (st:CS.connection_state) : prop =
   st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
   st.CS.cs_model.CS.model_handshake.CS.hs_start == None
 
+ghost fn handshake_start_presence
+  (start:handshake_start_storage)
+  (#spec:erased (option CS.handshake_start))
+  (present:bool)
+  requires handshake_start_payload_exactly start present spec
+  ensures handshake_start_payload_exactly start present spec **
+    pure (present == Some? (Ghost.reveal spec))
+
 fn can_start_handshake_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)

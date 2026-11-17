@@ -5148,6 +5148,17 @@ fn load_kex_private
   }
 }
 
+let lemma_x25519_call_complete (group:CryptoSpec.dh_group)
+  (private_key peer output:B.bytes) (ok:bool)
+  : Lemma
+      (requires KEX.kex_shared_call group private_key peer output ok)
+      (ensures group == CryptoSpec.KexX25519 /\
+        Some? (CryptoSpec.x25519_shared private_key peer) ==> ok)
+  =
+  match group with
+  | CryptoSpec.KexX25519 -> KEX.lemma_kex_shared_call_x25519 private_key peer output ok
+  | _ -> ()
+
 #restart-solver
 fn try_derive_dh_shared_secret
   (c:connection_state)
@@ -5166,7 +5177,8 @@ fn try_derive_dh_shared_secret
                  }
                  (derived_shared_secret_state st0 shared))
            else
-             connection_exactly c st0)
+             connection_exactly c st0) **
+          pure (client_x25519_derivable st0 ==> ok)
 {
   unfold (connection_exactly c st0);
   unfold (connection_model_exactly c st0.CS.cs_model);
@@ -5220,6 +5232,9 @@ fn try_derive_dh_shared_secret
     assert (V.pts_to c.handshake.server_key_share.bytes server_share_storage);
   let server_share_storage_e = Ghost.hide server_share_storage;
   assert (pure (has_server_share == server_share_present));
+  Queries.handshake_start_presence c.handshake.start start_present;
+  lemma_optional_fixed_bytes_match_present_iff server_share_present server_share_storage 65
+    (server_kex_bytes st0.CS.cs_model.CS.model_handshake);
 
   let ready =
     role_ok &&
@@ -5228,6 +5243,7 @@ fn try_derive_dh_shared_secret
     has_start &&
     has_server_share &&
     not shared_secret_present;
+  assert (pure (client_x25519_derivable st0 ==> ready));
 
   if ready {
     assert (pure (st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint));
@@ -5390,6 +5406,9 @@ fn try_derive_dh_shared_secret
           true
         } else {
           with shared_old. assert (ArrPts.pts_to shared_out shared_old);
+          lemma_x25519_call_complete kex_group (Ghost.reveal private_storage_e)
+            (Ghost.reveal server_share) shared_old crypto_ok;
+          assert (pure (not (client_x25519_derivable st0)));
           fold (handshake_start_fields_exactly c.handshake.start start_spec);
           fold (handshake_start_payload_exactly
             c.handshake.start
@@ -5784,7 +5803,8 @@ fn try_derive_shared_secret
                  }
                  (derived_shared_secret_state st0 shared))
            else
-             connection_exactly c st0)
+             connection_exactly c st0) **
+          pure (client_x25519_derivable st0 ==> ok)
 {
   let dh_ok = try_derive_dh_shared_secret c;
   if dh_ok {

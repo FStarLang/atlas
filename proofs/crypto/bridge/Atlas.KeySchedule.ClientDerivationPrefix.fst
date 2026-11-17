@@ -18,6 +18,8 @@ module L = FStar.List.Tot
 module Seq = FStar.Seq
 module ID = FStar.IndefiniteDescription
 module SH = TLS13.Wire.Generated.ServerHello
+module CLH = TLS13.Impl.ConnectionState.LocalHandshake
+module X = Atlas.KeySchedule.X25519
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -169,6 +171,47 @@ let x25519 (before:CS.connection_state{pending before})
   match C.x25519_shared seed peer with
   | None -> false_elim ()
   | Some _ -> ()
+
+let succeeds (step:HT.step{HT.valid step /\ HT.Local? step.action /\ pending step.before})
+  : Lemma
+      (requires CLH.client_x25519_derivable step.before)
+      (ensures HT.continuing step.action /\ Some? (selected step))
+  =
+  let shared = selected step in
+  match step.action with
+  | HT.Local result network _ ->
+    assert (result.DS.ready_local_processed);
+    assert (HL.local_execution_result step.before step.after CT.LocalDeriveSharedSecret
+      result.ready_local_resp (B.length network));
+    assert (result.ready_local_resp.CT.status == CT.StepOk);
+    (match shared with | None -> false_elim () | Some _ -> ())
+  | _ -> false_elim ()
+
+let honest (f:X.functions{X.realizes f})
+  (step:HT.step{HT.valid step /\ HT.Local? step.action /\ pending step.before})
+  (start:CS.handshake_start) (hello:SH.serverHello) (own peer:C.x25519_private)
+  : Ghost C.secret
+      (requires step.before.cs_model.model_handshake.hs_start == Some start /\
+        step.before.cs_model.model_handshake.hs_server_hello == Some hello /\
+        step.before.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        start.start_client_key_share_private == Some own /\
+        CS.server_hello_kex hello == Some (| C.KexX25519, f.public peer |))
+      (ensures (fun shared ->
+        f.shared own (f.public peer) == Some shared /\
+        selected step == Some shared /\
+        step.after == CM.derived_shared_secret_state step.before shared /\
+        Prefix.pending step.after /\ frame step.before step.after /\
+        HT.continuing step.action /\ HT.write_complete step.action /\
+        step.final_history == step.history))
+  =
+  X.accepts f own peer;
+  assert (CLH.client_x25519_derivable step.before);
+  succeeds step;
+  match selected step with
+  | None -> false_elim ()
+  | Some shared ->
+    x25519 step.before start hello own (f.public peer) shared;
+    shared
 
 let installation_receipt (before:CS.connection_state{pending before}) (after:CS.connection_state)
   (history final_history:RT.trace) (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)

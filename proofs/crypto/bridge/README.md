@@ -1618,9 +1618,16 @@ prefix using the remaining fuel. The resulting entry has the exact no-PSK
 early, handshake and master secrets and preserves the transcript, pending
 buffer, record layer and wire history. For an X25519 ServerHello, `x25519`
 identifies any successful result with the selected private-key/peer-share
-primitive call. It does not yet prove that the lower-level derivation helper
-succeeds on every honest supported input; its existing negative contract does
-not characterize that decision.
+primitive call. The actual lower-level derivation helper additionally proves
+success whenever the client is structurally ready for X25519 and the selected
+primitive returns a shared secret. This uses the stored-start presence
+equivalence and the existing exact X25519 call contract, not an assumed
+successful local response. `ClientDerivationPrefix.honest` combines it with
+honest-peer X25519 acceptance to rule out derivation failure and identify the
+exact shared secret on the actual journal. No runtime branch is changed;
+unsupported, missing-input and rejecting-input behavior outside this profile
+remains in the general receipt. This is a scoped completeness result, not a
+joint probabilistic execution law.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

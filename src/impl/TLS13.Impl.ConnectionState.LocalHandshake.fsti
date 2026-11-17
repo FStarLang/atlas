@@ -893,6 +893,20 @@ fn derive_and_install_client_handshake_read_traffic_keys
                };
              }))
 
+let client_x25519_derivable (st:CS.connection_state) : GTot prop =
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
+  st.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret == None /\
+  (match st.CS.cs_model.CS.model_handshake.CS.hs_start,
+         st.CS.cs_model.CS.model_handshake.CS.hs_server_hello with
+   | Some start, Some hello ->
+     (match CS.server_hello_kex hello, start.CS.start_client_key_share_private with
+      | Some share, Some seed ->
+        dfst share == CryptoSpec.KexX25519 /\
+        Some? (CryptoSpec.x25519_shared seed (dsnd share))
+      | _ -> False)
+   | _ -> False)
+
 fn try_derive_shared_secret
   (c:connection_state)
   (#st0:erased CS.connection_state)
@@ -910,7 +924,8 @@ fn try_derive_shared_secret
                  }
                  (derived_shared_secret_state st0 shared))
            else
-             connection_exactly c st0)
+             connection_exactly c st0) **
+          pure (client_x25519_derivable st0 ==> ok)
 
 fn try_derive_server_shared_secret_from_private_array
   (c:connection_state)
