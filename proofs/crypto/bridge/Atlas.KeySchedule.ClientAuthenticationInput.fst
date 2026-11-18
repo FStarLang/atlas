@@ -25,6 +25,8 @@ module Signature = Atlas.KeySchedule.ClientSignature
 module HT = TLS13.Impl.Client.HandshakeTrace
 module X = TLS13.X509.Spec
 module Sem = TLS13.Wire.Semantics
+module Certificate = Atlas.KeySchedule.ClientCertificate
+module Read = Atlas.KeySchedule.ReadReplay
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -119,4 +121,45 @@ let selected_certificate count_limit item_limit hostname anchors time capacity v
     (match step.HT.action with
      | HT.Local result _ _ -> if result.ready_local_processed then () else ()
      | _ -> false_elim ())
+  | _ -> false_elim ()
+
+let consistent_accepted build transcript before msg =
+  match msg with
+  | M.Certificate cert ->
+    (match Sem.certificate_entries cert with | [] -> () | _::_ -> ())
+  | _ -> ()
+
+let consistent_advance decode finished build public before traffic input =
+  match decode input traffic with
+  | None -> ()
+  | Some (_,_,msg,_) -> consistent_accepted build public.Receive.transcript before msg
+
+let consistent_run fuel more read index decode finished build public before traffic received pending =
+  let result = Receive.run fuel more read index decode finished public traffic received pending in
+  consistent_advance decode finished build public before traffic result.receive.Input.input.Read.pending
+
+let consistent_certificate hostname before accepted =
+  match before.leaf with | None -> () | Some _ -> ()
+
+let consistent_signature before accepted = ()
+
+let certificate_scope_from_consistent before =
+  match before.certificate with
+  | None -> false_elim ()
+  | Some cert ->
+    Certificate.bounds cert;
+    (match Sem.certificate_entries cert with
+     | [] -> false_elim ()
+     | leaf::_ ->
+       assert (before.leaf == Some (E.from_bytes leaf));
+       E.bytes_inverse leaf;
+       assert (certificate_scope Certificate.wire_bound Certificate.wire_bound before)
+         by (FStar.Tactics.norm [delta_only [`%certificate_scope]; iota; zeta];
+             FStar.Tactics.smt ()))
+
+let certificate_scope_selected step =
+  match step.HT.action with
+  | HT.Local result network _ ->
+    assert (Client.local_action_enabled step.before (B.length network) 0 CT.LocalValidateCertificate);
+    certificate_scope_from_consistent (project step.before)
   | _ -> false_elim ()

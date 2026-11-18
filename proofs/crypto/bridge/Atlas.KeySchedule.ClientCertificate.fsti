@@ -17,6 +17,13 @@ module L = FStar.List.Tot
 
 type verifier = list TLS.Types.bytes -> Tot bool
 
+let wire_bound : nat = 16777215
+
+val bounds (cert:Cert.certificate)
+  : Lemma
+      (L.length (Sem.certificate_entries cert) <= wire_bound /\
+       L.for_all (fun item -> B.length item <= wire_bound) (Sem.certificate_entries cert))
+
 let encode_chain (chain:list B.bytes) : list TLS.Types.bytes = L.map E.from_bytes chain
 
 let decision (hostname anchors:B.bytes) (time capacity:nat) (chain:list B.bytes) : GTot bool =

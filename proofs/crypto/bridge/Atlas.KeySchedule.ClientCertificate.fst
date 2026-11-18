@@ -18,8 +18,27 @@ module L = FStar.List.Tot
 module Seq = FStar.Seq
 module ID = FStar.IndefiniteDescription
 module SZ = FStar.SizeT
+module Cert = TLS13.Wire.Generated.Certificate
+module Entry = TLS13.Wire.Generated.CertificateEntry
+module Chain = TLS13.Wire.Generated.Certificate_certificate_list
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+private let rec entries_bounds (entries:list Entry.certificateEntry)
+  : Lemma
+      (L.length (Sem.cert_entries_data entries) <=
+         Chain.certificate_certificate_list_list_bytesize entries /\
+       L.for_all (fun item -> B.length item <= wire_bound) (Sem.cert_entries_data entries))
+      (decreases entries)
+  = match entries with
+    | [] -> ()
+    | entry::rest ->
+      Chain.certificate_certificate_list_list_bytesize_cons entry rest;
+      Entry.certificateEntry_bytesize_eqn entry;
+      Entry.certificateEntry_cert_data_bytesize_eqn entry.Entry.cert_data;
+      entries_bounds rest
+
+let bounds cert = entries_bounds cert.Cert.certificate_list
 
 private let rec tabulate_list (#a:Type0) (count_limit item_limit:nat)
   (f:list TLS.Types.bytes -> GTot a) (fallback:a)

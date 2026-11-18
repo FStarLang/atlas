@@ -200,3 +200,57 @@ val selected_certificate (count_limit item_limit:nat) (hostname anchors:B.bytes)
         project step.after == certificate_advance hostname (project step.before) accepted /\
         step.final_history == step.history /\
         HT.step_sent step.before.cs_wire_log.raw_sent step.action == step.before.cs_wire_log.raw_sent))
+
+let certificate_consistent (before:state) : prop =
+  before.leaf ==
+    (match before.certificate with
+     | None -> None
+     | Some cert ->
+       match Sem.certificate_entries cert with
+       | [] -> None
+       | leaf::_ -> Some (E.from_bytes leaf))
+
+val consistent_accepted (build:builder) (transcript:TLS.Types.bytes)
+  (before:state) (msg:M.handshake_msg)
+  : Lemma
+      (requires certificate_consistent before)
+      (ensures certificate_consistent (accepted build transcript before msg))
+
+val consistent_advance (decode:Receive.decoder) (finished:Finished.builder) (build:builder)
+  (public:Receive.state) (before:state) (traffic:TLS.Secrets.secret) (input:TLS.Types.bytes)
+  : Lemma
+      (requires certificate_consistent before)
+      (ensures certificate_consistent (advance decode finished build public before traffic input))
+
+val consistent_run (fuel:nat) (more:Read.classifier) (read:Read.reader) (index:nat)
+  (decode:Receive.decoder) (finished:Finished.builder) (build:builder)
+  (public:Receive.state) (before:state) (traffic:TLS.Secrets.secret)
+  (received pending:TLS.Types.bytes)
+  : Lemma
+      (requires certificate_consistent before)
+      (ensures certificate_consistent
+        (run fuel more read index decode finished build public before traffic received pending))
+
+val consistent_certificate (hostname:B.bytes) (before:state) (accepted:bool)
+  : Lemma
+      (requires certificate_consistent before)
+      (ensures certificate_consistent (certificate_advance hostname before accepted))
+
+val consistent_signature (before:state) (accepted:bool)
+  : Lemma
+      (requires certificate_consistent before)
+      (ensures certificate_consistent (signature_advance before accepted))
+
+val certificate_scope_from_consistent (before:state)
+  : Lemma
+      (requires certificate_consistent before /\ Some? before.certificate /\ Some? before.leaf)
+      (ensures certificate_scope Certificate.wire_bound Certificate.wire_bound before)
+
+val certificate_scope_selected (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ certificate_consistent (project step.before) /\
+        (match step.action with
+         | HT.Local result _ _ ->
+           result.ready_local_action.next_local_kind == CT.LocalValidateCertificate
+         | _ -> False))
+      (ensures certificate_scope Certificate.wire_bound Certificate.wire_bound (project step.before))

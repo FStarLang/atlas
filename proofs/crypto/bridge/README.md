@@ -2392,8 +2392,13 @@ verifier's result, acceptance installs the reconstructed peer, and rejection
 stutters TLS state but stops the workflow. Both outcomes preserve entropy and
 physical output. The public verifier uses a private finite-list table over bounded
 DER chains, retaining buffer, parsing, algorithm, and time-conversion failures.
-Its chain bounds and certificate/leaf consistency still need to be derived and
-preserved when composing the whole receive/authentication controller.
+`ClientCertificate.bounds` derives universal chain-count and DER-size bounds from
+the generated wire types and their serializer-size lemmas. The public
+certificate/leaf consistency invariant is preserved through accepted messages,
+buffered receive replay, validation, and signature decisions. Together with an
+actual selected validation action, it discharges the public verifier's chain
+scope without a separate recorded certificate premise. These local results still
+need composition into the whole receive/authentication controller.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
