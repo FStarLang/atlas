@@ -2000,6 +2000,16 @@ receive-length gate holds; rejection and exhaustion are not discarded.
 `initial_ready` reduces the fresh server's receive gate to the public serialized
 ClientHello length bound. These are initial-read component correspondences,
 not yet the composed public-startup/write/read decision or its probability law.
+`ClientHelloTransport` composes a public ClientHello write and buffered read.
+The reader is selected from the actual written prefix, and the result retains
+partial-write output, read chunks/fuel, and the receive-length decision.
+`actual_write` and `actual_receive` connect this computation to the respective
+per-operation transport receipts and causal input prefix; they do not assume
+whole-execution equivalence. Its receive callback also gates refresh on public
+entry/fuel decisions and uses `ServerSelection` for parameter readiness.
+`HelloSerializer.client_concrete` supplies the required total public packet
+builder from the three bounded client-side fields. Composing all startup and
+early-stop cases with these per-operation laws remains required.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

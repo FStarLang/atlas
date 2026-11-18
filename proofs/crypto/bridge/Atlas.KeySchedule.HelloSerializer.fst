@@ -1,8 +1,12 @@
 module Atlas.KeySchedule.HelloSerializer
 
 module B = TLS13.Bytes
+module C = TLS13.Crypto.Spec
 module CS = TLS13.Spec.StateMachine
 module Client = Atlas.KeySchedule.ClientHelloSampling
+module ClientHello = Atlas.KeySchedule.ClientHello
+module Clear = Atlas.KeySchedule.CleartextWire
+module M = TLS13.Messages
 module Sample = Atlas.KeySchedule.HelloSampling
 module Hellos = Atlas.KeySchedule.Hellos
 module E = Atlas.KeySchedule.Encoding
@@ -80,4 +84,37 @@ let concrete (config:CS.connection_config{Client.metadata_ready config})
     assert (table (E.from_bytes input.client.random) (E.from_bytes input.client.p256_public)
       (E.from_bytes client) == f) in
   FStar.Classical.forall_intro law;
+  serialize
+
+type client_serializer = ClientHello.public_inputs -> C.x25519_public -> TLS.Types.bytes
+
+let client_realizes (serialize:client_serializer) (input:ClientHello.public_inputs)
+  (key:C.x25519_public) : prop =
+  serialize input key == E.from_bytes (Clear.packet (M.ClientHello (ClientHello.message input key)))
+
+let client_canonical (config:CS.connection_config{Client.metadata_ready config})
+  (input:ClientHello.public_inputs) : prop =
+  input == Client.public_inputs config input.random input.p256_public
+
+private let client_specification (config:CS.connection_config{Client.metadata_ready config})
+  (random p256 key:TLS.Types.bytes) : GTot TLS.Types.bytes =
+  if L.length random = 32 && L.length p256 = 65 && L.length key = 32 then
+    let input = Client.public_inputs config (E.to_bytes random) (E.to_bytes p256) in
+    E.from_bytes (Clear.packet (M.ClientHello (ClientHello.message input (E.to_bytes key))))
+  else []
+
+let client_concrete (config:CS.connection_config{Client.metadata_ready config})
+  : GTot (serialize:client_serializer{
+      forall (input:ClientHello.public_inputs{client_canonical config input}) key.
+        client_realizes serialize input key})
+  =
+  let table = Finite.tabulate3 32 65 32 (client_specification config) [] in
+  let serialize (input:ClientHello.public_inputs) (key:C.x25519_public) : TLS.Types.bytes =
+    table (E.from_bytes input.random) (E.from_bytes input.p256_public) (E.from_bytes key) in
+  let law (input:ClientHello.public_inputs{client_canonical config input}) (key:C.x25519_public)
+    : Lemma (client_realizes serialize input key) =
+    E.bytes_inverse input.random;
+    E.bytes_inverse input.p256_public;
+    E.bytes_inverse key in
+  FStar.Classical.forall_intro (fun input -> FStar.Classical.forall_intro (law input));
   serialize
