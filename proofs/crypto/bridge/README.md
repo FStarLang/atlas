@@ -2303,6 +2303,17 @@ buffered correspondence includes the following drain, exact failed states and
 stuttering read exhaustion. Successful server Finished resets the read sequence
 to zero, matching Atlas's atomic application-read-key installation; the public
 projection does not expose or assert security of that application key.
+`ClientFinishedOutput` supplies the complementary current-game client write.
+Its bounded builder recomputes the Finished and protected record from the client
+handshake key and the transcript through server Finished. Exact correspondence
+identifies the actual 58-byte output and its complete or partial physical write.
+`completed` includes the silent application-material preparation and following
+drains: zero or one remaining outer iteration sends nothing; two can send the
+Finished but still report exhaustion after a complete write; a partial write
+reports failure without rolling back TLS state. The public writer is constrained
+only by its per-operation policy receipt, not by an assumed whole-output equality.
+Authentication and receive-loop composition are still needed to derive entry
+to this completion controller from the entire public client execution.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
