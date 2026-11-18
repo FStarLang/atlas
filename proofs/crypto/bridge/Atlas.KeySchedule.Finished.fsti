@@ -21,6 +21,12 @@ let append (before:B.bytes) (key:B.bytes) : GTot B.bytes =
 
 type builder = TLS.Types.bytes -> TLS.Secrets.secret -> TLS.Types.bytes
 
+let wire (fin:GFin.finished) : TLS.Types.bytes =
+  E.from_bytes (B.append (B.of_list [20uy; 0uy; 0uy; 32uy]) fin)
+
+val wire_realizes (fin:GFin.finished)
+  : Lemma (wire fin == E.from_bytes (W.serialize_handshake (M.Finished fin)))
+
 let result (f:builder) (before:B.bytes) (key:SSProve.Word.word 256) : B.bytes =
   E.to_bytes (f (E.from_bytes before) key)
 

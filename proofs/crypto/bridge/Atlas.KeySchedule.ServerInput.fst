@@ -24,9 +24,7 @@ module Seq = FStar.Seq
 
 let wire (fin:G.finished)
   : Lemma (finished_wire fin == E.from_bytes (W.serialize_handshake (M.Finished fin))) =
-  RF.lemma_serialize_finished_reveal fin;
-  Seq.lemma_eq_elim (W.serialize_handshake (M.Finished fin))
-    (B.append (B.of_list [20uy; 0uy; 0uy; 32uy]) fin)
+  Finished.wire_realizes fin
 
 let guard (before:CS.connection_state) (alg:C.aead_alg) (sequence:nat) (traffic:C.secret)
   (fin:G.finished) (raw:B.bytes)

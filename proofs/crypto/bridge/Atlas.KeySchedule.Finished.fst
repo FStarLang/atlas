@@ -16,6 +16,11 @@ module SP = FStar.Seq.Properties
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
+let wire_realizes fin =
+  RF.lemma_serialize_finished_reveal fin;
+  Seq.lemma_eq_elim (W.serialize_handshake (M.Finished fin))
+    (B.append (B.of_list [20uy; 0uy; 0uy; 32uy]) fin)
+
 let concrete limit =
   let table = F.tabulate2 limit 32
     (fun before key -> E.from_bytes (append (E.to_bytes before) (E.to_bytes key))) [] in

@@ -2283,6 +2283,18 @@ Finished builder; `check_wire` and `check_finished` prove exact wire matching
 and equivalence to Atlas's Finished verification for any supplied 256-bit key.
 These facts do not assume raw-input legality; the actual decoder supplies it
 through its separate receipt when composing `ServerInput.correspondence`.
+`ClientInput` reconstructs the four protected client receive guards from public
+structural metadata, the read sequence, transcript, and an explicit current-game
+server handshake key. Its Finished check is proved equivalent to the actual
+handler's check, including rejection. `RecordRead.handshake_decoder` retains
+both the consumed record length and the actual plaintext fragment length;
+there is no fixed-padding assumption. `ClientInput.actual` composes exact
+handler response correspondence with the actual buffered-read replay, preserving
+pending input, chunks, remaining fuel, rejection, and read exhaustion. Its scope
+is the existing whole-protected-message input predicate, with an explicit bounded
+decoder; it does not yet model fragmented handshake reassembly. These are receive
+steps, not yet a full client authentication/Finished-output controller or a joint
+client/server cryptographic observation theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

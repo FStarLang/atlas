@@ -40,7 +40,7 @@ let ready (state:metadata) (sequence:nat) (transcript:TLS.Types.bytes) : bool =
   sequence < 18446744073709551615 && L.length transcript + 36 <= Bounds.max_transcript_len
 
 let finished_wire (fin:G.finished) : TLS.Types.bytes =
-  E.from_bytes (B.append (B.of_list [20uy; 0uy; 0uy; 32uy]) fin)
+  Finished.wire fin
 
 let dispatch (more:Read.classifier) (decode:Decode.message_decoder) (finished:Finished.builder)
   (state:metadata) (sequence:nat) (transcript:TLS.Types.bytes) (traffic:TLS.Secrets.secret)

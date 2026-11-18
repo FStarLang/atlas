@@ -83,3 +83,29 @@ val message_correspondence (limit:nat) (alg:C.aead_alg) (sequence:nat)
   (input:B.bytes{B.length input <= limit}) (traffic:C.secret)
   : Lemma
       (f (E.from_bytes input) (E.encode traffic) == decode_message alg sequence traffic input)
+
+type handshake_decoder = TLS.Types.bytes -> TLS.Secrets.secret ->
+  Tot (option (nat & nat & M.handshake_msg))
+
+let decode_handshake (alg:C.aead_alg) (sequence:nat) (traffic:C.secret) (input:B.bytes)
+  : GTot (option (nat & nat & M.handshake_msg)) =
+  match DW.buffered_plaintext (Records.traffic_state R.Handshake alg sequence traffic) input with
+  | None -> None
+  | Some (consumed, _, pt) ->
+    (match W.parse_tls_message pt.M.content_type pt.M.fragment with
+     | Some (M.TlsHandshake msg) -> Some (consumed, B.length pt.M.fragment, msg)
+     | _ -> None)
+
+let handshake_realizes (limit:nat) (alg:C.aead_alg) (sequence:nat) (f:handshake_decoder) : prop =
+  forall (input:TLS.Types.bytes) (traffic:SSProve.Word.word 256).
+    L.length input <= limit ==>
+      f input traffic == decode_handshake alg sequence (E.decode traffic) (E.to_bytes input)
+
+val handshake_concrete (limit:nat) (alg:C.aead_alg) (sequence:nat)
+  : GTot (f:handshake_decoder{handshake_realizes limit alg sequence f})
+
+val handshake_correspondence (limit:nat) (alg:C.aead_alg) (sequence:nat)
+  (f:handshake_decoder{handshake_realizes limit alg sequence f})
+  (input:B.bytes{B.length input <= limit}) (traffic:C.secret)
+  : Lemma
+      (f (E.from_bytes input) (E.encode traffic) == decode_handshake alg sequence traffic input)
