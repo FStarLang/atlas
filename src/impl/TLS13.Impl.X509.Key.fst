@@ -111,13 +111,19 @@ fn lit_p384 (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   r
 }
 
-#push-options "--z3rlimit 40"
+let magnitude_length (w:B.bytes) (capacity:nat) : nat =
+  match KS.uint_magnitude w with
+  | Some b -> if Seq.length b <= capacity then Seq.length b else 0
+  | None -> 0
+
+#push-options "--z3rlimit 10"
 fn copy_magnitude (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (dst: A.array U8.t) (cap: SZ.t) (#d: Ghost.erased (Seq.seq U8.t))
   requires S.pts_to s #pm w ** A.pts_to dst d ** pure (Seq.length d == SZ.v cap)
   returns n: SZ.t
   ensures S.pts_to s #pm w ** (exists* d'. A.pts_to dst d' **
           pure (Seq.length d' == SZ.v cap /\ SZ.v n <= SZ.v cap /\
+                SZ.v n == magnitude_length w (SZ.v cap) /\
                 (SZ.v n > 0 ==> KS.uint_magnitude w == Some (Seq.slice d' 0 (SZ.v n)))))
 {
   S.pts_to_len s;
@@ -159,18 +165,27 @@ fn copy_magnitude (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t)
 
 let ib = asn1_any_integer_bound
 
-#push-options "--z3rlimit 40"
+#push-options "--z3rlimit 10"
+let small_integer_fits (i:I64.t) (y:asn1_integer_t ib)
+  : Lemma
+      (requires I64.v i == y)
+      (ensures Seq.length (KS.int_bytes y) <= 8)
+  = let n = WL.rt_int_len i in
+    WL.integer_enc_forall ib y n
+
 fn int_magnitude (x: asn1_int_impl) (#pm: perm) (#y: Ghost.erased (asn1_integer_t ib))
   (dst: A.array U8.t) (cap: SZ.t) (#d: Ghost.erased (Seq.seq U8.t))
   requires asn1_int_rel ib pm x y ** A.pts_to dst d ** pure (Seq.length d == SZ.v cap)
   returns n: SZ.t
   ensures asn1_int_rel ib pm x y ** (exists* d'. A.pts_to dst d' **
           pure (Seq.length d' == SZ.v cap /\ SZ.v n <= SZ.v cap /\
+                SZ.v n == magnitude_length (KS.int_bytes y) (SZ.v cap) /\
                 (SZ.v n > 0 ==> KS.uint_magnitude (KS.int_bytes y) == Some (Seq.slice d' 0 (SZ.v n)))))
 {
   match x {
     Small i -> {
       rewrite (asn1_int_rel ib pm x y) as (pure (I64.v i == reveal y));
+      small_integer_fits i y;
       let mut tmp = [| 0uy; 8sz |];
       let ts = S.from_array tmp 8sz;
       let mut pos = 8sz;
@@ -208,7 +223,15 @@ fn int_magnitude (x: asn1_int_impl) (#pm: perm) (#y: Ghost.erased (asn1_integer_
 }
 #pop-options
 
-#push-options "--z3rlimit 60"
+let rsa_lengths (w:B.bytes) (key_capacity exponent_capacity:nat)
+  : GTot (nat & nat) =
+  match XP.parse_full X.k_RSAPublicKey w with
+  | Some k ->
+    (magnitude_length (KS.int_bytes (fst k)) key_capacity,
+     magnitude_length (KS.int_bytes (snd k)) exponent_capacity)
+  | None -> (0, 0)
+
+#push-options "--z3rlimit 10"
 (* The modulus and exponent magnitudes of an RSAPublicKey that is all of [s]. *)
 fn rsa_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (km: A.array U8.t) (kcap: SZ.t) (#dk: Ghost.erased (Seq.seq U8.t))
@@ -219,6 +242,8 @@ fn rsa_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   ensures S.pts_to s #pm w ** (exists* dk' de'. A.pts_to km dk' ** A.pts_to ke de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
                 SZ.v (fst r) <= SZ.v kcap /\ SZ.v (snd r) <= SZ.v ecap /\
+                (SZ.v (fst r), SZ.v (snd r)) ==
+                  rsa_lengths w (SZ.v kcap) (SZ.v ecap) /\
                 (SZ.v (fst r) > 0 /\ SZ.v (snd r) > 0 ==>
                   (match XP.parse_full X.k_RSAPublicKey w with
                    | Some k -> KS.rsa_raw k == Some (C.RawRsa (Seq.slice dk' 0 (SZ.v (fst r)))
@@ -244,6 +269,7 @@ fn rsa_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
     elim_trade (arel true d_RSAPublicKey pm x v) (S.pts_to s #pm w);
     (n, e)
   } else {
+    assert (pure (XP.parse_full X.k_RSAPublicKey w == None));
     (0sz, 0sz)
   }
 }
@@ -296,6 +322,16 @@ type key_out = { kind: U8.t; n: SZ.t; e: SZ.t }
 let p256_complete (o:option C.raw_public_key) (kind:U8.t) (capacity:nat) : prop =
   forall point. o == Some (C.RawP256 point) /\ 64 <= capacity ==> kind == 2uy
 
+let key_code (o:option C.raw_public_key) (key_capacity exponent_capacity:nat) : U8.t =
+  match o with
+  | Some (C.RawRsa n e) ->
+    if 0 < Seq.length n && Seq.length n <= key_capacity &&
+       0 < Seq.length e && Seq.length e <= exponent_capacity
+    then 1uy else 0uy
+  | Some (C.RawP256 _) -> if 64 <= key_capacity then 2uy else 0uy
+  | Some (C.RawP384 _) -> if 96 <= key_capacity then 3uy else 0uy
+  | None -> 0uy
+
 let no_key : key_out = { kind = 0uy; n = 0sz; e = 0sz }
 
 let out_ok (o: option C.raw_public_key) (r: key_out) (dk de: Seq.seq U8.t) : prop =
@@ -341,7 +377,20 @@ let rsa_out (p256 p384: bool) (w: Seq.seq U8.t) (n e: SZ.t) (dk de: Seq.seq U8.t
     by (FStar.Tactics.norm [delta_only [`%out_ok]; iota; primops];
         FStar.Tactics.smt ())
 
-#push-options "--z3rlimit 60"
+#push-options "--z3rlimit 10"
+let rsa_code (w:B.bytes) (kc ec:nat) (p256 p384:bool)
+  : Lemma
+      (let n, e = rsa_lengths w kc ec in
+       key_code (bits_raw true p256 p384 0uy w) kc ec ==
+         (if n > 0 && e > 0 then 1uy else 0uy))
+  = match XP.parse_full X.k_RSAPublicKey w with
+    | None -> ()
+    | Some k ->
+      (match KS.uint_magnitude (KS.int_bytes (fst k)),
+             KS.uint_magnitude (KS.int_bytes (snd k)) with
+       | Some n, Some e -> ()
+       | _ -> ())
+
 fn bits_key (rsa p256 p384: bool) (u: U8.t) (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (key: A.array U8.t) (kcap: SZ.t) (#dk: Ghost.erased (Seq.seq U8.t))
   (exp: A.array U8.t) (ecap: SZ.t) (#de: Ghost.erased (Seq.seq U8.t))
@@ -351,6 +400,7 @@ fn bits_key (rsa p256 p384: bool) (u: U8.t) (s: S.slice U8.t) (#pm: perm) (#w: G
   ensures S.pts_to s #pm w ** (exists* dk' de'. A.pts_to key dk' ** A.pts_to exp de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
                 out_ok (bits_raw rsa p256 p384 u w) r dk' de' /\
+                r.kind == key_code (bits_raw rsa p256 p384 u w) (SZ.v kcap) (SZ.v ecap) /\
                 p256_complete (bits_raw rsa p256 p384 u w) r.kind (SZ.v kcap)))
 {
   p256_bits_shape rsa p256 p384 u w;
@@ -358,11 +408,14 @@ fn bits_key (rsa p256 p384: bool) (u: U8.t) (s: S.slice U8.t) (#pm: perm) (#w: G
     no_key
   } else if rsa {
     let r = rsa_key s key kcap exp ecap;
+    rsa_code w (SZ.v kcap) (SZ.v ecap) p256 p384;
     if (SZ.gt (fst r) 0sz && SZ.gt (snd r) 0sz) {
       with dk' de'. assert (A.pts_to key dk' ** A.pts_to exp de');
       rsa_out p256 p384 w (fst r) (snd r) dk' de';
       Mkkey_out 1uy (fst r) (snd r)
     } else {
+      with dk' de'. assert (A.pts_to key dk' ** A.pts_to exp de');
+      no_key_ok (bits_raw true p256 p384 u w) dk' de';
       no_key
     }
   } else if p256 {
@@ -389,7 +442,7 @@ let spki_bits (y: XP.spki)
                   (BYTES_WITH_UNUSEDBITS?.b (XP.spki_key y)))
 = ()
 
-#push-options "--z3rlimit 60"
+#push-options "--z3rlimit 10"
 fn spki_key (x: t_SubjectPublicKeyInfo) (#pm: perm) (#y: Ghost.erased XP.spki)
   (key: A.array U8.t) (kcap: SZ.t) (#dk: Ghost.erased (Seq.seq U8.t))
   (exp: A.array U8.t) (ecap: SZ.t) (#de: Ghost.erased (Seq.seq U8.t))
@@ -399,6 +452,7 @@ fn spki_key (x: t_SubjectPublicKeyInfo) (#pm: perm) (#y: Ghost.erased XP.spki)
   ensures spki_rel pm x y ** (exists* dk' de'. A.pts_to key dk' ** A.pts_to exp de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
                 out_ok (KS.spki_raw_public_key y) r dk' de' /\
+                r.kind == key_code (KS.spki_raw_public_key y) (SZ.v kcap) (SZ.v ecap) /\
                 p256_complete (KS.spki_raw_public_key y) r.kind (SZ.v kcap)))
 {
   unfold spki_rel;
@@ -439,7 +493,9 @@ let incomplete_cert (w:B.bytes) (o:SZ.t) (ok:bool)
   assert (XP.parse_full X.k_Certificate w == None)
 #pop-options
 
-#push-options "--z3rlimit 80"
+#push-options "--z3rlimit 10"
+private let half_positive (p:perm) : Lemma (p /. 2.0R >. 0.0R) = ()
+
 fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (key: A.array U8.t) (kcap: SZ.t) (#dk: Ghost.erased (Seq.seq U8.t))
   (exp: A.array U8.t) (ecap: SZ.t) (#de: Ghost.erased (Seq.seq U8.t))
@@ -449,6 +505,7 @@ fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   ensures S.pts_to s #pm w ** (exists* dk' de'. A.pts_to key dk' ** A.pts_to exp de' **
           pure (Seq.length dk' == SZ.v kcap /\ Seq.length de' == SZ.v ecap /\
                 out_ok (KS.certificate_key w) r dk' de' /\
+                r.kind == key_code (KS.certificate_key w) (SZ.v kcap) (SZ.v ecap) /\
                 p256_complete (KS.certificate_key w) r.kind (SZ.v kcap)))
 {
   S.pts_to_len s;
@@ -457,6 +514,7 @@ fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
   let o = !off;
   if (ok && o = S.len s) {
     whole_cert w o;
+    half_positive pm;
     let v : Ghost.erased (ASN1.Base.asn1_t X.k_Certificate) =
       Ghost.hide (fst (Some?.v (LP.parse (I.asn1_as_parser X.k_Certificate) w)));
     let x = parse_Certificate s #pm #w #v;
@@ -485,6 +543,16 @@ fn cert_key (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t))
     no_key
   }
 }
+#pop-options
+
+#push-options "--z3rlimit 10"
+let wrap_key_code (c:B.bytes) (len kc ec:nat)
+  : Lemma
+      (requires len <= B.length c)
+      (ensures key_code (KS.certificate_key (Seq.slice c 0 len)) kc ec ==
+        key_code (C.certificate_raw_public_key (CL.raw_slice c 0 len)) kc ec)
+  = TLS13.X509.KeySpec.Def.certificate_raw_public_key_def (Seq.slice c 0 len);
+    assert (CL.raw_slice c 0 len == Seq.slice c 0 len)
 #pop-options
 
 #push-options "--z3rlimit 10"
@@ -520,7 +588,16 @@ let wrap_ok (c: B.bytes) (len: nat) (r: key_out) (dk de: B.bytes)
     exponent in [exponent[0 .. lens[1])]), 2 for a P-256 point and 3 for a
     P-384 point (in [key[0 .. lens[0])]), 0 for no usable key (including one too large for
     the buffers). *)
-#push-options "--z3rlimit 80"
+#push-options "--z3rlimit 10"
+private let length_updates (s:Seq.seq SZ.t) (n e:SZ.t)
+  : Lemma
+      (requires Seq.length s == 2)
+      (ensures (
+        let updated = Seq.upd (Seq.upd s 0 n) 1 e in
+        Seq.length updated == 2 /\
+        Seq.index updated 0 == n /\ Seq.index updated 1 == e))
+  = ()
+
 fn certificate_raw_public_key
   (certificate:array U8.t)
   (certificate_len:SZ.t)
@@ -546,6 +623,10 @@ fn certificate_raw_public_key
           pure (B.length key_bytes == SZ.v key_capacity /\
                 B.length exponent_bytes == SZ.v exponent_capacity /\
                 Seq.length lens_values == 2 /\
+                kind == key_code
+                  (C.certificate_raw_public_key
+                    (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len)))
+                  (SZ.v key_capacity) (SZ.v exponent_capacity) /\
                 p256_complete
                   (C.certificate_raw_public_key
                     (CL.raw_slice 'certificate_bytes 0 (SZ.v certificate_len)))
@@ -579,8 +660,13 @@ fn certificate_raw_public_key
   elim_trade _ _;
   with dk de. assert (A.pts_to key dk ** A.pts_to exponent de);
   wrap_ok 'certificate_bytes (SZ.v certificate_len) r dk de;
+  wrap_key_code 'certificate_bytes (SZ.v certificate_len)
+    (SZ.v key_capacity) (SZ.v exponent_capacity);
   wrap_p256_complete 'certificate_bytes (SZ.v certificate_len) r.kind (SZ.v key_capacity);
+  with old_lengths. assert (pts_to lens old_lengths);
+  length_updates old_lengths r.n r.e;
   lens.(0sz) <- r.n;
+  A.pts_to_len lens;
   lens.(1sz) <- r.e;
   r.kind
 }

@@ -1089,6 +1089,16 @@ fn sig_alg_code (a: t_AlgorithmIdentifier) (#pm: perm) (#v: Ghost.erased XP.alg_
 
 (** The certificate's [TBSCertificate] bytes, copied into the front of [tv];
     0 if they do not fit. *)
+#push-options "--z3rlimit 10"
+private let copy_nonempty (w d:B.bytes) (n:nat)
+  : Lemma
+      (requires n <= Seq.length d /\
+        (n > 0 \/ Seq.length w == 0 ==> Seq.slice d 0 n == w) /\
+        (n == 0 ==> Seq.length w == 0 \/ Seq.length w > Seq.length d))
+      (ensures (n > 0 <==> 0 < Seq.length w /\ Seq.length w <= Seq.length d))
+  = if n > 0 then Seq.lemma_len_slice d 0 n
+#pop-options
+
 fn tbs_copy (k: t_TBSCertificate_kept) (#pm: perm) (#y: Ghost.erased XP.tbs)
   (tv: A.array U8.t) (tlen: SZ.t) (#old: Ghost.erased (Seq.seq U8.t))
   requires keep_rel X.k_TBSCertificate pm (kview_TBSCertificate k).kraw y **
@@ -1096,6 +1106,10 @@ fn tbs_copy (k: t_TBSCertificate_kept) (#pm: perm) (#y: Ghost.erased XP.tbs)
   returns n: SZ.t
   ensures keep_rel X.k_TBSCertificate pm (kview_TBSCertificate k).kraw y **
           (exists* d. A.pts_to tv d ** pure (scratch d tv tlen /\
+            (SZ.v n > 0 <==>
+              Some? (kview_TBSCertificate k).kraw /\
+              0 < Seq.length (Ser.asn1_enc X.k_TBSCertificate y) /\
+              Seq.length (Ser.asn1_enc X.k_TBSCertificate y) <= SZ.v tlen) /\
             (SZ.v n > 0 ==> SZ.v n <= Seq.length d /\ Seq.slice d 0 (SZ.v n) == Ser.asn1_enc X.k_TBSCertificate y)))
 {
   match k.raw {
@@ -1108,6 +1122,8 @@ fn tbs_copy (k: t_TBSCertificate_kept) (#pm: perm) (#y: Ghost.erased XP.tbs)
       unfold (keep_rel X.k_TBSCertificate pm (Some s) y);
       unfold (prel_slice_ser (Ser.asn1_enc X.k_TBSCertificate) pm s y);
       let n = copy_slice s tv tlen;
+      with d. assert (A.pts_to tv d);
+      copy_nonempty (Ser.asn1_enc X.k_TBSCertificate y) d (SZ.v n);
       fold (prel_slice_ser (Ser.asn1_enc X.k_TBSCertificate) pm s y);
       fold (keep_rel X.k_TBSCertificate pm (Some s) y);
       rewrite (keep_rel X.k_TBSCertificate pm (Some s) y)
@@ -1125,12 +1141,18 @@ fn sig_copy (x: asn1_bitstring_impl) (#pm: perm) (#y: Ghost.erased asn1_bitstrin
   returns n: SZ.t
   ensures asn1_bitstring_rel pm x y **
           (exists* d. A.pts_to sv d ** pure (scratch d sv slen /\
+            (SZ.v n > 0 <==>
+              BYTES_WITH_UNUSEDBITS?.unused y == 0uy /\
+              0 < Seq.length (BYTES_WITH_UNUSEDBITS?.b y) /\
+              Seq.length (BYTES_WITH_UNUSEDBITS?.b y) <= SZ.v slen) /\
             (SZ.v n > 0 ==> BYTES_WITH_UNUSEDBITS?.unused y == 0uy /\
               SZ.v n <= Seq.length d /\ Seq.slice d 0 (SZ.v n) == BYTES_WITH_UNUSEDBITS?.b y)))
 {
   unfold (asn1_bitstring_rel pm x y);
   if (x.unused = 0uy) {
     let n = copy_slice x.bytes sv slen;
+    with d. assert (A.pts_to sv d);
+    copy_nonempty (BYTES_WITH_UNUSEDBITS?.b y) d (SZ.v n);
     fold (asn1_bitstring_rel pm x y);
     n
   } else {
@@ -1144,8 +1166,19 @@ type sig_info = { si_alg: U8.t; si_tn: SZ.t; si_sn: SZ.t }
 inline_for_extraction noextract
 let no_sig : sig_info = { si_alg = 0uy; si_tn = 0sz; si_sn = 0sz }
 
+let signature_code (o:option XP.certificate) (tcap scap:nat) : GTot U8.t =
+  match o with
+  | None -> 0uy
+  | Some v ->
+    if BYTES_WITH_UNUSEDBITS?.unused (XP.cert_sig v) = 0uy &&
+       0 < Seq.length (C.tbs_bytes v) && Seq.length (C.tbs_bytes v) <= tcap &&
+       0 < Seq.length (BYTES_WITH_UNUSEDBITS?.b (XP.cert_sig v)) &&
+       Seq.length (BYTES_WITH_UNUSEDBITS?.b (XP.cert_sig v)) <= scap
+    then alg_code (XP.cert_sig_alg v) else 0uy
+
 let sig_ok (o: option XP.certificate) (r: sig_info) (tb sb: Seq.seq U8.t) : prop =
-  r.si_alg <> 0uy ==>
+  r.si_alg == signature_code o (Seq.length tb) (Seq.length sb) /\
+  (r.si_alg <> 0uy ==>
   (match o with
    | Some v ->
      r.si_alg == alg_code (XP.cert_sig_alg v) /\
@@ -1153,7 +1186,7 @@ let sig_ok (o: option XP.certificate) (r: sig_info) (tb sb: Seq.seq U8.t) : prop
      SZ.v r.si_tn <= Seq.length tb /\ SZ.v r.si_sn <= Seq.length sb /\
      CL.raw_slice tb 0 (SZ.v r.si_tn) == C.tbs_bytes v /\
      CL.raw_slice sb 0 (SZ.v r.si_sn) == BYTES_WITH_UNUSEDBITS?.b (XP.cert_sig v)
-   | None -> False)
+   | None -> False))
 
 fn sig_body (x: t_Certificate) (#p: perm) (#v: Ghost.erased XP.certificate)
   (tv: A.array U8.t) (#t0: Ghost.erased (Seq.seq U8.t)) (sv: A.array U8.t) (#s0: Ghost.erased (Seq.seq U8.t))
@@ -1234,7 +1267,7 @@ fn verify_sig (kind code: U8.t)
                  SZ.v tn <= Seq.length 'tb /\ SZ.v sn <= Seq.length 'sb)
   returns r: bool
   ensures A.pts_to kv 'kb ** A.pts_to ev 'eb ** A.pts_to tv 'tb ** A.pts_to sv 'sb **
-          pure (r ==> verify_spec kind code (CL.raw_slice 'kb 0 (SZ.v kl)) (CL.raw_slice 'eb 0 (SZ.v el))
+          pure (r == verify_spec kind code (CL.raw_slice 'kb 0 (SZ.v kl)) (CL.raw_slice 'eb 0 (SZ.v el))
                         (CL.raw_slice 'tb 0 (SZ.v tn)) (CL.raw_slice 'sb 0 (SZ.v sn)))
 {
   if (kind = 1uy && (code = 1uy || code = 2uy || code = 3uy)) {
@@ -1288,13 +1321,53 @@ let signed_intro (o: option XP.certificate) (ib: B.bytes) (kind: U8.t) (r: sig_i
 inline_for_extraction noextract
 let key_cap : SZ.t = 1024sz
 
+let signed_checked (o:option XP.certificate) (issuer:B.bytes) : GTot bool =
+  let code = signature_code o (SZ.v PK.max_certificate_len) (SZ.v PK.max_certificate_len) in
+  if code = 0uy then false else
+  match o with
+  | None -> false
+  | Some v ->
+    let key = CS.certificate_raw_public_key issuer in
+    let kind = K.key_code key (SZ.v key_cap) (SZ.v key_cap) in
+    let tbs = C.tbs_bytes v in
+    let signature = BYTES_WITH_UNUSEDBITS?.b (XP.cert_sig v) in
+    match key with
+    | Some (CS.RawRsa k e) -> verify_spec kind code k e tbs signature
+    | Some (CS.RawP256 k) -> verify_spec kind code k B.empty tbs signature
+    | Some (CS.RawP384 k) -> verify_spec kind code k B.empty tbs signature
+    | None -> false
+
+#push-options "--z3rlimit 10"
+let signed_decision (o:option XP.certificate) (ib:B.bytes) (kind:U8.t)
+  (r:sig_info) (tb sb k e:B.bytes)
+  : Lemma
+      (requires r.si_alg <> 0uy /\ sig_ok o r tb sb /\
+        Seq.length tb == SZ.v PK.max_certificate_len /\
+        Seq.length sb == SZ.v PK.max_certificate_len /\
+        kind == K.key_code (CS.certificate_raw_public_key ib) (SZ.v key_cap) (SZ.v key_cap) /\
+        (kind == 1uy ==> CS.certificate_raw_public_key ib == Some (CS.RawRsa k e)) /\
+        (kind == 2uy ==> CS.certificate_raw_public_key ib == Some (CS.RawP256 k)) /\
+        (kind == 3uy ==> CS.certificate_raw_public_key ib == Some (CS.RawP384 k)))
+      (ensures verify_spec kind r.si_alg k e
+        (CL.raw_slice tb 0 (SZ.v r.si_tn)) (CL.raw_slice sb 0 (SZ.v r.si_sn)) ==
+        signed_checked o ib)
+  = let Some v = o in
+    match CS.certificate_raw_public_key ib with
+    | None -> ()
+    | Some (CS.RawRsa _ _) -> ()
+    | Some (CS.RawP256 _) -> ()
+    | Some (CS.RawP384 _) -> ()
+#pop-options
+
 (** [signed_by] of the certificate [c[0, clen)] under the key of the
     certificate [d[0, dlen)]. *)
 fn signed_check (c: A.array U8.t) (#p: perm) (#b: Ghost.erased (Seq.seq U8.t)) (clen: SZ.t{SZ.v clen <= Seq.length b})
   (d: A.array U8.t) (#e: Ghost.erased (Seq.seq U8.t)) (dlen: SZ.t{SZ.v dlen <= Seq.length e})
   requires A.pts_to c #p b ** A.pts_to d e
   returns r: bool
-  ensures A.pts_to c #p b ** A.pts_to d e ** pure (r ==> signed_spec (cert_at b clen) (F.cb e dlen))
+  ensures A.pts_to c #p b ** A.pts_to d e **
+          pure (r == signed_checked (cert_at b clen) (F.cb e dlen) /\
+                (r ==> signed_spec (cert_at b clen) (F.cb e dlen)))
 {
   let tv = A.alloc 0uy PK.max_certificate_len;
   let sv = A.alloc 0uy PK.max_certificate_len;
@@ -1313,6 +1386,8 @@ fn signed_check (c: A.array U8.t) (#p: perm) (#b: Ghost.erased (Seq.seq U8.t)) (
     let kl = lv.(0sz);
     let el = lv.(1sz);
     let ok = verify_sig kind si.si_alg kv kl ev el tv si.si_tn sv si.si_sn;
+    signed_decision (cert_at b clen) (F.cb e dlen) kind si tb sb
+      (CL.raw_slice kb 0 (SZ.v kl)) (CL.raw_slice eb 0 (SZ.v el));
     A.free kv;
     A.free ev;
     A.free lv;

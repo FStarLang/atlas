@@ -2341,9 +2341,8 @@ The X.509 implementation now retains both outcomes for trust-anchor membership,
 leaf copying, parsed issuer-name comparison, signature-algorithm equality,
 validity-time parsing/checking, extension lookup (including buffer-capacity
 rejection), and extension-list validity. The Unix-time adapter retains its
-explicit 64-bit epoch-addition overflow guard. These are exact local contracts,
-not yet completeness of certificate-signature validation, chain validation,
-or the client authentication workflow.
+explicit 64-bit epoch-addition overflow guard. These local contracts do not by
+themselves establish the client authentication workflow.
 Certificate version, KeyUsage, ExtKeyUsage, and issuer BasicConstraints checks
 also retain both outcomes. The issuer decision includes extension-buffer bounds
 and the implementation's signed-64-bit path-length restriction; it does not
@@ -2355,8 +2354,16 @@ limits. `Values.san_checked` models this bounded decision while retaining
 soundness against the existing name-matching specification. `Check.body_checked`
 composes all seven actual body checks, and `Check.cert_checked` includes the
 outer certificate parser, giving exact acceptance and rejection for the full
-certificate-body operation. Certificate signatures, chain traversal, and driver
-authentication journals still need their complete operational replay.
+certificate-body operation.
+Public-key extraction now retains exact RSA, P-256, and P-384 decisions, including
+parse failure, unused bits, unsupported algorithms, and modulus/exponent buffer
+bounds. `Key.key_code` does not restrict issuer keys to the selected server's
+P-256 credential scope. `Check.signature_code` retains signature-algorithm,
+TBSCertificate-copy, signature-copy, and capacity failures; `Check.signed_checked`
+composes these decisions with the actual cryptographic verifier, retaining both
+acceptance and rejection and the original successful-signature soundness.
+Chain traversal and driver authentication journals still need their complete
+operational replay.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
