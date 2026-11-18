@@ -669,6 +669,15 @@ fn tbs_issuer (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (issue
   }
 }
 
+let leaf_checked (extensions:list XP.extension) (hostname:B.bytes) (capacity:nat) : GTot bool =
+  B.length hostname > 0 &&
+  (match C.find_extension extensions C.oid_subject_alt_name with
+   | None -> false
+   | Some value ->
+     B.length value <= capacity &&
+     Va.san_checked value hostname (C.ipv4_address hostname) (SZ.v PK.max_certificate_len) &&
+     extension_fits extensions C.oid_key_usage capacity && C.key_usage_allows extensions 0x80uy)
+
 (** [leaf_ok] for the host [cb hb hlen] if [leaf]. *)
 fn tbs_leaf (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (leaf: bool)
   (h: A.array U8.t) (hlen: SZ.t) (#hb: Ghost.erased (Seq.seq U8.t))
@@ -676,8 +685,9 @@ fn tbs_leaf (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (leaf: b
   requires tbs_rel pm x y ** A.pts_to h hb ** A.pts_to buf old ** pure (scratch old buf blen /\ F.ok_len hb hlen)
   returns r: bool
   ensures tbs_rel pm x y ** A.pts_to h hb ** (exists* d. A.pts_to buf d ** pure (scratch d buf blen)) **
-          pure (r ==> (leaf ==> C.subject_alt_name_ok (C.exts y) (F.cb hb hlen) /\
-                                C.key_usage_allows (C.exts y) 0x80uy))
+          pure (r == (not leaf || leaf_checked (C.exts y) (F.cb hb hlen) (SZ.v blen)) /\
+            (r ==> (leaf ==> C.subject_alt_name_ok (C.exts y) (F.cb hb hlen) /\
+                            C.key_usage_allows (C.exts y) 0x80uy)))
 {
   if (not leaf) {
     true
@@ -743,6 +753,16 @@ let body_ok (y: XP.tbs) (a: XP.alg_id) (t: nat) (leaf: bool) (hb: B.bytes) (issu
   (leaf ==> C.subject_alt_name_ok (C.exts y) hb /\ C.key_usage_allows (C.exts y) 0x80uy) /\
   (issuer ==> bc_spec (C.exts y) below /\ C.key_usage_allows (C.exts y) 0x04uy)
 
+let body_checked (y:XP.tbs) (a:XP.alg_id) (t:nat) (leaf:bool) (hostname:B.bytes)
+  (issuer:bool) (below:nat) : GTot bool =
+  let capacity = SZ.v PK.max_certificate_len in
+  C.is_v3 y && C.alg_same a (XP.tbs_sig_alg y) &&
+  t <= 18446744011573954815 && C.valid_at y (t + C.epoch_seconds) &&
+  C.extensions_ok (C.exts y) &&
+  extension_fits (C.exts y) C.oid_ext_key_usage capacity && C.ext_key_usage_ok (C.exts y) &&
+  (not leaf || leaf_checked (C.exts y) hostname capacity) &&
+  (not issuer || issuer_checked (C.exts y) below capacity)
+
 fn cert_body (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs)
   (a: t_AlgorithmIdentifier) (#pa: perm) (#va: Ghost.erased XP.alg_id)
   (t: U64.t) (leaf: bool) (h: A.array U8.t) (hlen: SZ.t) (#hb: Ghost.erased (Seq.seq U8.t))
@@ -750,7 +770,8 @@ fn cert_body (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs)
   requires tbs_rel pm x y ** arel true d_AlgorithmIdentifier pa a va ** A.pts_to h hb ** pure (F.ok_len hb hlen)
   returns r: bool
   ensures tbs_rel pm x y ** arel true d_AlgorithmIdentifier pa a va ** A.pts_to h hb **
-          pure (r ==> body_ok y va (U64.v t) leaf (F.cb hb hlen) issuer (U32.v below))
+          pure (r == body_checked y va (U64.v t) leaf (F.cb hb hlen) issuer (U32.v below) /\
+            (r ==> body_ok y va (U64.v t) leaf (F.cb hb hlen) issuer (U32.v below)))
 {
   let buf = A.alloc 0uy PK.max_certificate_len;
   let v3 = tbs_v3 x;
@@ -777,6 +798,12 @@ let cert_ok_spec (o: option XP.certificate) (t: nat) (leaf: bool) (hb: B.bytes) 
   | Some v -> C.path_ok v t /\ (leaf ==> C.leaf_ok v hb) /\ (issuer ==> C.issuer_ok v below)
   | None -> False
 
+let cert_checked (value:B.bytes) (t:nat) (leaf:bool) (hostname:B.bytes) (issuer:bool) (below:nat)
+  : GTot bool =
+  match C.parse_certificate value with
+  | None -> false
+  | Some v -> body_checked (XP.cert_tbs v) (XP.cert_sig_alg v) t leaf hostname issuer below
+
 let body_cert (v: XP.certificate) (t: nat) (leaf: bool) (hb: B.bytes) (issuer: bool) (below: nat)
 : Lemma (requires body_ok (XP.cert_tbs v) (XP.cert_sig_alg v) t leaf hb issuer below)
         (ensures cert_ok_spec (Some v) t leaf hb issuer below)
@@ -791,7 +818,8 @@ fn cert_check (c: A.array U8.t) (#p: perm) (#b: Ghost.erased (Seq.seq U8.t)) (le
   requires A.pts_to c #p b ** A.pts_to h hb ** pure (F.ok_len hb hlen)
   returns r: bool
   ensures A.pts_to c #p b ** A.pts_to h hb **
-          pure (r ==> cert_ok_spec (cert_at b len) (U64.v t) leaf (F.cb hb hlen) issuer (U32.v below))
+          pure (r == cert_checked (F.cb b len) (U64.v t) leaf (F.cb hb hlen) issuer (U32.v below) /\
+            (r ==> cert_ok_spec (cert_at b len) (U64.v t) leaf (F.cb hb hlen) issuer (U32.v below)))
 {
   cb_prefix b len;
   half_pos p;

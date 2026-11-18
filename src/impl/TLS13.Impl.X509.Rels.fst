@@ -192,3 +192,39 @@ let gn_ip_eq (pm: perm) (s: S.slice U8.t) (y: asn1_t X.k_GeneralName)
 = let (| id, v |) = y in
   assert (arel true d_GeneralName pm (GeneralName_iPAddress s) (| id, v |) == gn_ip_m pm s (| id, v |))
     by (rtac' true [`%d_GeneralName; `%view_GeneralName; `%gn_ip_m; `%C.gn_ip_address; `%C.id_ip_address; `%ASN1.Syntax.mk_custom_id])
+
+let gn_tag_tac () : FStar.Tactics.Tac unit =
+  FStar.Tactics.norm [delta_only [`%arel; `%lcrel; `%d_GeneralName; `%view_GeneralName;
+      `%C.id_dns_name; `%C.id_ip_address; `%ASN1.Syntax.mk_custom_id]; zeta_full; iota; primops];
+  FStar.Tactics.smt ()
+
+let gn_other_false (pm:perm) (x:t_GeneralName) (y:asn1_t X.k_GeneralName)
+  : Lemma
+      (requires not (GeneralName_dNSName? x) /\ not (GeneralName_iPAddress? x) /\
+        (dfst y == C.id_dns_name \/ dfst y == C.id_ip_address))
+      (ensures arel true d_GeneralName pm x y == pure False)
+  =
+  let (| id, v |) = y in
+  match x with
+  | GeneralName_dNSName _ | GeneralName_iPAddress _ -> false_elim ()
+  | GeneralName_otherName value ->
+    assert (arel true d_GeneralName pm (GeneralName_otherName value) (| id, v |) == pure False)
+      by (gn_tag_tac ())
+  | GeneralName_rfc822Name value ->
+    assert (arel true d_GeneralName pm (GeneralName_rfc822Name value) (| id, v |) == pure False)
+      by (gn_tag_tac ())
+  | GeneralName_x400Address value ->
+    assert (arel true d_GeneralName pm (GeneralName_x400Address value) (| id, v |) == pure False)
+      by (gn_tag_tac ())
+  | GeneralName_directoryName value ->
+    assert (arel true d_GeneralName pm (GeneralName_directoryName value) (| id, v |) == pure False)
+      by (gn_tag_tac ())
+  | GeneralName_ediPartyName value ->
+    assert (arel true d_GeneralName pm (GeneralName_ediPartyName value) (| id, v |) == pure False)
+      by (gn_tag_tac ())
+  | GeneralName_uniformResourceIdentifier value ->
+    assert (arel true d_GeneralName pm (GeneralName_uniformResourceIdentifier value) (| id, v |) == pure False)
+      by (gn_tag_tac ())
+  | GeneralName_registeredID value ->
+    assert (arel true d_GeneralName pm (GeneralName_registeredID value) (| id, v |) == pure False)
+      by (gn_tag_tac ())

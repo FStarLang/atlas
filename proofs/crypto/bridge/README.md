@@ -2342,14 +2342,21 @@ leaf copying, parsed issuer-name comparison, signature-algorithm equality,
 validity-time parsing/checking, extension lookup (including buffer-capacity
 rejection), and extension-list validity. The Unix-time adapter retains its
 explicit 64-bit epoch-addition overflow guard. These are exact local contracts,
-not yet completeness of the full certificate-body, certificate-signature,
-chain-validation, or client authentication workflow.
+not yet completeness of certificate-signature validation, chain validation,
+or the client authentication workflow.
 Certificate version, KeyUsage, ExtKeyUsage, and issuer BasicConstraints checks
 also retain both outcomes. The issuer decision includes extension-buffer bounds
 and the implementation's signed-64-bit path-length restriction; it does not
 incorrectly equate rejection of a larger ASN.1 integer with rejection by the
-unbounded X.509 specification. SubjectAltName/leaf checks and certificate signatures
-still need exact operational decisions before composing full validation replay.
+unbounded X.509 specification.
+SubjectAltName/leaf checks now preserve exact DNS/IPv4 selection, unsupported
+GeneralName rejection, parse failure, and both extension and name-scratch capacity
+limits. `Values.san_checked` models this bounded decision while retaining
+soundness against the existing name-matching specification. `Check.body_checked`
+composes all seven actual body checks, and `Check.cert_checked` includes the
+outer certificate parser, giving exact acceptance and rejection for the full
+certificate-body operation. Certificate signatures, chain traversal, and driver
+authentication journals still need their complete operational replay.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

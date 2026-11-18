@@ -423,7 +423,49 @@ let host_ok (hb: Seq.seq U8.t) (hlen: SZ.t) (ip: N.ip_v) : prop =
 let scratch_ok (dn: Seq.seq U8.t) (nb: A.array U8.t) (nblen: SZ.t) : prop =
   A.length nb == SZ.v nblen /\ SZ.v nblen <= SZ.v PK.max_certificate_len
 
-#push-options "--z3rlimit 80"
+let gn_fits (capacity:nat) (g:asn1_t X.k_GeneralName) : bool =
+  if dfst g = C.id_dns_name then
+    let value = E.leaf_enc ASN1_IA5STRING (C.gn_dns_name g) in
+    0 < B.length value && B.length value <= capacity
+  else if dfst g = C.id_ip_address then
+    let value = E.leaf_enc ASN1_OCTETSTRING (C.gn_ip_address g) in
+    0 < B.length value && B.length value <= capacity
+  else false
+
+let gn_checked (hostname:B.bytes) (ip:option C.ipv4) (capacity:nat)
+  (g:asn1_t X.k_GeneralName) : bool =
+  gn_fits capacity g && C.gn_matches hostname ip g
+
+let rec names_checked (hostname:B.bytes) (ip:option C.ipv4) (capacity:nat)
+  (names:list (asn1_t X.k_GeneralName)) : Tot bool (decreases names) =
+  match names with
+  | [] -> false
+  | name::rest -> gn_checked hostname ip capacity name || names_checked hostname ip capacity rest
+
+let san_checked (value hostname:B.bytes) (ip:option C.ipv4) (capacity:nat) : GTot bool =
+  match XP.parse_full X.k_GeneralNames value with
+  | None -> false
+  | Some names -> names_checked hostname ip capacity names
+
+let name_ids_distinct () : Lemma (C.id_dns_name <> C.id_ip_address) =
+  assert_norm (C.id_dns_name <> C.id_ip_address)
+
+ghost fn gn_other_info (q:perm) (g:t_GeneralName) (hg:asn1_t X.k_GeneralName)
+  requires arel true d_GeneralName q g hg **
+    pure (not (GeneralName_dNSName? g) /\ not (GeneralName_iPAddress? g))
+  ensures arel true d_GeneralName q g hg **
+    pure (dfst hg <> C.id_dns_name /\ dfst hg <> C.id_ip_address)
+{
+  if (dfst hg = C.id_dns_name || dfst hg = C.id_ip_address) {
+    gn_other_false q g hg;
+    rewrite (arel true d_GeneralName q g hg) as pure False;
+    unreachable ()
+  } else {
+    ()
+  }
+}
+
+#push-options "--z3rlimit 10"
 (** Whether the GeneralName [g] names the host, copying it into [nb]. *)
 fn gn_ok (g: t_GeneralName) (#q: perm) (#hg: Ghost.erased (asn1_t X.k_GeneralName))
   (h: A.array U8.t) (hlen: SZ.t) (#hb: Ghost.erased (Seq.seq U8.t)) (ip: N.ip_v)
@@ -432,16 +474,22 @@ fn gn_ok (g: t_GeneralName) (#q: perm) (#hg: Ghost.erased (asn1_t X.k_GeneralNam
            pure (host_ok hb hlen ip /\ scratch_ok dn nb nblen)
   returns r: bool
   ensures arel true d_GeneralName q g hg ** A.pts_to h hb ** (exists* dn'. A.pts_to nb dn' **
-          pure (scratch_ok dn' nb nblen /\ (r ==> C.gn_matches (F.cb hb hlen) (N.to_ip ip) hg)))
+          pure (scratch_ok dn' nb nblen /\
+            r == gn_checked (F.cb hb hlen) (N.to_ip ip) (SZ.v nblen) hg /\
+            (r ==> C.gn_matches (F.cb hb hlen) (N.to_ip ip) hg)))
 {
+  name_ids_distinct ();
+  A.pts_to_len nb;
   match g {
     GeneralName_dNSName s -> {
+      gn_dns_eq q s hg;
+      rewrite (arel true d_GeneralName q g hg) as (gn_dns_m q s hg);
+      dns_open q s hg;
       if (ip.ip_ok) {
+        dns_close q s hg;
+        rewrite (gn_dns_m q s hg) as (arel true d_GeneralName q g hg);
         false
       } else {
-        gn_dns_eq q s hg;
-        rewrite (arel true d_GeneralName q g hg) as (gn_dns_m q s hg);
-        dns_open q s hg;
         with w. assert (S.pts_to s #q w);
         S.pts_to_len s;
         let n = copy_slice s nb nblen;
@@ -462,10 +510,10 @@ fn gn_ok (g: t_GeneralName) (#q: perm) (#hg: Ghost.erased (asn1_t X.k_GeneralNam
       }
     }
     GeneralName_iPAddress s -> {
+      gn_ip_eq q s hg;
+      rewrite (arel true d_GeneralName q g hg) as (gn_ip_m q s hg);
+      ip_open q s hg;
       if (ip.ip_ok) {
-        gn_ip_eq q s hg;
-        rewrite (arel true d_GeneralName q g hg) as (gn_ip_m q s hg);
-        ip_open q s hg;
         with w. assert (S.pts_to s #q w);
         S.pts_to_len s;
         let n = copy_slice s nb nblen;
@@ -484,17 +532,20 @@ fn gn_ok (g: t_GeneralName) (#q: perm) (#hg: Ghost.erased (asn1_t X.k_GeneralNam
           false
         }
       } else {
+        ip_close q s hg;
+        rewrite (gn_ip_m q s hg) as (arel true d_GeneralName q g hg);
         false
       }
     }
     _ -> {
+      gn_other_info q g hg;
       false
     }
   }
 }
 #pop-options
 
-#push-options "--z3rlimit 80 --fuel 2 --ifuel 2"
+#push-options "--z3rlimit 10 --fuel 2 --ifuel 2"
 (** [C.names_match] over the GeneralNames at [input], failing closed. *)
 fn gns_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (#l: Ghost.erased (list (asn1_t X.k_GeneralName)))
@@ -504,7 +555,9 @@ fn gns_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.
            pure (nl_at X.k_GeneralName w 0 (SZ.v count) l /\ host_ok hb hlen ip /\ scratch_ok dn nb nblen)
   returns r: bool
   ensures S.pts_to input #q w ** A.pts_to h hb ** (exists* dn'. A.pts_to nb dn' **
-          pure (scratch_ok dn' nb nblen /\ (r ==> C.names_match (F.cb hb hlen) (N.to_ip ip) l)))
+          pure (scratch_ok dn' nb nblen /\
+            r == names_checked (F.cb hb hlen) (N.to_ip ip) (SZ.v nblen) l /\
+            (r ==> C.names_match (F.cb hb hlen) (N.to_ip ip) l)))
 {
   let mut off = 0sz;
   let mut i = count;
@@ -516,7 +569,11 @@ fn gns_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.
     A.pts_to h hb ** A.pts_to nb dn' **
     pure (scratch_ok dn' nb nblen /\
           (vf ==> C.names_match (F.cb hb hlen) (N.to_ip ip) l) /\
+          (vf ==> names_checked (F.cb hb hlen) (N.to_ip ip) (SZ.v nblen) l) /\
           (not vf ==> nl_at X.k_GeneralName w (SZ.v voff) (SZ.v vi) (nl_rest X.k_GeneralName w (SZ.v voff) (SZ.v vi)) /\
+                      names_checked (F.cb hb hlen) (N.to_ip ip) (SZ.v nblen)
+                        (nl_rest X.k_GeneralName w (SZ.v voff) (SZ.v vi)) ==
+                        names_checked (F.cb hb hlen) (N.to_ip ip) (SZ.v nblen) l /\
                       (C.names_match (F.cb hb hlen) (N.to_ip ip) (nl_rest X.k_GeneralName w (SZ.v voff) (SZ.v vi)) ==>
                        C.names_match (F.cb hb hlen) (N.to_ip ip) l)))
   decreases ((if !fin then 0 else 1) + SZ.v (!i))
@@ -539,6 +596,12 @@ fn gns_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.
     }
   };
   let vf = !fin;
+  if (not vf) {
+    with voff vi. assert (pts_to off voff ** pts_to i vi);
+    nl_at_nil X.k_GeneralName w (SZ.v voff)
+      (nl_rest X.k_GeneralName w (SZ.v voff) (SZ.v vi));
+    ()
+  };
   vf
 }
 #pop-options
@@ -552,6 +615,7 @@ fn san_ok (buf: A.array U8.t) (#p: perm) (#d: Ghost.erased (Seq.seq U8.t)) (len:
   returns r: bool
   ensures A.pts_to buf #p d ** A.pts_to h hb ** (exists* dn'. A.pts_to nb dn' **
           pure (scratch_ok dn' nb nblen /\
+                r == san_checked (Seq.slice d 0 (SZ.v len)) (F.cb hb hlen) (N.to_ip ip) (SZ.v nblen) /\
                 (r ==> (match XP.parse_full X.k_GeneralNames (Seq.slice d 0 (SZ.v len)) with
                         | Some gs -> C.names_match (F.cb hb hlen) (N.to_ip ip) gs
                         | None -> false))))
