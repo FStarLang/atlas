@@ -2079,6 +2079,11 @@ or partial protected flight. The controller receives only public configuration,
 entry/fuel, serialization and per-operation transport choices; DH/HKDF remains
 internal. This is deterministic correspondence, not yet a probability-law or
 cryptographic-bound transfer theorem.
+`ClientStartupSampling.classical_expectation` exposes the exact joint law of
+the three classical startup draws as nested conditional RNG calls, each with
+its actual extended history. All three attempts remain present even when an
+earlier one fails. This supplies the startup part of the pending entropy
+factorization without assuming independent seeds or conditioning on success.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

@@ -138,6 +138,104 @@ let run_normalized (rng:Random.source) (policy:Random.failure_policy) (history:R
   batch_normalized widths policy history;
   D.expect_map (batch widths (Random.ideal_source policy) history) observed (fun _ -> 1.0R)
 
+private let batch_expectation (size:nat) (rest:list nat) (rng:Random.source) (history:RT.trace)
+  (test:samples (size::rest) -> Tot real)
+  : Lemma (
+      D.expect (batch (size::rest) rng history) test ==
+      D.expect (rng history size) (fun value ->
+        D.expect (batch rest rng (L.append history [{RT.width=size; RT.value=value}]))
+          (fun tail -> test (prepend size value rest tail))))
+  =
+  batch_step size rest rng history test;
+  D.expect_bind (rng history size) (batch_after size rest rng history) test;
+  let one (value:option (B.bytes_of_len size))
+    : Lemma (
+        D.expect (batch_after size rest rng history value) test ==
+        D.expect (batch rest rng (L.append history [{RT.width=size; RT.value=value}]))
+          (fun tail -> test (prepend size value rest tail))) =
+    D.expect_map (batch rest rng (L.append history [{RT.width=size; RT.value=value}]))
+      (prepend size value rest) test in
+  FStar.Classical.forall_intro one;
+  D.expect_ext (rng history size)
+    (fun value -> D.expect (batch_after size rest rng history value) test)
+    (fun value -> D.expect (batch rest rng (L.append history [{RT.width=size; RT.value=value}]))
+      (fun tail -> test (prepend size value rest tail)))
+
+let classical_samples (random own:option (B.bytes_of_len 32))
+  (auxiliary:option (B.bytes_of_len 32){not KEX.client_offers_hybrid})
+  : draws:samples widths{draws == [{RT.width=32; RT.value=random};
+      {RT.width=32; RT.value=own}; {RT.width=32; RT.value=auxiliary}]} =
+  let third = prepend 32 auxiliary [] [] in
+  assert (third == [{RT.width=32; RT.value=auxiliary}]);
+  let second = prepend 32 own [32] third in
+  assert (second == [{RT.width=32; RT.value=own}; {RT.width=32; RT.value=auxiliary}]);
+  let draws = prepend 32 random [32;32] second in
+  assert (widths == [32;32;32])
+    by (FStar.Tactics.norm [delta_only [`%widths; `%L.append]; iota; zeta]; FStar.Tactics.smt ());
+  assert (draws == [{RT.width=32; RT.value=random};
+    {RT.width=32; RT.value=own}; {RT.width=32; RT.value=auxiliary}]);
+  draws
+
+let after_classical_draw (history:RT.trace) (value:option (B.bytes_of_len 32)) : RT.trace =
+  L.append history [{RT.width=32; RT.value=value}]
+
+let classical_expectation (rng:Random.source) (history:RT.trace) (test:outcome -> Tot real)
+  : Lemma
+      (requires not KEX.client_offers_hybrid)
+      (ensures
+        D.expect (run rng history) test ==
+        D.expect (rng history 32) (fun random ->
+          D.expect (rng (after_classical_draw history random) 32) (fun own ->
+            D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+              test (observed (classical_samples random own auxiliary))))))
+  =
+  assert (widths == [32;32;32])
+    by (FStar.Tactics.norm [delta_only [`%widths; `%L.append]; iota; zeta]; FStar.Tactics.smt ());
+  assert (run rng history == D.map observed (batch widths rng history)) by (FStar.Tactics.trefl ());
+  D.expect_map (batch widths rng history) observed test;
+  D.expect_ext (batch widths rng history)
+    (fun (draws:samples widths) -> test (observed draws))
+    (fun (draws:samples [32;32;32]) -> test (observed draws));
+  batch_expectation 32 [32;32] rng history (fun draws -> test (observed draws));
+  let outer (random:option (B.bytes_of_len 32))
+    : Lemma (
+        D.expect (batch [32;32] rng (after_classical_draw history random))
+          (fun rest -> test (observed (prepend 32 random [32;32] rest))) ==
+        D.expect (rng (after_classical_draw history random) 32) (fun own ->
+          D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+            test (observed (classical_samples random own auxiliary))))) =
+    let after_one rest = test (observed (prepend 32 random [32;32] rest)) in
+    batch_expectation 32 [32] rng (after_classical_draw history random) after_one;
+    let inner (own:option (B.bytes_of_len 32))
+      : Lemma (
+          D.expect (batch [32] rng (after_classical_draw (after_classical_draw history random) own))
+            (fun rest -> after_one (prepend 32 own [32] rest)) ==
+          D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+            test (observed (classical_samples random own auxiliary)))) =
+      batch_expectation 32 [] rng (after_classical_draw (after_classical_draw history random) own)
+        (fun rest -> after_one (prepend 32 own [32] rest));
+      D.expect_ext (rng (after_classical_draw (after_classical_draw history random) own) 32)
+        (fun auxiliary -> D.expect (batch [] rng
+          (L.append (after_classical_draw (after_classical_draw history random) own)
+            [{RT.width=32; RT.value=auxiliary}]))
+          (fun rest -> after_one (prepend 32 own [32] (prepend 32 auxiliary [] rest))))
+        (fun auxiliary -> test (observed (classical_samples random own auxiliary))) in
+    FStar.Classical.forall_intro inner;
+    D.expect_ext (rng (after_classical_draw history random) 32)
+      (fun own -> D.expect (batch [32] rng
+        (L.append (after_classical_draw history random) [{RT.width=32; RT.value=own}]))
+        (fun rest -> after_one (prepend 32 own [32] rest)))
+      (fun own -> D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32)
+        (fun auxiliary -> test (observed (classical_samples random own auxiliary)))) in
+  FStar.Classical.forall_intro outer;
+  D.expect_ext (rng history 32)
+    (fun random -> D.expect (batch [32;32] rng (L.append history [{RT.width=32; RT.value=random}]))
+      (fun rest -> test (observed (prepend 32 random [32;32] rest))))
+    (fun random ->
+      D.expect (rng (after_classical_draw history random) 32) (fun own ->
+        D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+          test (observed (classical_samples random own auxiliary)))))
+
 private let start_widths (start:CS.handshake_start)
   : Lemma (L.map (fun event -> event.RT.width) (CLH.start_draws start) == widths)
   =
