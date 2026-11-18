@@ -656,7 +656,7 @@ fn copy_validation_config
                   st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors /\
                 SZ.v cfg.validation_time_seconds ==
                   st0.CS.cs_model.CS.model_config.CS.config_validation_time.X.seconds_since_epoch /\
-                (cfg.validation_is_client ==>
+                (cfg.validation_is_client <==>
                   st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint))
 {
   unfold (connection_exactly c st0);

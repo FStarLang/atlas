@@ -545,7 +545,7 @@ fn driver_copy_validation_config_indexed
                   'st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors /\
                 SZ.v cfg.CQ.validation_time_seconds ==
                   'st0.CS.cs_model.CS.model_config.CS.config_validation_time.X.seconds_since_epoch /\
-                (cfg.CQ.validation_is_client ==>
+                (cfg.CQ.validation_is_client <==>
                   'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint))
 {
   open_driver_connection_indexed d;
@@ -589,7 +589,7 @@ fn driver_copy_validation_config
                   'st0.CS.cs_model.CS.model_config.CS.config_trust_store.X.anchors /\
                 SZ.v cfg.CQ.validation_time_seconds ==
                   'st0.CS.cs_model.CS.model_config.CS.config_validation_time.X.seconds_since_epoch /\
-                (cfg.CQ.validation_is_client ==>
+                (cfg.CQ.validation_is_client <==>
                   'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint))
 {
   unfold (driver_exactly d 'st0 'buffered 'pending_len);
@@ -640,6 +640,7 @@ fn driver_validate_certificate_indexed
             'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
           pts_to payload payload_bytes **
           pure (B.length payload_bytes == SZ.v payload_len /\
+                ok == AT.certificate_decision 'st0 (SZ.v payload_len) /\
                 (ok ==> CT.local_input_wf 'st0 CT.LocalValidateCertificate payload_bytes))
 {
   let cert : erased GCert.certificate =
@@ -729,6 +730,7 @@ fn driver_validate_certificate
           driver_exactly d 'st0 'buffered 'pending_len **
           pts_to payload payload_bytes **
           pure (B.length payload_bytes == SZ.v payload_len /\
+                ok == AT.certificate_decision 'st0 (SZ.v payload_len) /\
                 (ok ==> CT.local_input_wf 'st0 CT.LocalValidateCertificate payload_bytes))
 {
   unfold (driver_exactly d 'st0 'buffered 'pending_len);
@@ -2080,6 +2082,7 @@ fn top_driver_process_one_local_action_indexed
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            pure (AT.internal_processed result) **
            pure (AT.signature_checked 'st0 result) **
+           pure (AT.certificate_checked 'st0 result (SZ.v certificate_public_key_len)) **
            pure (C.next_local_action_exact 'st0 (B.length network_out_bytes) 0
              result.ready_local_action) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
@@ -2109,6 +2112,7 @@ fn top_driver_process_one_local_action_indexed
                    TChannel.application_log 'st0)
 {
   reveal_opaque (`%AT.signature_checked) AT.signature_checked;
+  reveal_opaque (`%AT.certificate_checked) AT.certificate_checked;
   let step =
     driver_handshake_step_indexed
       #log
@@ -2599,6 +2603,7 @@ fn top_driver_process_one_local_action_traced
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            pure (AT.signature_checked 'st0 result) **
+           pure (AT.certificate_checked 'st0 result (SZ.v certificate_public_key_len)) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -2676,6 +2681,7 @@ fn top_driver_process_one_local_action
   ensures exists* st1 network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
            Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
            pure (AT.signature_checked 'st0 result) **
+           pure (AT.certificate_checked 'st0 result (SZ.v certificate_public_key_len)) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to auth_leaf_der auth_leaf_der_bytes **

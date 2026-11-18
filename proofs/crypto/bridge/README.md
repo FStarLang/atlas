@@ -2371,6 +2371,12 @@ validation theorem against `X509.Spec.validate_chain` remains intact; these
 operational predicates do not incorrectly claim completeness against its
 unbounded policy. Driver authentication journals and the public client controller
 still need to consume the exact validator result and peer-installation transition.
+The actual client's configuration-copy and validator wrappers now retain the
+exact client-role and validation decisions. `ActionTrace.certificate_checked`
+also characterizes top-level local dispatch using its actual authentication
+payload capacity: undersized buffers and failed validation leave the selected
+action unprocessed. This receipt is not yet carried through the whole workflow
+journal.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

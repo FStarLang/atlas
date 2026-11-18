@@ -14,6 +14,7 @@ module Crypto = TLS13.Crypto.Spec
 module T = TLS13.Types
 module Sem = TLS13.Wire.Semantics
 module X = TLS13.X509.Spec
+module XV = TLS13.Impl.X509.Validate
 
 let write_complete (result:DS.ready_local_action_result) : bool =
   not result.DS.ready_local_processed ||
@@ -29,6 +30,28 @@ let internal_only (result:DS.ready_local_action_result) : prop =
   result.DS.ready_local_processed ==>
     result.DS.ready_local_action.CT.next_local_kind <> CT.LocalValidateCertificate /\
     result.DS.ready_local_action.CT.next_local_kind <> CT.LocalVerifyCertificateSignature
+
+let certificate_decision (before:CS.connection_state) (output_length:nat) : GTot bool =
+  let cfg = before.CS.cs_model.CS.model_config in
+  match before.CS.cs_model.CS.model_handshake.CS.hs_certificate with
+  | None -> false
+  | Some cert ->
+    cfg.CS.config_role = CS.ClientEndpoint &&
+    XV.validate_into_checked cfg.CS.config_server_name
+      cfg.CS.config_validation_time.X.seconds_since_epoch cfg.CS.config_trust_store.X.anchors
+      (Sem.certificate_entries cert) output_length
+
+[@@"opaque_to_smt"]
+let certificate_checked (before:CS.connection_state) (result:DS.ready_local_action_result)
+  (capacity:nat) : prop =
+  (result.DS.ready_local_action.CT.next_local_ready /\
+   result.DS.ready_local_action.CT.next_local_kind == CT.LocalValidateCertificate) ==>
+    (match before.CS.cs_model.CS.model_handshake.CS.hs_certificate,
+       before.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_leaf_der with
+     | Some _, Some leaf ->
+       result.DS.ready_local_processed ==
+         (B.length leaf <= capacity && certificate_decision before (B.length leaf))
+     | _ -> True)
 
 [@@"opaque_to_smt"]
 let signature_checked (before:CS.connection_state) (result:DS.ready_local_action_result) : prop =
