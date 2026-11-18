@@ -1803,8 +1803,16 @@ an accepted causal server read from the fresh started-server state. It derives
 the common ClientHello transcript, matching selected public share and both
 wire-history alignments. Acceptance also forces the client's physical write
 to have completed; a partial write cannot account for the consumed record.
-Extracting fresh server startup from the public journal and composing these
-paired prefix receipts with `PeerServerHello` remain work.
+`ServerInitialPrefix.public_initial` now extracts fresh server startup and
+the bounded ClientHello receive round from public Accept. The actual
+`BufferedWorkflow.run_indexed` retains `StartServer` on the same journal
+witness as its transport and entropy receipt; this fact is propagated through
+`BufferedTopHandshake` and `BufferedAccept`. Generic continuation entry points
+are not required to start a new server. The prefix accounts for zero fuel,
+listen/transport failure before entering the handshake, receive rejection and
+exhaustion. Startup consumes one iteration, draws no entropy, and yields the
+exact started-server state rather than assuming it. Composing these paired
+prefix receipts with `PeerServerHello` remains work.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

@@ -44,7 +44,8 @@ let current_result_indexed (d:DS.top_server_driver) (read_fuel:nat) (initial_rec
       (status = BW.HandshakeTransportFailed) (status = BW.HandshakeOk) draws steps /\
       HT.reads_from initial_received steps /\ BW.read_budget read_fuel steps /\
       BW.bounded_draws fuel status draws /\ BW.selection_source before after draws /\
-      SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status)
+      SigTrace.source identity secret before after draws /\ BW.replay_status fuel after steps == Some status /\
+      BW.startup_shape fuel steps)
 
 fn run_connected_indexed
   (#log:GR.ref RT.trace)

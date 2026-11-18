@@ -157,6 +157,27 @@ let current_handshake_indexed
       SigTrace.source identity secret before after draws /\
       replay_status fuel after steps == Some last /\ read_budget read_fuel steps)
 
+let startup_shape (fuel:nat) (steps:list HT.step) : prop =
+  if fuel = 0 then steps == []
+  else match steps with
+  | first::_ -> first.HT.action == HT.StartServer
+  | [] -> False
+
+let current_handshake_indexed_where
+  (d:DS.buffered_driver) (read_fuel:nat) (received:B.bytes)
+  (log:GR.ref RT.trace) (identity secret:B.bytes)
+  (history:RT.trace) (fuel:nat) (last:handshake_status)
+  (before after:CS.connection_state) (certificate_chain buffered:B.bytes) (buffered_len:SZ.t)
+  (condition:list HT.step -> prop)
+  : slprop =
+  exists* draws steps.
+    GR.pts_to log (List.append history draws) **
+    HC.journal d received before after certificate_chain identity secret buffered buffered_len
+      (2 * fuel) (last = HandshakeTransportFailed) (last = HandshakeOk) draws steps **
+    pure (bounded_draws fuel last draws /\ selection_source before after draws /\
+      SigTrace.source identity secret before after draws /\
+      replay_status fuel after steps == Some last /\ read_budget read_fuel steps /\ condition steps)
+
 ghost fn forget_input_indices
   (#log:GR.ref RT.trace) (d:DS.buffered_driver) (read_fuel fuel:nat) (last:handshake_status)
   requires current_handshake_indexed d read_fuel 'received log 'identity 'secret 'history fuel last 'before 'after
@@ -172,6 +193,14 @@ ghost fn observe_handshake
       'history fuel last 'before 'after **
     Interrupted.after_write (last <> HandshakeTransportFailed)
       d 'after 'certificate_chain 'identity 'buffered 'buffered_len
+
+ghost fn forget_journal_condition
+  (#log:GR.ref RT.trace) (d:DS.buffered_driver) (read_fuel fuel:nat) (last:handshake_status)
+  (condition:list HT.step -> prop)
+  requires current_handshake_indexed_where d read_fuel 'received log 'identity 'secret 'history fuel last 'before 'after
+    'certificate_chain 'buffered 'buffered_len condition
+  ensures current_handshake_indexed d read_fuel 'received log 'identity 'secret 'history fuel last 'before 'after
+    'certificate_chain 'buffered 'buffered_len
 
 fn run_indexed
   (#log:GR.ref RT.trace)
@@ -205,10 +234,10 @@ fn run_indexed
   returns result:handshake_result
   ensures
     exists* st1 buffered_after material_after network_out_bytes app_out_bytes.
-      current_handshake_indexed d (SZ.v local_fuel) 'received log 'credential_identity
+      current_handshake_indexed_where d (SZ.v local_fuel) 'received log 'credential_identity
         (O.private_material d.DS.buffered_driver_credentials)
         'history (SZ.v fuel) result.handshake_status 'st0 st1
-        'certificate_chain buffered_after result.handshake_pending_len **
+        'certificate_chain buffered_after result.handshake_pending_len (startup_shape (SZ.v fuel)) **
       pts_to empty_payload 'empty_payload_bytes **
       pts_to material_payload material_after **
       pts_to network_out network_out_bytes **

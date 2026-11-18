@@ -1,0 +1,101 @@
+module Atlas.KeySchedule.ServerInitialPrefix
+
+module B = TLS13.Bytes
+module CS = TLS13.Spec.StateMachine
+module CM = TLS13.Impl.ConnectionState.Model
+module HT = TLS13.Impl.Server.HandshakeTrace
+module RT = TLS13.Crypto.RandomTrace
+module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
+module Accept = TLS13.Impl.Server.Driver.BufferedAccept
+module Hello = Atlas.KeySchedule.ServerClientHelloPrefix
+module Clear = Atlas.KeySchedule.CleartextWire
+module History = Common.TCP.History
+module CH = TLS13.Wire.Generated.ClientHello
+module M = TLS13.Messages
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let initial (config:CS.connection_config{
+    config.config_role == CS.ServerEndpoint /\ Some? config.config_server})
+  : Lemma (CM.can_start_server (CS.initial config))
+  = ()
+
+let startup (identity secret:B.bytes) (before after:CS.connection_state)
+  (steps:list HT.step) (fuel:nat) (last:Workflow.handshake_status) : GTot prop =
+  if fuel = 0 then steps == [] /\ after == before /\ last == Workflow.HandshakeExhausted
+  else match steps with
+  | first::rest ->
+    first.before == before /\ first.action == HT.StartServer /\
+    first.after == CM.started_server_state before /\
+    Hello.pending first.after /\ HT.step_draws first.action == [] /\
+    HT.draws steps == HT.draws rest /\
+    HT.follows identity secret first.after after rest /\
+    (if fuel > 0 then Workflow.replay_status (fuel-1) after rest == Some last else False)
+  | [] -> False
+
+let extract_startup (identity secret:B.bytes) (before after:CS.connection_state)
+  (steps:list HT.step) (fuel:nat) (last:Workflow.handshake_status)
+  : Lemma
+      (requires HT.follows identity secret before after steps /\
+        Workflow.startup_shape fuel steps /\ Workflow.replay_status fuel after steps == Some last)
+      (ensures startup identity secret before after steps fuel last)
+  =
+  if fuel = 0 then ()
+  else match steps with
+  | first::rest ->
+    assert (HT.valid identity secret first);
+    assert (CM.can_start_server before)
+  | [] -> false_elim ()
+
+let receipt (hello:CH.clientHello) (identity secret:B.bytes)
+  (before after:CS.connection_state) (steps:list HT.step)
+  (fuel:nat) (last:Workflow.handshake_status) : GTot prop =
+  startup identity secret before after steps fuel last /\
+  (if fuel = 0 then True
+   else match steps with
+   | first::rest -> Hello.receipt hello identity secret first.after after rest (fuel-1) last
+   | [] -> False)
+
+let extract (hello:CH.clientHello{Clear.profile (M.ClientHello hello)}) (identity secret:B.bytes)
+  (before after:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  (fuel:nat) (last:Workflow.handshake_status) (tail:B.bytes)
+  : Lemma
+      (requires HT.follows identity secret before after steps /\ HT.reads_from received steps /\
+        Workflow.startup_shape fuel steps /\ Workflow.replay_status fuel after steps == Some last /\
+        History.bytes_exact_prefix (HT.received received steps)
+          (B.append (CM.started_server_state before).cs_wire_log.raw_received
+            (B.append (Clear.packet (M.ClientHello hello)) tail)))
+      (ensures receipt hello identity secret before after steps fuel last)
+  =
+  if fuel = 0 then extract_startup identity secret before after steps fuel last
+  else
+  let remaining : nat = fuel-1 in
+  extract_startup identity secret before after steps fuel last;
+  match steps with
+  | first::rest ->
+    Hello.extract hello identity secret first.after after rest received remaining last tail
+  | [] -> false_elim ()
+
+let public_initial (config:CS.connection_config{
+    config.config_role == CS.ServerEndpoint /\ Some? config.config_server})
+  (hello:CH.clientHello{Clear.profile (M.ClientHello hello)}) (identity secret:B.bytes)
+  (after:CS.connection_state) (steps:list HT.step) (draws:RT.trace)
+  (fuel:nat) (status:Accept.accept_status) (last:option Workflow.handshake_status) (tail:B.bytes)
+  : Lemma
+      (requires Accept.execution (CS.initial config) after identity secret fuel status last steps draws /\
+        HT.reads_from B.empty steps /\
+        History.bytes_exact_prefix (HT.received B.empty steps)
+          (B.append (CM.started_server_state (CS.initial config)).cs_wire_log.raw_received
+            (B.append (Clear.packet (M.ClientHello hello)) tail)))
+      (ensures
+        (match last with
+         | None -> steps == [] /\ draws == [] /\ after == CS.initial config /\
+             (status == Accept.BufferedAcceptListenFailed \/ status == Accept.BufferedAcceptTransportFailed)
+         | Some inner ->
+           status == Accept.handshake_status inner /\
+           receipt hello identity secret (CS.initial config) after steps fuel inner))
+  =
+  initial config;
+  match last with
+  | None -> ()
+  | Some inner -> extract hello identity secret (CS.initial config) after steps B.empty fuel inner tail

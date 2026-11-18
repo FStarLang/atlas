@@ -47,7 +47,7 @@ let execution (before after:CS.connection_state) (identity secret:B.bytes)
    | None -> steps == [] /\ draws == [] /\ before == after /\
        (status == BufferedAcceptListenFailed \/ status == BufferedAcceptTransportFailed)
    | Some hs -> status == handshake_status hs /\ BW.bounded_draws fuel hs draws /\
-       BW.replay_status fuel after steps == Some hs /\
+       BW.replay_status fuel after steps == Some hs /\ BW.startup_shape fuel steps /\
        (hs = BW.HandshakeTransportFailed <==> not (HT.complete steps)))
 
 let current_outcome (d:DS.top_server_driver) (st:CS.connection_state)
