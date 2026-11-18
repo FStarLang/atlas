@@ -112,7 +112,7 @@ let local_event_success_correct
   (kind:ST.local_event_kind)
   (payload:B.bytes)
   : prop =
-  kind == ST.LocalDeriveSharedSecret /\
+  (kind == ST.LocalDeriveSharedSecret /\
   resp.ST.status == ST.StepOk ==>
   exists (shared:TLS13.Crypto.Spec.x25519_shared_secret).
    st1 == CM.derived_shared_secret_state st0 shared /\
@@ -127,7 +127,10 @@ let local_event_success_correct
        | Some client_public ->
          CryptoSpec.kex_shared g payload client_public == Some shared
        | None -> False)
-    | None -> False)
+    | None -> False)) /\
+  (kind == ST.LocalDeriveSharedSecret /\
+   TLS13.Impl.ConnectionState.LocalHandshake.server_x25519_derivable st0 payload ==>
+   resp.ST.status == ST.StepOk)
 
 fn process_local_event_indexed
   (#log:GR.ref RT.trace)

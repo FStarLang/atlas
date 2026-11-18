@@ -228,7 +228,9 @@ let derive_shared_secret_from_payload_correct
             (CL.raw_slice payload 32 64)
             client_public == Some shared
         | None -> False)
-      | None -> False))
+      | None -> False)) /\
+  (TLS13.Impl.ConnectionState.LocalHandshake.server_x25519_derivable
+    st0 (CL.raw_slice payload 32 64) ==> resp.ST.status == ST.StepOk)
 
 noextract
 let select_derive_from_payload_success_correct

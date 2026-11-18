@@ -943,6 +943,15 @@ fn try_derive_shared_secret
              connection_exactly c st0) **
           pure (client_x25519_derivable st0 ==> ok)
 
+let server_x25519_derivable (st:CS.connection_state) (private_key:B.bytes) : GTot prop =
+  stored_client_hello_kex_group st == CryptoSpec.KexX25519 /\
+  (match st.CS.cs_model.CS.model_handshake.CS.hs_client_hello with
+   | Some hello ->
+     (match CS.client_hello_kex hello CryptoSpec.KexX25519 with
+      | Some peer -> Some? (CryptoSpec.x25519_shared private_key peer)
+      | None -> False)
+   | None -> False)
+
 fn try_derive_server_shared_secret_from_private_array
   (c:connection_state)
   (server_private_key:array U8.t)
@@ -1006,7 +1015,8 @@ fn try_derive_server_shared_secret_from_private_array
                        (derived_shared_secret_state st0 shared))
            else
              connection_exactly c st0 **
-             ArrPts.pts_to server_private_key 'server_private_key_bytes)
+             ArrPts.pts_to server_private_key 'server_private_key_bytes) **
+           pure (server_x25519_derivable st0 (Ghost.reveal 'server_private_key_bytes) ==> ok)
 
 fn try_install_client_handshake_traffic_keys
   (c:connection_state)

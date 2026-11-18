@@ -5973,7 +5973,8 @@ fn try_derive_server_shared_secret_from_private_array
                        (derived_shared_secret_state st0 shared))
            else
              connection_exactly c st0 **
-             ArrPts.pts_to server_private_key 'server_private_key_bytes)
+             ArrPts.pts_to server_private_key 'server_private_key_bytes) **
+          pure (server_x25519_derivable st0 (Ghost.reveal 'server_private_key_bytes) ==> ok)
 {
   unfold (connection_exactly c st0);
   unfold (connection_model_exactly c st0.CS.cs_model);
@@ -6139,6 +6140,9 @@ fn try_derive_server_shared_secret_from_private_array
     true
   } else {
     with shared_old. assert (ArrPts.pts_to shared_out shared_old);
+    lemma_x25519_call_complete kex_group (Ghost.reveal 'server_private_key_bytes)
+      (Ghost.reveal peer_share) shared_old crypto_ok;
+    assert (pure (not (server_x25519_derivable st0 (Ghost.reveal 'server_private_key_bytes))));
     fold (client_hello_metadata_exactly
     c.handshake.messages.client_hello_has_server_name
     c.handshake.messages.client_hello_server_name_len

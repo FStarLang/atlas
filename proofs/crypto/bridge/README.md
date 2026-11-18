@@ -2048,6 +2048,13 @@ secret; a partial write selects no protected flight. This removes a supplied
 plan-matching premise on these branches. It does not yet rule out the separate
 pre-write protocol-failure branch admitted by the current server receipt, or
 establish the joint execution law.
+The low-level server derivation now also proves success whenever the stored
+X25519 share and supplied private seed have a successful shared-secret result.
+This converse is preserved through `Server.Keys`, `Server`, the indexed
+buffered local-event wrapper, and the payload derivation receipt. It mirrors
+the existing client completeness guarantee and changes no executable branch.
+The remaining ServerHello send-readiness and composite-flight receipts must
+carry the converse before the pre-write failure branch can be eliminated.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
