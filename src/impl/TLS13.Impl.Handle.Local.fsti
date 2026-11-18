@@ -17,6 +17,27 @@ module CLS = TLS13.Impl.ConnectionState.LocalSend
 module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module L = FStar.List.Tot
+module X = TLS13.X509.Spec
+module Bounds = TLS13.Impl.ConnectionState.Bounds
+
+let validation_peer (before:CS.connection_state) : GTot (option X.peer_identity) =
+  let cfg = before.CS.cs_model.CS.model_config in
+  match before.CS.cs_model.CS.model_handshake.CS.hs_certificate with
+  | None -> None
+  | Some cert ->
+    X.validate_chain cfg.CS.config_server_name cfg.CS.config_validation_time
+      cfg.CS.config_trust_store (TLS13.Wire.Semantics.certificate_entries cert)
+
+let validation_ready (before:CS.connection_state) : prop =
+  let model = before.CS.cs_model in
+  let hs = model.CS.model_handshake in
+  model.CS.model_control == CS.ControlHandshaking CS.HsCertificateReceived /\
+  model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  hs.CS.hs_validated_peer == None /\ Some? hs.CS.hs_certificate /\
+  Some? hs.CS.hs_buffers.CS.hb_certificate_leaf_der /\
+  (match validation_peer before with
+   | None -> False
+   | Some peer -> B.length peer.X.leaf_public_key <= Bounds.max_public_key_len)
 
 let startup_response
   (before after:CS.connection_state)
@@ -123,6 +144,16 @@ let local_execution_result
        exists shared.
          after == CM.derived_shared_secret_state before shared /\
          CS.legal_event before.CS.cs_model (CS.ConnLocalEvent (CS.LocalDeriveSharedSecret shared))
+     else
+       resp.CT.status == CT.IllegalTransition /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  else if kind = CT.LocalValidateCertificate then
+    resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
+    (resp.CT.status == CT.StepOk <==> validation_ready before) /\
+    (if resp.CT.status == CT.StepOk then
+       exists peer.
+         validation_peer before == Some peer /\
+         after == CM.validated_certificate_state before peer
      else
        resp.CT.status == CT.IllegalTransition /\
        after == CM.local_fail_state before CM.tls_unexpected_message_error)

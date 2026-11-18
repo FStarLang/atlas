@@ -29,6 +29,18 @@ module RT = TLS13.Crypto.RandomTrace
 module GR = Pulse.Lib.GhostReference
 module L = FStar.List.Tot
 
+#push-options "--z3rlimit 10"
+private let validation_input (before:CS.connection_state) (payload:B.bytes)
+  : Lemma
+      (requires CT.local_input_wf before CT.LocalValidateCertificate payload)
+      (ensures before.CS.cs_model.CS.model_control ==
+          CS.ControlHandshaking CS.HsCertificateReceived ==>
+        validation_peer before == Some (CT.local_validation_peer before payload))
+  = match before.CS.cs_model.CS.model_handshake.CS.hs_certificate with
+    | None -> ()
+    | Some _ -> ()
+#pop-options
+
 (* The ABI local-event path is always an *explicit* request to send a
    KeyUpdate, either from the public API (spontaneous initiation) or from the
    scheduler, which performs its own [app_key_update_response_pending] check
@@ -865,6 +877,7 @@ fn handle_local_event_traced_core
     }
   }
     LocalValidateCertificate -> {
+    validation_input 'st0 (Ghost.reveal 'payload_bytes);
     let ready = CQ.can_validate_certificate c payload_len;
     if ready {
       let peer = Ghost.hide (CT.local_validation_peer 'st0 (Ghost.reveal 'payload_bytes));
