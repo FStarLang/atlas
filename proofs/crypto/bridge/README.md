@@ -1811,8 +1811,13 @@ witness as its transport and entropy receipt; this fact is propagated through
 are not required to start a new server. The prefix accounts for zero fuel,
 listen/transport failure before entering the handshake, receive rejection and
 exhaustion. Startup consumes one iteration, draws no entropy, and yields the
-exact started-server state rather than assuming it. Composing these paired
-public prefix receipts into one whole-journal theorem remains work.
+exact started-server state rather than assuming it.
+`PeerInitialPrefix.public_accepted` assembles the accepted prefix directly
+from the fresh public Connect and Accept journals. It extracts the actual
+client startup draws, proves complete ClientHello transport and the exact
+server receive entry, and retains both suffix journals, their physical read
+indices, entropy accounting and two-iteration fuel consumption. It does not
+assume a separately supplied selected-client or started-server snapshot.
 For an accepted actual ClientHello pair, `ClientHelloProduction.classical`
 and `PeerClientHello.accepted` derive the classical X25519 server profile
 when the configured client does not offer hybrid KEX. They also derive the
@@ -1824,6 +1829,8 @@ are derived, not supplied. The suffix uses the same client entropy history and
 the server's cumulative physical read history. This is still a branch theorem:
 it does not condition away failures in the eventual probabilistic model, nor
 does it establish the joint execution law or cryptographic security bound.
+Combining the accepted public prefix with all stopped/failure branches of
+both endpoints into one whole-execution result remains work.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

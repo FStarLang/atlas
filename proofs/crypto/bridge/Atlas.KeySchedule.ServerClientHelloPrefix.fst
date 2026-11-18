@@ -65,6 +65,19 @@ let rec journal_extends (initial:B.bytes) (steps:list HT.step)
     journal_extends next rest;
     Transport.prefix_transitive initial next (HT.received next rest)
 
+let first_probe (identity secret:B.bytes) (before:CS.connection_state{pending before})
+  (after:CS.connection_state) (first:HT.step) (rest:list HT.step)
+  (fuel:pos) (last:Workflow.handshake_status)
+  : Lemma
+      (requires HT.follows identity secret before after (first::rest) /\
+        Workflow.replay_status fuel after (first::rest) == Some last)
+      (ensures first.before == before /\ first.after == before /\
+        first.action == HT.Local BL.LocalNotReady [])
+  =
+  match first.action with
+  | HT.Local status local_steps -> local_result identity secret before first.after status local_steps
+  | _ -> false_elim ()
+
 let receipt (hello:CH.clientHello) (identity secret:B.bytes)
   (before after:CS.connection_state) (steps:list HT.step)
   (fuel:nat) (last:Workflow.handshake_status) : GTot prop =
