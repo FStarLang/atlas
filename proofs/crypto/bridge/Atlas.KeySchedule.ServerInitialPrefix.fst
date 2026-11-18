@@ -12,6 +12,7 @@ module Clear = Atlas.KeySchedule.CleartextWire
 module History = Common.TCP.History
 module CH = TLS13.Wire.Generated.ClientHello
 module M = TLS13.Messages
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -99,3 +100,32 @@ let public_initial (config:CS.connection_config{
   match last with
   | None -> ()
   | Some inner -> extract hello identity secret (CS.initial config) after steps B.empty fuel inner tail
+
+let public_empty (config:CS.connection_config{config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes) (after:CS.connection_state) (steps:list HT.step) (draws:RT.trace)
+  (fuel:nat) (status:Accept.accept_status) (last:option Workflow.handshake_status)
+  : Lemma
+      (requires Accept.execution (CS.initial config) after identity secret fuel status last steps draws /\
+        HT.reads_from B.empty steps /\ History.bytes_exact_prefix (HT.received B.empty steps) B.empty)
+      (ensures draws == [] /\ HT.sent B.empty steps == B.empty /\
+        (match last with
+         | None -> steps == [] /\ after == CS.initial config /\
+             (status == Accept.BufferedAcceptListenFailed \/ status == Accept.BufferedAcceptTransportFailed)
+         | Some inner -> inner == Workflow.HandshakeExhausted /\ status == Accept.BufferedAcceptExhausted /\
+             (if fuel = 0 then steps == [] /\ after == CS.initial config
+              else after == CM.started_server_state (CS.initial config))))
+  =
+  match last with
+  | None -> ()
+  | Some inner ->
+    if fuel = 0 then ()
+    else
+    let remaining : nat = fuel-1 in
+    extract_startup identity secret (CS.initial config) after steps fuel inner;
+    match steps with
+    | first::rest ->
+      Seq.lemma_eq_intro (B.append B.empty B.empty) B.empty;
+      Seq.lemma_eq_elim (B.append B.empty B.empty) B.empty;
+      assert (first.after.cs_wire_log.raw_sent == B.empty /\ first.after.cs_wire_log.raw_received == B.empty);
+      Hello.empty_stream identity secret first.after after rest B.empty remaining inner
+    | [] -> false_elim ()

@@ -136,3 +136,54 @@ let public_initial (config:CS.connection_config{config.config_role == CS.ClientE
   match last with
   | None -> ()
   | Some inner -> extract 20000 (CS.initial config) after history final_history steps fuel inner
+
+let no_client_hello (steps:list HT.step) : prop =
+  match steps with
+  | _::_::send::_ ->
+    (match send.action with
+     | HT.Local result _ _ -> result.ready_local_resp.status <> CT.StepOk
+     | _ -> False)
+  | _ -> True
+
+let public_no_hello (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
+  (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
+  (fuel:nat) (status:DS.driver_workflow_status) (last:option DS.driver_workflow_status)
+  : Lemma
+      (requires HT.follows (CS.initial config) after history final_history steps /\
+        Connect.completion (CS.initial config) after history final_history fuel status last steps /\
+        no_client_hello steps)
+      (ensures HT.sent B.empty steps == B.empty /\
+        (match last with
+         | None -> steps == [] /\ after == CS.initial config /\ final_history == history /\
+             status == DS.DriverWorkflowStepFailed
+         | Some inner -> receipt 20000 (CS.initial config) after history final_history steps fuel inner))
+  =
+  public_initial config after history final_history steps fuel status last;
+  match last with
+  | None -> ()
+  | Some inner ->
+    if fuel = 0 then ()
+    else match steps with
+    | first::rest ->
+      let draws = ID.indefinite_description_ghost RT.trace
+        (Startup.outcome (CS.initial config) after history final_history first rest fuel inner) in
+      assert (HT.step_sent B.empty first.action == B.empty);
+      (match first.action with
+       | HT.Local result _ _ ->
+         if result.ready_local_resp.status = CT.StepOk then (
+           Startup.selected_frame (CS.initial config) first.after draws;
+           match rest with
+           | drained::tail ->
+             assert (HT.Drained? drained.action);
+             (match tail with
+              | [] -> ()
+              | send::more ->
+                assert (Hello.receipt 20000 first.after after first.final_history final_history tail (fuel-1) inner);
+                assert (more == []);
+                assert (HT.step_sent B.empty send.action == B.empty);
+                assert (HT.sent B.empty tail == B.empty));
+             assert (HT.sent B.empty rest == B.empty)
+           | [] -> false_elim ()
+         ) else assert (rest == [])
+       | _ -> false_elim ())
+    | [] -> false_elim ()

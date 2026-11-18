@@ -1851,6 +1851,15 @@ the client waiting until exhaustion; a partial write instead gives its real
 send failure. In both cases the client retains exactly its startup draws and
 its post-send state. This case does not require the non-hybrid restriction,
 since neither endpoint reaches shared-secret derivation.
+`public_no_hello` also pairs all public client branches without successful
+ClientHello production: pre-handshake connect failure, zero/early outer fuel,
+startup RNG failure and metadata rejection. It retains the full client prefix
+receipt, including attempted draws, while deriving empty physical output from
+both endpoints and zero server entropy. `ServerInitialPrefix.public_empty`
+derives the exact server pre-accept failure or exhaustion state from an empty
+causal stream; it does not invent a dummy ClientHello or assume a successful
+read. Remaining aggregation must also cover server termination before its
+ClientHello receive round and assemble the complete case partition.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

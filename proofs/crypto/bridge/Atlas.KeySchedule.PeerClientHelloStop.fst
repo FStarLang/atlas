@@ -164,3 +164,37 @@ let public_stopped
      | [] -> false_elim ()
    else assert (client_tail == []));
   draws,start
+
+let public_no_hello
+  (client_config:CS.connection_config{client_config.config_role == CS.ClientEndpoint})
+  (server_config:CS.connection_config{server_config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes)
+  (client_after:CS.connection_state) (history final_history:RT.trace) (client_steps:list CH.step)
+  (client_fuel:nat) (client_status:DS.driver_workflow_status) (client_last:option DS.driver_workflow_status)
+  (server_after:CS.connection_state) (server_steps:list HT.step) (server_draws:RT.trace)
+  (server_fuel:nat) (server_status:Accept.accept_status) (server_last:option Workflow.handshake_status)
+  : Lemma
+      (requires
+        CH.follows (CS.initial client_config) client_after history final_history client_steps /\
+        Connect.completion (CS.initial client_config) client_after history final_history
+          client_fuel client_status client_last client_steps /\ Client.no_client_hello client_steps /\
+        Accept.execution (CS.initial server_config) server_after identity secret
+          server_fuel server_status server_last server_steps server_draws /\
+        HT.reads_from B.empty server_steps /\
+        History.bytes_exact_prefix (HT.received B.empty server_steps) (CH.sent B.empty client_steps))
+      (ensures
+        CH.sent B.empty client_steps == B.empty /\ HT.sent B.empty server_steps == B.empty /\ server_draws == [] /\
+        (match client_last with
+         | None -> client_steps == [] /\ client_after == CS.initial client_config /\ final_history == history /\
+             client_status == DS.DriverWorkflowStepFailed
+         | Some inner ->
+           Client.receipt 20000 (CS.initial client_config) client_after history final_history client_steps client_fuel inner) /\
+        (match server_last with
+         | None -> server_steps == [] /\ server_after == CS.initial server_config /\
+             (server_status == Accept.BufferedAcceptListenFailed \/ server_status == Accept.BufferedAcceptTransportFailed)
+         | Some inner -> inner == Workflow.HandshakeExhausted /\ server_status == Accept.BufferedAcceptExhausted /\
+             (if server_fuel = 0 then server_steps == [] /\ server_after == CS.initial server_config
+              else server_after == CM.started_server_state (CS.initial server_config))))
+  =
+  Client.public_no_hello client_config client_after history final_history client_steps client_fuel client_status client_last;
+  Server.public_empty server_config identity secret server_after server_steps server_draws server_fuel server_status server_last

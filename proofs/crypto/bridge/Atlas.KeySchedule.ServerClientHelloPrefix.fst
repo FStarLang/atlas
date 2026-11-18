@@ -16,6 +16,7 @@ module Transport = Atlas.KeySchedule.ClientFlightTransport
 module History = Common.TCP.History
 module CH = TLS13.Wire.Generated.ClientHello
 module M = TLS13.Messages
+module W = TLS13.Wire.Spec
 module ID = FStar.IndefiniteDescription
 module Seq = FStar.Seq
 module SZ = FStar.SizeT
@@ -138,4 +139,44 @@ let extract (hello:CH.clientHello{Clear.profile (M.ClientHello hello)}) (identit
            | _ -> false_elim ())
         | [] -> false_elim ())
      | _ -> false_elim ())
+  | [] -> false_elim ()
+
+let empty_stream (identity secret:B.bytes) (before:CS.connection_state{pending before})
+  (after:CS.connection_state) (steps:list HT.step) (received:B.bytes)
+  (fuel:nat) (last:Workflow.handshake_status)
+  : Lemma
+      (requires HT.follows identity secret before after steps /\ HT.reads_from received steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        History.bytes_exact_prefix (HT.received received steps) before.cs_wire_log.raw_received)
+      (ensures after == before /\ last == Workflow.HandshakeExhausted /\
+        HT.draws steps == [] /\ HT.sent before.cs_wire_log.raw_sent steps == before.cs_wire_log.raw_sent)
+  =
+  if fuel = 0 then ()
+  else match steps with
+  | local::network::rest ->
+    first_probe identity secret before after local (network::rest) fuel last;
+    assert (HT.Network? network.action /\ network.before == before);
+    assert (HT.follows identity secret network.after after rest);
+    let midway = HT.step_received received network.action in
+    journal_extends midway rest;
+    assert (Receive.received network == midway);
+    Receive.input_history identity secret network;
+    (match network.action with
+     | HT.Network _ _ _ _ result ->
+       (match result.completed_drive_outcome with
+        | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+          let bytes = BN.result_input input in
+          assert (B.length bytes == 0);
+          assert (W.record_prefix_incomplete bytes);
+          false_elim ()
+        | BS.DriveExhausted ->
+          assert (rest == []);
+          assert (HT.draws (network::rest) == []);
+          assert (HT.sent before.cs_wire_log.raw_sent (network::rest) == before.cs_wire_log.raw_sent);
+          assert (after == network.after /\ network.after == before)
+        | _ -> false_elim ())
+     | _ -> false_elim ())
+  | [local] ->
+    first_probe identity secret before after local [] fuel last;
+    false_elim ()
   | [] -> false_elim ()
