@@ -2095,6 +2095,19 @@ unreached startup/refresh, failed entropy, sentinel collisions, and partial
 transport. These are internal probability spaces, not public exposure of the
 seeds or entropy journals. The actual endpoint probability-law connection and
 replacement-key observation/security transfer are still outstanding.
+`EntropyProgram` reuses SSProve's oracle syntax for sequential entropy requests.
+Its trace-to-expectation theorem derives equality of observed executions from
+pointwise exact trace correctness under any common history-dependent RNG
+source, without assuming probabilistic equivalence. Sequentiality excludes
+unrecorded random choices and empty failure trees; a terminating trace witness
+prevents vacuous trace premises. `HandshakeProgram` gives the canonical staged
+entropy-call tree and proves that its receipts realize exact traces, including
+all three startup attempts and the optional refresh/signing calls.
+`HandshakeProgramLaw.equivalent` proves this tree has exactly the
+`HandshakeSampling.run` distribution for any RNG source. It preserves the
+actual accumulated history at every call and does not condition on success.
+Instantiating trace transfer with actual endpoint computation trees and
+transferring replacement-key public observations remain separate obligations.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
