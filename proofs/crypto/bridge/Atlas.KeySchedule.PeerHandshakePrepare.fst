@@ -77,7 +77,13 @@ let prepared (p:P.primitives) (x:X.functions{X.realizes x})
        let input = Controller.prepare p x p256 serialize r.client_config
          (ServerTransport.select packet family fuel write index) startup hello in
        if Some? hello.decision then input == None
-       else flight_receipt r family write index input)
+       else flight_receipt r family write index input /\
+         (match r.server_steps with
+          | _::_::_::first::_ ->
+            (exists view. Sample.project x p256 r.client_config startup hello == Some view /\
+              (ServerTransport.run packet view write index).sent ==
+                E.from_bytes (HT.step_sent B.empty first.HT.action))
+          | _ -> False))
 
 let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes x})
   (p256:Client.p256_public_function{Client.realizes_p256 p256})

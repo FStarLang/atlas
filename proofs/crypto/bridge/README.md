@@ -2069,6 +2069,16 @@ accepted-refresh, or successful-write premise. Whenever a refresh is reached,
 its stopped outcomes select no protected flight; a completed refresh derives
 the actual complete/partial write status and exact post-Hello input. Missing
 startup and refresh retain their original receipts and empty entropy suffixes.
+`PeerHandshakeObservation.actual` now constructs the staged handshake outcome
+from those receipts and the actual post-Hello/signing continuation. It proves
+the startup/refresh gates, retains the actual startup batch, and identifies the
+entire server entropy suffix, including signing failure and installation
+exhaustion. Its public `sent` projection equals the server's whole physical
+output in every case: empty early output, partial ServerHello, and the complete
+or partial protected flight. The controller receives only public configuration,
+entry/fuel, serialization and per-operation transport choices; DH/HKDF remains
+internal. This is deterministic correspondence, not yet a probability-law or
+cryptographic-bound transfer theorem.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
