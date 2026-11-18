@@ -2108,6 +2108,22 @@ all three startup attempts and the optional refresh/signing calls.
 actual accumulated history at every call and does not condition on success.
 Instantiating trace transfer with actual endpoint computation trees and
 transferring replacement-key public observations remain separate obligations.
+`PeerHandshakeProgram` derives canonical trace acceptance from the actual
+paired receipt, using the startup history extension and the whole server
+entropy journal rather than an assumed canonical outcome.
+`EntropyProgram.transfer_observations` permits different internal result types
+with existentially related traces, so proof-only receipt witnesses need not
+be exposed or made into executable observation functions.
+`PeerHandshakeDistribution.equivalent` uses these results to prove the
+physical server-output law for any sequential entropy tree whose leaves
+satisfy the actual endpoint contracts, per-operation public transport policy,
+fixed public configuration/entry/fuel, and exact journal provenance. Its output
+distribution equals the independent-seed staged model and has total mass one.
+This is a conditional computation-tree theorem: the tree and its per-leaf
+admissibility must still be obtained from the Pulse endpoint execution.
+It is not a construction of that execution tree, nor the final cryptographic
+theorem. Joint client observations, replacement-key correspondence, and the
+SSProve bound transfer remain outstanding.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

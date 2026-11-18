@@ -145,51 +145,85 @@ private let rec witness (#a:Type0) (p:code a)
     {RT.width=width; RT.value=None}::events,result
   | _ -> false_elim ()
 
-let rec transfer (#a #b:Type0) (actual:code a) (specification:code b)
-  (observe:a -> Tot b) (rng:Random.source) (history:RT.trace) (test:b -> Tot real)
+let corresponds (#a #b #v:Type0) (actual:code a) (specification:code b)
+  (left:a -> Tot v) (right:b -> Tot v) : prop =
+  forall events result. executes actual events result ==>
+    exists expected. executes specification events expected /\ left result == right expected
+
+let rec transfer_observations (#a #b #v:Type0) (actual:code a) (specification:code b)
+  (left:a -> Tot v) (right:b -> Tot v) (rng:Random.source) (history:RT.trace) (test:v -> Tot real)
   : Lemma
-      (requires sequential actual /\ sequential specification /\ sound actual specification observe)
-      (ensures D.expect (run actual rng history) (fun value -> test (observe value)) ==
-        D.expect (run specification rng history) test)
+      (requires sequential actual /\ sequential specification /\ corresponds actual specification left right)
+      (ensures D.expect (run actual rng history) (fun value -> test (left value)) ==
+        D.expect (run specification rng history) (fun value -> test (right value)))
       (decreases actual)
   =
   match actual, specification with
   | O.Ret value, O.Ret expected ->
     assert (executes actual [] value);
-    assert (expected == observe value)
+    assert (left value == right expected)
   | O.Ret value, O.Call _ _ ->
     assert (executes actual [] value);
-    assert (executes specification [] (observe value));
+    let expected = FStar.IndefiniteDescription.indefinite_description_ghost b
+      (fun expected -> executes specification [] expected /\ left value == right expected) in
     false_elim ()
   | O.Call width cont, O.Ret _ ->
     let events,result = witness actual in
     assert (Cons? events);
-    assert (executes specification events (observe result));
+    let expected = FStar.IndefiniteDescription.indefinite_description_ghost b
+      (fun expected -> executes specification events expected /\ left result == right expected) in
     false_elim ()
   | O.Call width cont, O.Call expected next ->
     let events,result = witness actual in
     assert (Cons? events);
-    assert (executes specification events (observe result));
+    let expected_result = FStar.IndefiniteDescription.indefinite_description_ghost b
+      (fun expected -> executes specification events expected /\ left result == right expected) in
     assert (width == expected);
     let one (value:response width)
       : Lemma (
           D.expect (run (cont value) rng (L.append history [{RT.width=width; RT.value=value}]))
-            (fun result -> test (observe result)) ==
-          D.expect (run (next value) rng (L.append history [{RT.width=width; RT.value=value}])) test) =
+            (fun result -> test (left result)) ==
+          D.expect (run (next value) rng (L.append history [{RT.width=width; RT.value=value}]))
+            (fun result -> test (right result))) =
       let trace_law (tail:RT.trace) (result:a)
-        : Lemma (executes (cont value) tail result ==> executes (next value) tail (observe result)) =
-        assert (executes (cont value) tail result ==>
-          executes actual ({RT.width=width; RT.value=value}::tail) result);
-        assert (executes actual ({RT.width=width; RT.value=value}::tail) result ==>
-          executes specification ({RT.width=width; RT.value=value}::tail) (observe result)) in
+        : Lemma (executes (cont value) tail result ==>
+            exists expected. executes (next value) tail expected /\ left result == right expected) =
+        FStar.Classical.impl_intro (fun _ ->
+          assert (executes actual ({RT.width=width; RT.value=value}::tail) result);
+          let expected = FStar.IndefiniteDescription.indefinite_description_ghost b
+            (fun expected -> executes specification ({RT.width=width; RT.value=value}::tail) expected /\
+              left result == right expected) in
+          FStar.Classical.exists_intro
+            (fun expected -> executes (next value) tail expected /\ left result == right expected)
+            expected) in
       FStar.Classical.forall_intro (fun tail -> FStar.Classical.forall_intro (trace_law tail));
-      transfer (cont value) (next value) observe rng
+      transfer_observations (cont value) (next value) left right rng
         (L.append history [{RT.width=width; RT.value=value}]) test in
     FStar.Classical.forall_intro one;
-    call rng history width cont (fun value -> test (observe value));
-    call rng history width next test;
+    call rng history width cont (fun value -> test (left value));
+    call rng history width next (fun value -> test (right value));
     D.expect_ext (rng history width)
       (fun value -> D.expect (run (cont value) rng (L.append history [{RT.width=width; RT.value=value}]))
-        (fun result -> test (observe result)))
-      (fun value -> D.expect (run (next value) rng (L.append history [{RT.width=width; RT.value=value}])) test)
+        (fun result -> test (left result)))
+      (fun value -> D.expect (run (next value) rng (L.append history [{RT.width=width; RT.value=value}]))
+        (fun result -> test (right result)))
   | _, _ -> false_elim ()
+
+let transfer (#a #b:Type0) (actual:code a) (specification:code b)
+  (observe:a -> Tot b) (rng:Random.source) (history:RT.trace) (test:b -> Tot real)
+  : Lemma
+      (requires sequential actual /\ sequential specification /\ sound actual specification observe)
+      (ensures D.expect (run actual rng history) (fun value -> test (observe value)) ==
+        D.expect (run specification rng history) test)
+  =
+  let identity (value:b) = value in
+  let one (events:RT.trace) (result:a)
+    : Lemma (executes actual events result ==>
+        exists expected. executes specification events expected /\ observe result == identity expected) =
+    FStar.Classical.impl_intro (fun _ ->
+      FStar.Classical.exists_intro
+        (fun expected -> executes specification events expected /\ observe result == identity expected)
+        (observe result)) in
+  FStar.Classical.forall_intro (fun events -> FStar.Classical.forall_intro (one events));
+  transfer_observations actual specification observe identity rng history test;
+  D.expect_ext (run specification rng history) (fun result -> test (identity result)) test
