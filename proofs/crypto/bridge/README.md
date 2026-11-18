@@ -1812,7 +1812,18 @@ are not required to start a new server. The prefix accounts for zero fuel,
 listen/transport failure before entering the handshake, receive rejection and
 exhaustion. Startup consumes one iteration, draws no entropy, and yields the
 exact started-server state rather than assuming it. Composing these paired
-prefix receipts with `PeerServerHello` remains work.
+public prefix receipts into one whole-journal theorem remains work.
+For an accepted actual ClientHello pair, `ClientHelloProduction.classical`
+and `PeerClientHello.accepted` derive the classical X25519 server profile
+when the configured client does not offer hybrid KEX. They also derive the
+client's untouched Finished/key slots and the transcript-size bound.
+`PeerServerHello.from_client_hello` composes that pair with actual successful
+ServerHello production and the client completion receipt. Common transcripts,
+the selected public/private share, wire alignment and receive-entry conditions
+are derived, not supplied. The suffix uses the same client entropy history and
+the server's cumulative physical read history. This is still a branch theorem:
+it does not condition away failures in the eventual probabilistic model, nor
+does it establish the joint execution law or cryptographic security bound.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

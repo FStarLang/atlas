@@ -102,6 +102,7 @@ let selected_frame (before after:CS.connection_state) (draws:RT.trace)
         after.cs_model.model_control == CS.ControlHandshaking CS.HsStarted /\
         Some? after.cs_model.model_handshake.hs_start /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
+        after.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
         after.cs_model.model_handshake.hs_transcript == before.cs_model.model_handshake.hs_transcript /\
         after.cs_wire_log == before.cs_wire_log /\
         (CS.protected_handshake_buffer_empty before.cs_model ==> CS.protected_handshake_buffer_empty after.cs_model))

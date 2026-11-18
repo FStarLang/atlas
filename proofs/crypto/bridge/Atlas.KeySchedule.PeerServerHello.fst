@@ -28,6 +28,14 @@ module History = Common.TCP.History
 module ID = FStar.IndefiniteDescription
 module Prefix = Atlas.KeySchedule.ServerHelloPrefix
 module Wire = Atlas.KeySchedule.ClientServerHelloWire
+module CM = TLS13.Impl.ConnectionState.Model
+module CT = TLS13.Impl.Client.Types
+module BS = Common.BufferedStream
+module BN = TLS13.Impl.Server.Driver.BufferedNetwork
+module Startup = Atlas.KeySchedule.ClientStartup
+module ClientHello = Atlas.KeySchedule.PeerClientHello
+module ReceiveHello = Atlas.KeySchedule.ServerClientHello
+module KEX = TLS13.KEX
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -112,6 +120,71 @@ let actual (x:X.functions{X.realizes x}) (template:Flight.server_flight) (identi
   Client.from_stream x hello flight shared before after start own seed
     history final_history received steps fuel last capacity;
   shared, sample
+
+let from_client_hello (x:X.functions{X.realizes x}) (template:Flight.server_flight) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer}) (config:CS.server_config)
+  (f:Server.families template.certificate_chain signer) (write:Write.writer) (index:nat)
+  (client_config:CS.connection_config{client_config.config_role == CS.ClientEndpoint})
+  (server_config:CS.connection_config{server_config.config_role == CS.ServerEndpoint})
+  (startup_draws:RT.trace) (send:CH.step) (receive:HT.step)
+  (first:HT.step) (material:B.bytes_of_len 128) (output:BH.flight_output)
+  (server_after:CS.connection_state) (tail:list HT.step) (server_received:B.bytes)
+  (server_fuel:pos) (server_last:Workflow.handshake_status)
+  (after:CS.connection_state) (history final_history:RT.trace) (received:B.bytes) (steps:list CH.step)
+  (fuel:nat) (last:DS.driver_workflow_status) (capacity:nat{1766 <= capacity})
+  : Ghost (C.secret & option Signing.nonce)
+      (requires not KEX.client_offers_hybrid /\
+        Startup.selected (CS.initial client_config) send.before startup_draws /\
+        CH.valid send /\ CH.output_capacity capacity [send] /\
+        (match send.action with
+         | CH.Local result _ _ -> result.ready_local_resp.status == CT.StepOk
+         | _ -> False) /\
+        receive.before == CM.started_server_state (CS.initial server_config) /\
+        HT.valid identity secret receive /\
+        (match receive.action with
+         | HT.Network _ _ _ _ result -> BS.DriveYield? result.BN.completed_drive_outcome
+         | _ -> False) /\
+        History.bytes_exact_prefix (ReceiveHello.received receive)
+          (CH.step_sent send.before.cs_wire_log.raw_sent send.action) /\
+        first.before == receive.after /\ first.action == HT.Flight BH.ServerFlightOk material output /\
+        history == send.final_history /\ server_received == ReceiveHello.received receive /\
+        received == send.after.cs_wire_log.raw_received /\
+        C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        first.before.cs_model.model_config.config_server == Some config /\
+        config.server_certificate_chain == template.certificate_chain /\
+        HT.follows identity secret first.before server_after (first::tail) /\ HT.ordered (first::tail) /\
+        HT.reads_from server_received (first::tail) /\
+        Workflow.replay_status server_fuel server_after (first::tail) == Some server_last /\
+        Server.write_policy server_fuel (first::tail) write index /\
+        CH.follows send.after after history final_history steps /\ CH.reads_from received steps /\
+        CW.replay_status fuel after steps == Some last /\ CH.output_capacity capacity steps /\
+        History.bytes_exact_prefix (CH.received received steps)
+          (HT.sent first.before.cs_wire_log.raw_sent (first::tail)))
+      (ensures (fun (shared,sample) ->
+        CH.write_complete send.action /\ send.final_history == send.history /\
+        HT.step_draws receive.action == [] /\
+        Install.pending first.after /\ B.length first.after.cs_model.model_handshake.hs_transcript <= 16762 /\
+        first.after.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
+        (exists (start:CS.handshake_start) (own:C.x25519_private).
+          send.after.cs_model.model_handshake.hs_start == Some start /\
+          start.start_client_key_share_private == Some own /\
+          start.start_client_key_share_public == x.public own /\
+          x.shared own (x.public (CL.raw_slice material 32 64)) == Some shared) /\
+        (let result = Server.observed template.certificate_chain signer f
+           (server_fuel-1) write (index+1) first.after sample in
+         E.to_bytes result.output.sent == HT.sent first.before.cs_wire_log.raw_sent (first::tail) /\
+         HT.draws (first::tail) == {RT.width=128; RT.value=Some material}::result.draws) /\
+        (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
+         let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
+         Client.completion_receipt (Production.message first.before material) flight shared
+           send.after after history final_history steps fuel last)))
+  =
+  ClientHello.accepted client_config server_config identity secret startup_draws send receive capacity;
+  let start = Some?.v send.after.cs_model.model_handshake.hs_start in
+  let own = Some?.v start.start_client_key_share_private in
+  actual x template identity secret signer config f write index first material output
+    server_after tail server_received server_fuel server_last send.after after start own
+    history final_history received steps fuel last capacity
 
 let partial (identity secret:B.bytes)
   (first:HT.step{Production.profile first.before}) (material:B.bytes_of_len 128) (output:BH.flight_output)

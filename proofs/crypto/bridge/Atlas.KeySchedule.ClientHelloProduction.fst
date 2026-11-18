@@ -19,6 +19,7 @@ module CPI = Common.ProtocolImplementation
 module History = Common.TCP.History
 module M = TLS13.Messages
 module W = TLS13.Wire.Spec
+module Sem = TLS13.Wire.Semantics
 module Seq = FStar.Seq
 module SP = FStar.Seq.Properties
 module SZ = FStar.SizeT
@@ -28,6 +29,18 @@ module ID = FStar.IndefiniteDescription
 
 let packet (start:CS.handshake_start) : GTot B.bytes =
   CS.serialized_cleartext_tls_message (M.TlsHandshake (M.ClientHello (CM.client_hello_of_start start)))
+
+let classical (start:CS.handshake_start{start.start_client_hybrid_private == None})
+  : Lemma
+      (CS.client_hello_hybrid_key_share (CM.client_hello_of_start start) == None /\
+       CM.client_hello_kex_group_for (CM.client_hello_of_start start) == C.KexX25519)
+  =
+  assert_norm (Sem.clientHello_key_share_x25519mlkem768
+    (CM.client_hello_of_start {start with start_client_hybrid_private = None}) == None);
+  assert_norm (Sem.clientHello_key_share_x25519
+    (CM.client_hello_of_start {start with start_client_hybrid_private = None}) ==
+    Some start.start_client_key_share_public);
+  assert ({start with start_client_hybrid_private = None} == start)
 
 let state (before after:CS.connection_state) (start:CS.handshake_start{CM.valid_start start})
   : Lemma
@@ -39,6 +52,7 @@ let state (before after:CS.connection_state) (start:CS.handshake_start{CM.valid_
         after.cs_model.model_config == before.cs_model.model_config /\
         after.cs_model.model_handshake.hs_start == Some start /\
         after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
+        after.cs_model.model_handshake.hs_client_finished == before.cs_model.model_handshake.hs_client_finished /\
         after.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\
         after.cs_model.model_handshake.hs_transcript ==
           B.append before.cs_model.model_handshake.hs_transcript

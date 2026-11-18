@@ -15,6 +15,7 @@ module Initial = Atlas.KeySchedule.ClientInitialPrefix
 module Production = Atlas.KeySchedule.ClientHelloProduction
 module Receive = Atlas.KeySchedule.ServerClientHello
 module Client = Atlas.KeySchedule.ClientServerHelloPrefix
+module Server = Atlas.KeySchedule.ServerHelloProduction
 module Clear = Atlas.KeySchedule.CleartextWire
 module Transport = Atlas.KeySchedule.ClientFlightTransport
 module History = Common.TCP.History
@@ -58,6 +59,11 @@ let accepted (client_config:CS.connection_config{client_config.config_role == CS
       (ensures
         CH.write_complete send.action /\ Client.pending send.after /\
         send.final_history == send.history /\ HT.step_draws receive.action == [] /\
+        (not KEX.client_offers_hybrid ==> Server.profile receive.after) /\
+        send.after.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        send.after.cs_model.model_handshake.hs_client_finished == None /\
+        send.after.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        B.length send.after.cs_model.model_handshake.hs_transcript <= 16640 /\
         send.after.cs_model.model_handshake.hs_transcript == receive.after.cs_model.model_handshake.hs_transcript /\
         send.after.cs_wire_log.raw_received == receive.after.cs_wire_log.raw_sent /\
         send.after.cs_wire_log.raw_sent == receive.after.cs_wire_log.raw_received /\
@@ -93,6 +99,7 @@ let accepted (client_config:CS.connection_config{client_config.config_role == CS
     (CH.step_sent send.before.cs_wire_log.raw_sent send.action) packet;
   Receive.actual hello identity secret receive B.empty;
   Receive.state hello receive.before receive.after packet;
+  (if not KEX.client_offers_hybrid then Production.classical start);
   Receive.input_history identity secret receive;
   match send.action, receive.action with
   | CH.Local result network _, HT.Network _ _ _ _ received ->
