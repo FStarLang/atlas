@@ -199,23 +199,43 @@ let ver_accept (v: t_TBSCertificate_version_opt) : bool =
   | TBSCertificate_version_present (Small i) -> i = 2L
   | _ -> false
 
-#push-options "--ifuel 2 --z3rlimit 40"
+#push-options "--ifuel 2 --z3rlimit 10"
 ghost fn ver_info (pm: perm) (v: t_TBSCertificate_version_opt) (y: XP.tbs)
-  requires ver_m pm v y ** pure (ver_accept v)
-  ensures ver_m pm v y ** pure (C.is_v3 y)
+  requires ver_m pm v y
+  ensures ver_m pm v y ** pure (ver_accept v <==> C.is_v3 y)
 {
-  if (Default? (XP.tbs_version y)) {
-    rewrite (ver_m pm v y) as pure False;
-    unreachable ()
-  } else {
-    rewrite (ver_m pm v y)
-         as (asn1_int_rel asn1_any_integer_bound pm (TBSCertificate_version_present?.v v) (Nondefault?.v' (XP.tbs_version y)));
-    rewrite (asn1_int_rel asn1_any_integer_bound pm (TBSCertificate_version_present?.v v) (Nondefault?.v' (XP.tbs_version y)))
-         as pure ((I64.v (Small?._0 (TBSCertificate_version_present?.v v)) <: int) == (Nondefault?.v' (XP.tbs_version y) <: int));
-    rewrite pure ((I64.v (Small?._0 (TBSCertificate_version_present?.v v)) <: int) == (Nondefault?.v' (XP.tbs_version y) <: int))
-         as (asn1_int_rel asn1_any_integer_bound pm (TBSCertificate_version_present?.v v) (Nondefault?.v' (XP.tbs_version y)));
-    rewrite (asn1_int_rel asn1_any_integer_bound pm (TBSCertificate_version_present?.v v) (Nondefault?.v' (XP.tbs_version y)))
-         as (ver_m pm v y)
+  match v {
+    TBSCertificate_version_absent -> {
+      if (Default? (XP.tbs_version y)) {
+        ()
+      } else {
+        rewrite (ver_m pm v y) as pure False;
+        unreachable ()
+      }
+    }
+    TBSCertificate_version_present value -> {
+      if (Default? (XP.tbs_version y)) {
+        rewrite (ver_m pm v y) as pure False;
+        unreachable ()
+      } else {
+        rewrite (ver_m pm v y)
+          as (asn1_int_rel asn1_any_integer_bound pm value (Nondefault?.v' (XP.tbs_version y)));
+        unfold (asn1_int_rel asn1_any_integer_bound pm value (Nondefault?.v' (XP.tbs_version y)));
+        match value {
+          Small _ -> {
+            fold (asn1_int_rel asn1_any_integer_bound pm value (Nondefault?.v' (XP.tbs_version y)));
+            rewrite (asn1_int_rel asn1_any_integer_bound pm value (Nondefault?.v' (XP.tbs_version y)))
+              as (ver_m pm v y)
+          }
+          Big _ -> {
+            assert (pure (Nondefault?.v' (XP.tbs_version y) <> 2));
+            fold (asn1_int_rel asn1_any_integer_bound pm value (Nondefault?.v' (XP.tbs_version y)));
+            rewrite (asn1_int_rel asn1_any_integer_bound pm value (Nondefault?.v' (XP.tbs_version y)))
+              as (ver_m pm v y)
+          }
+        }
+      }
+    }
   }
 }
 #pop-options
@@ -223,15 +243,13 @@ ghost fn ver_info (pm: perm) (v: t_TBSCertificate_version_opt) (y: XP.tbs)
 fn tbs_v3 (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs)
   requires tbs_rel pm x y
   returns r: bool
-  ensures tbs_rel pm x y ** pure (r ==> C.is_v3 y)
+  ensures tbs_rel pm x y ** pure (r <==> C.is_v3 y)
 {
   unfold tbs_rel;
   ver_eq pm x.version y;
   rewrite (ver_rel pm x.version (fst (reveal y))) as (ver_m pm x.version y);
   let r = ver_accept x.version;
-  if r {
-    ver_info pm x.version y
-  };
+  ver_info pm x.version y;
   rewrite (ver_m pm x.version y) as (ver_rel pm x.version (fst (reveal y)));
   fold (tbs_rel pm x y);
   r
@@ -563,12 +581,19 @@ fn name_same (a: t_Name_kept) (#pa: perm) (#ya: Ghost.erased XP.name)
 
 (** {2 Extension values} *)
 
+let extension_fits (extensions:list XP.extension) (kind:U8.t) (capacity:nat) : bool =
+  match C.find_extension extensions kind with
+  | None -> true
+  | Some value -> B.length value <= capacity
+
 fn tbs_eku (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs)
   (buf: A.array U8.t) (blen: SZ.t) (#old: Ghost.erased (Seq.seq U8.t))
   requires tbs_rel pm x y ** A.pts_to buf old ** pure (scratch old buf blen)
   returns r: bool
   ensures tbs_rel pm x y ** (exists* d. A.pts_to buf d ** pure (scratch d buf blen)) **
-          pure (r ==> C.ext_key_usage_ok (C.exts y))
+          pure (r <==>
+            extension_fits (C.exts y) C.oid_ext_key_usage (SZ.v blen) /\
+            C.ext_key_usage_ok (C.exts y))
 {
   let f = tbs_find x C.oid_ext_key_usage buf blen;
   with d. assert (A.pts_to buf d);
@@ -588,7 +613,9 @@ fn tbs_ku (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (mask: U8.
   requires tbs_rel pm x y ** A.pts_to buf old ** pure (scratch old buf blen)
   returns r: bool
   ensures tbs_rel pm x y ** (exists* d. A.pts_to buf d ** pure (scratch d buf blen)) **
-          pure (r ==> C.key_usage_allows (C.exts y) mask)
+          pure (r <==>
+            extension_fits (C.exts y) C.oid_key_usage (SZ.v blen) /\
+            C.key_usage_allows (C.exts y) mask)
 {
   let f = tbs_find x C.oid_key_usage buf blen;
   with d. assert (A.pts_to buf d);
@@ -608,13 +635,21 @@ let bc_spec (l: list XP.extension) (below: nat) : GTot bool =
   | Some v -> C.ca_allows v below
   | None -> false
 
+let issuer_checked (extensions:list XP.extension) (below capacity:nat) : GTot bool =
+  match C.find_extension extensions C.oid_basic_constraints with
+  | None -> false
+  | Some value ->
+    B.length value <= capacity && Va.bc_checked value below &&
+    extension_fits extensions C.oid_key_usage capacity && C.key_usage_allows extensions 0x04uy
+
 (** [issuer_ok] if [issuer]. *)
 fn tbs_issuer (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (issuer: bool) (below: U32.t)
   (buf: A.array U8.t) (blen: SZ.t) (#old: Ghost.erased (Seq.seq U8.t))
   requires tbs_rel pm x y ** A.pts_to buf old ** pure (scratch old buf blen)
   returns r: bool
   ensures tbs_rel pm x y ** (exists* d. A.pts_to buf d ** pure (scratch d buf blen)) **
-          pure (r ==> (issuer ==> bc_spec (C.exts y) (U32.v below) /\ C.key_usage_allows (C.exts y) 0x04uy))
+          pure (r == (not issuer || issuer_checked (C.exts y) (U32.v below) (SZ.v blen)) /\
+            (r ==> (issuer ==> bc_spec (C.exts y) (U32.v below) /\ C.key_usage_allows (C.exts y) 0x04uy)))
 {
   if (not issuer) {
     true

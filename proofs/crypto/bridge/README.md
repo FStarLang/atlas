@@ -2344,6 +2344,12 @@ rejection), and extension-list validity. The Unix-time adapter retains its
 explicit 64-bit epoch-addition overflow guard. These are exact local contracts,
 not yet completeness of the full certificate-body, certificate-signature,
 chain-validation, or client authentication workflow.
+Certificate version, KeyUsage, ExtKeyUsage, and issuer BasicConstraints checks
+also retain both outcomes. The issuer decision includes extension-buffer bounds
+and the implementation's signed-64-bit path-length restriction; it does not
+incorrectly equate rejection of a larger ASN.1 integer with rejection by the
+unbounded X.509 specification. SubjectAltName/leaf checks and certificate signatures
+still need exact operational decisions before composing full validation replay.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

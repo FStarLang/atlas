@@ -65,50 +65,101 @@ let bc_accept (x: t_BasicConstraints) (below: U32.t) : bool =
    | BasicConstraints_pathLenConstraint_present (Small i) -> I64.lte (Cast.uint32_to_int64 below) i
    | BasicConstraints_pathLenConstraint_present (Big _) -> false)
 
-#push-options "--ifuel 2 --z3rlimit 40"
-ghost fn bc_info (pm: perm) (x: t_BasicConstraints) (y: asn1_t X.k_BasicConstraints) (below: U32.t)
-  requires ca_m x.cA y ** pl_m pm x.pathLenConstraint y ** pure (bc_accept x below)
-  ensures ca_m x.cA y ** pl_m pm x.pathLenConstraint y **
-          pure (v_of_default (fst y) /\ (match snd y with None -> True | Some n -> U32.v below <= n))
+let bounded_bc (y:asn1_t X.k_BasicConstraints) (below:nat) : bool =
+  v_of_default (fst y) &&
+  (match snd y with | None -> true | Some n -> fits_i64 n && below <= n)
+
+let bc_checked (value:B.bytes) (below:nat) : GTot bool =
+  match XP.parse_full X.k_BasicConstraints value with
+  | None -> false
+  | Some y -> bounded_bc y below
+
+#push-options "--ifuel 2 --z3rlimit 10"
+ghost fn ca_info (c:t_BasicConstraints_cA_opt) (y:asn1_t X.k_BasicConstraints)
+  requires ca_m c y
+  ensures ca_m c y **
+    pure ((match c with | BasicConstraints_cA_absent -> false | BasicConstraints_cA_present b -> b) ==
+      v_of_default (fst y))
 {
-  if (Default? (fst y)) {
-    rewrite (ca_m x.cA y) as pure False;
-    unreachable ()
-  } else {
-    rewrite (ca_m x.cA y) as pure (BasicConstraints_cA_present?.v x.cA == Nondefault?.v' (fst y));
-    rewrite (pure (BasicConstraints_cA_present?.v x.cA == Nondefault?.v' (fst y))) as (ca_m x.cA y);
-    if (BasicConstraints_pathLenConstraint_absent? x.pathLenConstraint) {
-      if (Some? (snd y)) {
-        rewrite (pl_m pm x.pathLenConstraint y) as pure False;
-        unreachable ()
-      } else {
+  match c {
+    BasicConstraints_cA_absent -> {
+      if (Default? (fst y)) {
         ()
-      }
-    } else {
-      if (Some? (snd y)) {
-        rewrite (pl_m pm x.pathLenConstraint y)
-             as (asn1_int_rel asn1_any_integer_bound pm (BasicConstraints_pathLenConstraint_present?.v x.pathLenConstraint) (Some?.v (snd y)));
-        rewrite (asn1_int_rel asn1_any_integer_bound pm (BasicConstraints_pathLenConstraint_present?.v x.pathLenConstraint) (Some?.v (snd y)))
-             as pure ((I64.v (Small?._0 (BasicConstraints_pathLenConstraint_present?.v x.pathLenConstraint)) <: int) == (Some?.v (snd y) <: int));
-        rewrite pure ((I64.v (Small?._0 (BasicConstraints_pathLenConstraint_present?.v x.pathLenConstraint)) <: int) == (Some?.v (snd y) <: int))
-             as (asn1_int_rel asn1_any_integer_bound pm (BasicConstraints_pathLenConstraint_present?.v x.pathLenConstraint) (Some?.v (snd y)));
-        rewrite (asn1_int_rel asn1_any_integer_bound pm (BasicConstraints_pathLenConstraint_present?.v x.pathLenConstraint) (Some?.v (snd y)))
-             as (pl_m pm x.pathLenConstraint y)
       } else {
-        rewrite (pl_m pm x.pathLenConstraint y) as pure False;
+        rewrite (ca_m c y) as pure False;
         unreachable ()
+      }
+    }
+    BasicConstraints_cA_present b -> {
+      if (Default? (fst y)) {
+        rewrite (ca_m c y) as pure False;
+        unreachable ()
+      } else {
+        rewrite (ca_m c y) as pure (b == Nondefault?.v' (fst y));
+        rewrite pure (b == Nondefault?.v' (fst y)) as (ca_m c y)
       }
     }
   }
 }
 
+ghost fn pl_info (pm:perm) (p:t_BasicConstraints_pathLenConstraint_opt)
+  (y:asn1_t X.k_BasicConstraints) (below:U32.t)
+  requires pl_m pm p y
+  ensures pl_m pm p y **
+    pure ((match p with
+      | BasicConstraints_pathLenConstraint_absent -> true
+      | BasicConstraints_pathLenConstraint_present (Small i) -> I64.lte (Cast.uint32_to_int64 below) i
+      | BasicConstraints_pathLenConstraint_present (Big _) -> false) ==
+      (match snd y with | None -> true | Some n -> fits_i64 n && U32.v below <= n))
+{
+  match p {
+    BasicConstraints_pathLenConstraint_absent -> {
+      if (Some? (snd y)) {
+        rewrite (pl_m pm p y) as pure False;
+        unreachable ()
+      } else {
+        ()
+      }
+    }
+    BasicConstraints_pathLenConstraint_present value -> {
+      if (None? (snd y)) {
+        rewrite (pl_m pm p y) as pure False;
+        unreachable ()
+      } else {
+        rewrite (pl_m pm p y) as (asn1_int_rel asn1_any_integer_bound pm value (Some?.v (snd y)));
+        unfold (asn1_int_rel asn1_any_integer_bound pm value (Some?.v (snd y)));
+        match value {
+          Small _ -> {
+            fold (asn1_int_rel asn1_any_integer_bound pm value (Some?.v (snd y)));
+            rewrite (asn1_int_rel asn1_any_integer_bound pm value (Some?.v (snd y))) as (pl_m pm p y)
+          }
+          Big _ -> {
+            fold (asn1_int_rel asn1_any_integer_bound pm value (Some?.v (snd y)));
+            rewrite (asn1_int_rel asn1_any_integer_bound pm value (Some?.v (snd y))) as (pl_m pm p y)
+          }
+        }
+      }
+    }
+  }
+}
+
+ghost fn bc_info (pm:perm) (x:t_BasicConstraints) (y:asn1_t X.k_BasicConstraints) (below:U32.t)
+  requires ca_m x.cA y ** pl_m pm x.pathLenConstraint y
+  ensures ca_m x.cA y ** pl_m pm x.pathLenConstraint y **
+    pure (bc_accept x below == bounded_bc y (U32.v below))
+{
+  ca_info x.cA y;
+  pl_info pm x.pathLenConstraint y below
+}
 #pop-options
 
 (** [C.ca_allows (d[0, len)) below], failing closed. *)
 fn bc_ok (buf: A.array U8.t) (#p: perm) (#d: Ghost.erased (Seq.seq U8.t)) (len: SZ.t{SZ.v len <= Seq.length d}) (below: U32.t)
   requires A.pts_to buf #p d ** pure (SZ.v len <= Seq.length d)
   returns r: bool
-  ensures A.pts_to buf #p d ** pure (r ==> C.ca_allows (Seq.slice d 0 (SZ.v len)) (U32.v below))
+  ensures A.pts_to buf #p d **
+    pure (r == bc_checked (Seq.slice d 0 (SZ.v len)) (U32.v below) /\
+      (r ==> C.ca_allows (Seq.slice d 0 (SZ.v len)) (U32.v below)))
 {
   let s = prefix_slice buf #p #d len;
   let o = open_whole validate_BasicConstraints parse_BasicConstraints s;
@@ -124,12 +175,7 @@ fn bc_ok (buf: A.array U8.t) (#p: perm) (#d: Ghost.erased (Seq.seq U8.t)) (len: 
       let ok = bc_accept x below;
       bc_split p x v;
       rewrite (arel true d_BasicConstraints p x v) as (ca_m x.cA v ** pl_m p x.pathLenConstraint v);
-      if ok {
-        bc_info p x v below;
-        ()
-      } else {
-        ()
-      };
+      bc_info p x v below;
       rewrite (ca_m x.cA v ** pl_m p x.pathLenConstraint v) as (arel true d_BasicConstraints p x v);
       elim_trade (arel true d_BasicConstraints p x v) (S.pts_to s #p (Seq.slice d 0 (SZ.v len)));
       elim_trade (S.pts_to s #p (Seq.slice d 0 (SZ.v len))) (A.pts_to buf #p d);
@@ -145,7 +191,7 @@ fn ku_ok (buf: A.array U8.t) (#p: perm) (#d: Ghost.erased (Seq.seq U8.t)) (len: 
   requires A.pts_to buf #p d ** pure (SZ.v len <= Seq.length d)
   returns r: bool
   ensures A.pts_to buf #p d **
-          pure (r ==> (match C.key_usage_bits (Seq.slice d 0 (SZ.v len)) with
+          pure (r <==> (match C.key_usage_bits (Seq.slice d 0 (SZ.v len)) with
                        | Some b -> C.has_bit b mask
                        | None -> false))
 {
@@ -233,13 +279,13 @@ fn kp_ok (x: S.slice U8.t) (#q: perm) (#h: Ghost.erased (asn1_t X.k_KeyPurposeId
   (a || b)
 }
 
-#push-options "--z3rlimit 80 --fuel 2 --ifuel 2"
+#push-options "--z3rlimit 10 --fuel 2 --ifuel 2"
 (** [C.eku_server_auth l], failing closed. *)
 fn kps_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (#l: Ghost.erased (list (asn1_t X.k_KeyPurposeId)))
   requires S.pts_to input #q w ** pure (nl_at X.k_KeyPurposeId w 0 (SZ.v count) l)
   returns r: bool
-  ensures S.pts_to input #q w ** pure (r ==> C.eku_server_auth l)
+  ensures S.pts_to input #q w ** pure (r == C.eku_server_auth l)
 {
   let mut off = 0sz;
   let mut i = count;
@@ -250,7 +296,7 @@ fn kps_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.
     pts_to off voff ** pts_to i vi ** pts_to fin vf ** S.pts_to input #q w **
     pure ((vf ==> C.eku_server_auth l) /\
           (not vf ==> nl_at X.k_KeyPurposeId w (SZ.v voff) (SZ.v vi) (nl_rest X.k_KeyPurposeId w (SZ.v voff) (SZ.v vi)) /\
-                      (C.eku_server_auth (nl_rest X.k_KeyPurposeId w (SZ.v voff) (SZ.v vi)) ==> C.eku_server_auth l)))
+                      C.eku_server_auth (nl_rest X.k_KeyPurposeId w (SZ.v voff) (SZ.v vi)) == C.eku_server_auth l))
   decreases ((if !fin then 0 else 1) + SZ.v (!i))
   {
     let vi = !i;
@@ -271,6 +317,12 @@ fn kps_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.
     }
   };
   let vf = !fin;
+  if (not vf) {
+    with voff vi. assert (pts_to off voff ** pts_to i vi);
+    nl_at_nil X.k_KeyPurposeId w (SZ.v voff)
+      (nl_rest X.k_KeyPurposeId w (SZ.v voff) (SZ.v vi));
+    ()
+  };
   vf
 }
 #pop-options
@@ -281,7 +333,7 @@ fn eku_ok (buf: A.array U8.t) (#p: perm) (#d: Ghost.erased (Seq.seq U8.t)) (len:
   requires A.pts_to buf #p d
   returns r: bool
   ensures A.pts_to buf #p d **
-          pure (r ==> (match XP.parse_full X.k_ExtKeyUsageSyntax (Seq.slice d 0 (SZ.v len)) with
+          pure (r <==> (match XP.parse_full X.k_ExtKeyUsageSyntax (Seq.slice d 0 (SZ.v len)) with
                        | Some ks -> C.eku_server_auth ks
                        | None -> false))
 {
