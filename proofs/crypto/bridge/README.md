@@ -2063,6 +2063,12 @@ spurious derivation/send-readiness failure. `ServerHelloProduction.honest`
 applies this guarantee to honest peer shares. RNG failure, selection rejection,
 sentinel collision, partial writes, and bounded-workflow exhaustion remain
 separate observable outcomes; none is conditioned away.
+`PeerHandshakePrepare.actual` composes the exhaustive initial and refresh
+receipts with that public ServerHello selection. It has no successful-startup,
+accepted-refresh, or successful-write premise. Whenever a refresh is reached,
+its stopped outcomes select no protected flight; a completed refresh derives
+the actual complete/partial write status and exact post-Hello input. Missing
+startup and refresh retain their original receipts and empty entropy suffixes.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
