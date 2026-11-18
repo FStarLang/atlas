@@ -1967,6 +1967,15 @@ receipt supplies the required DH and handshake-secret equations. Matching the
 selected plan, including its signing family, installation/fuel boundary and
 adaptive writes, to the actual endpoint suffix is still required; no such
 whole-suffix equivalence is assumed or claimed here.
+The staged flight now uses `ServerPostHello.run_application`, not the bare
+protected-flight sampler. Its fuel counts the two handshake-key installations,
+the protected flight, and application-write installation; its write index is
+advanced across the silent installation steps exactly as in the actual replay.
+`installation_exhausted` proves that budgets zero through two retain explicit
+exhaustion without sampling signing entropy, even for an arbitrary RNG source.
+`HandshakeController.observed` connects the staged observation to the existing
+post-ServerHello observer once the public-selected plan matches. This retains
+the post-flight application-installation exhaustion boundary as well.
 `HelloSerializer.concrete` constructs the required total mathematical
 serializer for a fixed client configuration from finite tables over its five
 bounded public byte fields. `projected` proves every accepted sampled view is

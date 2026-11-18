@@ -7,6 +7,8 @@ module Random = Atlas.KeySchedule.RandomTrace
 module Startup = Atlas.KeySchedule.ClientStartupSampling
 module Hello = Atlas.KeySchedule.ServerHelloSampling
 module Flight = Atlas.KeySchedule.ServerFlightSampling
+module PostHello = Atlas.KeySchedule.ServerPostHello
+module Signing = Atlas.KeySchedule.Signing
 module Write = Atlas.KeySchedule.WriteReplay
 module D = SSProve.Distribution
 module L = FStar.List.Tot
@@ -49,8 +51,47 @@ let after_hello (rng:Random.source) (history:RT.trace) (control:controller)
   | None -> D.Return (ServerStopped startup hello)
   | Some input ->
     D.map (ServerFlight startup hello)
-      (Flight.run rng (L.append history [hello.draw]) input.family input.fuel input.write input.index
+      (PostHello.run_application rng (L.append history [hello.draw]) input.family input.fuel input.write input.index
         input.initial input.hello input.traffic)
+
+let observed_after_hello (control:controller) (startup:Startup.outcome)
+  (hello:Hello.outcome) (sample:option Signing.nonce) : outcome =
+  if Some? hello.decision then ServerStopped startup hello
+  else match control.flight startup hello with
+  | None -> ServerStopped startup hello
+  | Some input ->
+    ServerFlight startup hello
+      (PostHello.observed_application input.family input.fuel input.write input.index
+        input.initial input.hello input.traffic sample)
+
+private let installation_distribution (rng:Random.source) (history:RT.trace)
+  (input:flight_input{input.fuel <= 2})
+  : Lemma (
+      PostHello.run_application rng history input.family input.fuel input.write input.index
+        input.initial input.hello input.traffic ==
+      D.Return (PostHello.stopped input.fuel input.initial))
+  =
+  assert (PostHello.run_application rng history input.family input.fuel input.write input.index
+      input.initial input.hello input.traffic ==
+    D.Return (PostHello.stopped input.fuel input.initial))
+    by (FStar.Tactics.norm [delta_only [`%PostHello.run_application; `%PostHello.run;
+      `%PostHello.with_application; `%PostHello.stopped; `%D.map; `%D.bind]; iota; zeta];
+      FStar.Tactics.smt ())
+
+let installation_exhausted (rng:Random.source) (history:RT.trace) (control:controller)
+  (startup:Startup.outcome) (hello:Hello.outcome) (input:flight_input)
+  : Lemma
+      (requires None? hello.decision /\ control.flight startup hello == Some input /\ input.fuel <= 2)
+      (ensures D.equivalent (after_hello rng history control startup hello)
+        (D.Return (ServerFlight startup hello (PostHello.stopped input.fuel input.initial))))
+  =
+  installation_distribution rng (L.append history [hello.draw]) input;
+  let law (test:outcome -> Tot real)
+    : Lemma (D.expect (after_hello rng history control startup hello) test ==
+        test (ServerFlight startup hello (PostHello.stopped input.fuel input.initial))) =
+    D.expect_map (D.Return (PostHello.stopped input.fuel input.initial))
+      (ServerFlight startup hello) test in
+  FStar.Classical.forall_intro law
 
 let after_client (rng:Random.source) (history:RT.trace) (control:controller)
   (startup:Startup.outcome) : D.dist outcome =
@@ -77,14 +118,14 @@ let after_hello_refines (rng:Random.source) (policy:Random.failure_policy)
   | None -> ()
   | Some input ->
     let next = L.append history [hello.draw] in
-    Flight.run_refines rng policy next input.family input.fuel input.write input.index
+    PostHello.run_application_refines rng policy next input.family input.fuel input.write input.index
       input.initial input.hello input.traffic;
     let law (test:outcome -> Tot real)
       : Lemma (D.expect (after_hello rng history control startup hello) test ==
           D.expect (after_hello (Random.ideal_source policy) history control startup hello) test) =
-      D.expect_map (Flight.run rng next input.family input.fuel input.write input.index
+      D.expect_map (PostHello.run_application rng next input.family input.fuel input.write input.index
         input.initial input.hello input.traffic) (ServerFlight startup hello) test;
-      D.expect_map (Flight.run (Random.ideal_source policy) next input.family input.fuel input.write input.index
+      D.expect_map (PostHello.run_application (Random.ideal_source policy) next input.family input.fuel input.write input.index
         input.initial input.hello input.traffic) (ServerFlight startup hello) test in
     FStar.Classical.forall_intro law
 
@@ -136,9 +177,9 @@ let after_hello_normalized (rng:Random.source) (policy:Random.failure_policy)
   | None -> ()
   | Some input ->
     let next = L.append history [hello.draw] in
-    Flight.run_normalized rng policy next input.family input.fuel input.write input.index
+    PostHello.run_application_normalized rng policy next input.family input.fuel input.write input.index
       input.initial input.hello input.traffic;
-    D.expect_map (Flight.run rng next input.family input.fuel input.write input.index
+    D.expect_map (PostHello.run_application rng next input.family input.fuel input.write input.index
       input.initial input.hello input.traffic) (ServerFlight startup hello) (fun _ -> 1.0R)
 
 let after_client_normalized (rng:Random.source) (policy:Random.failure_policy)

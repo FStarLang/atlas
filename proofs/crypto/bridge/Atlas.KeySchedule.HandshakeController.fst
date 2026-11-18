@@ -21,6 +21,8 @@ module Material = Atlas.KeySchedule.Derivations
 module Primitives = Atlas.KeySchedule.Primitives
 module Install = Atlas.KeySchedule.ServerKeyInstallation
 module Server = Atlas.KeySchedule.ServerHelloPostHello
+module PostHello = Atlas.KeySchedule.ServerPostHello
+module Signing = Atlas.KeySchedule.Signing
 module P = TLS.Crypto
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
@@ -131,3 +133,37 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
   =
   selected p x p256 serialize config next startup refresh view material shared plan;
   traffic_matches p serialize view shared plan before
+
+let observed (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes x})
+  (p256:Client.p256_public_function) (serialize:serializer)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (start:bool) (receive:Client.receive) (next:selection)
+  (startup:Startup.outcome) (refresh:Refresh.outcome)
+  (view:Sample.public_view{Serialize.realizes serialize view}) (material:B.bytes_of_len 128)
+  (shared:C.x25519_shared_secret) (plan:flight_plan)
+  (before:CS.connection_state{Install.pending before}) (sample:option Signing.nonce)
+  : Lemma
+      (requires Sample.project x p256 config startup refresh == Some view /\
+        refresh.draw.value == Some material /\ next view == Some plan /\
+        (let hello,client,server = view in
+         x.shared (CL.raw_slice material 32 64) client == Some shared /\
+         before.cs_model.model_handshake.hs_transcript == Hellos.raw hello client server) /\
+        before.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+          Some (K.handshake_secret (K.early_secret B.empty) shared))
+      (ensures Handshake.observed_after_hello
+        (controller p x p256 serialize config start receive next) startup refresh sample ==
+        Handshake.ServerFlight startup refresh
+          (PostHello.observed_application plan.family plan.fuel plan.write plan.index plan.initial
+            (E.from_bytes before.cs_model.model_handshake.hs_transcript)
+            (E.encode (Server.traffic before)) sample))
+  =
+  actual p x p256 serialize config next startup refresh view material shared plan before;
+  assert (None? refresh.decision);
+  assert (Handshake.observed_after_hello
+    (controller p x p256 serialize config start receive next) startup refresh sample ==
+    Handshake.ServerFlight startup refresh
+      (PostHello.observed_application plan.family plan.fuel plan.write plan.index plan.initial
+        (E.from_bytes before.cs_model.model_handshake.hs_transcript)
+        (E.encode (Server.traffic before)) sample))
+    by (FStar.Tactics.norm [delta_only [`%Handshake.observed_after_hello; `%controller]; iota; zeta];
+      FStar.Tactics.smt ())
