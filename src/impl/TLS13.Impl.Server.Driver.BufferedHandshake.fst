@@ -11,6 +11,7 @@ module Bounds = TLS13.Impl.ConnectionState.Bounds
 module CI = Common.ChannelImplementation
 module CL = TLS13.ConnectionLog
 module CM = TLS13.Impl.ConnectionState.Model
+module CLH = TLS13.Impl.ConnectionState.LocalHandshake
 module CPI = Common.ProtocolImplementation
 module CR = TLS13.Impl.ConnectionState.Repr
 module CQ = TLS13.Impl.ConnectionState.Queries
@@ -1347,6 +1348,28 @@ let lemma_derive_ready_after_selection
     ST.LocalDeriveSharedSecret
     (CL.raw_slice payload 32 64))
 
+#push-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+let lemma_classical_flight_complete
+  (before selected derived:CS.connection_state) (resp:ST.server_response) (payload:B.bytes)
+  : Lemma
+      (requires
+        ST.server_local_event_input_ready before ST.LocalSelectServerParameters payload /\
+        selection_from_payload_correct before selected payload /\
+        derive_shared_secret_from_payload_correct selected derived resp payload)
+      (ensures classical_flight_ready before payload ==>
+        resp.ST.status == ST.StepOk /\ CQ.server_hello_send_ready derived)
+  =
+  FStar.Classical.impl_intro #(classical_flight_ready before payload)
+    #(resp.ST.status == ST.StepOk /\ CQ.server_hello_send_ready derived) (fun _ ->
+    lemma_derive_ready_after_selection before selected payload;
+    assert (CLH.server_x25519_derivable selected (CL.raw_slice payload 32 64));
+    assert (resp.ST.status == ST.StepOk);
+    let shared = ID.indefinite_description_ghost CryptoSpec.x25519_shared_secret
+      (fun shared -> derived == CM.derived_shared_secret_state selected shared) in
+    assert (derived == CM.derived_shared_secret_state selected shared)
+  )
+#pop-options
+
 #push-options "--fuel 4 --ifuel 2 --z3rlimit 60"
 let lemma_select_derive_success_server_hello_ready
   (st0 st2:CS.connection_state)
@@ -1704,6 +1727,7 @@ fn select_derive_send_server_hello_from_payload_once_indexed
     st_derived (Ghost.reveal 'payload_bytes)));
   Sig.local st_selected st_derived derive_resp ST.LocalDeriveSharedSecret
     (CL.raw_slice 'payload_bytes 32 64) network_after_derive app_after_derive;
+  lemma_classical_flight_complete 'st0 st_selected st_derived derive_resp (Ghost.reveal 'payload_bytes);
   if (derive_resp.ST.status = ST.StepOk) {
     assert (pure (select_derive_from_payload_success_correct
       'st0

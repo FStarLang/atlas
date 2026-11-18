@@ -23,6 +23,8 @@ module SZ = FStar.SizeT
 module ID = FStar.IndefiniteDescription
 module Selected = Atlas.KeySchedule.SelectedX25519
 module K = TLS13.Keys
+module X = Atlas.KeySchedule.X25519
+module CLH = TLS13.Impl.ConnectionState.LocalHandshake
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -70,6 +72,24 @@ let classical (before after:CS.connection_state) (payload:B.bytes) (result:BH.se
         B.length payload == 128 /\
         CL.raw_slice payload 0 32 <> TLS13.Wire.Generated.ServerHello_body.serverHello_body_cst)
   = reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced
+
+let honest (x:X.functions{X.realizes x}) (identity secret:B.bytes)
+  (step:HT.step{profile step.before}) (own:C.x25519_private)
+  (material:B.bytes_of_len 128) (output:BH.flight_output) (result:BH.server_flight_result)
+  : Lemma
+      (requires HT.valid identity secret step /\ step.action == HT.Flight result material output /\
+        step.before.cs_model.model_handshake.hs_server_hello == None /\
+        B.length step.before.cs_model.model_handshake.hs_transcript <= 16640 /\
+        (match step.before.cs_model.model_handshake.hs_client_hello with
+         | Some ch -> CS.client_hello_kex ch C.KexX25519 == Some (x.public own)
+         | None -> False))
+      (ensures result == BH.ServerFlightOk \/ result == BH.ServerFlightTransportFailed)
+  =
+  let seed = CL.raw_slice material 32 64 in
+  X.accepts x seed own;
+  assert (x.shared seed (x.public own) == C.x25519_shared seed (x.public own));
+  assert (CLH.server_x25519_derivable step.before seed);
+  reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced
 
 private let selection_wire_frame (before after:CS.connection_state) (payload:B.bytes)
   : Lemma

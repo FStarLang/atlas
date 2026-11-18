@@ -31,6 +31,7 @@ module SHB = TLS13.Wire.Generated.ServerHello_body
 module K = TLS13.Keys
 module Install = Atlas.KeySchedule.ServerKeyInstallation
 module ServerHello = Atlas.KeySchedule.ServerHello
+module ID = FStar.IndefiniteDescription
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -43,6 +44,28 @@ private let prepend_empty (raw:B.bytes)
   =
   Seq.lemma_eq_intro (B.append B.empty raw) raw;
   Seq.lemma_eq_elim (B.append B.empty raw) raw
+
+let produced (x:X.functions{X.realizes x}) (identity secret:B.bytes)
+  (r:Public.execution) (draws:RT.trace)
+  (client_start client_started send:CH.step) (client_tail:list CH.step)
+  (server_start probe receive first:HT.step) (server_tail:list HT.step)
+  (result:BH.server_flight_result) (material:B.bytes_of_len 128) (output:BH.flight_output)
+  : Lemma
+      (requires Public.valid identity secret r /\ Public.causal r /\ not KEX.client_offers_hybrid /\
+        Public.receipt identity secret r (Public.ClientHelloAccepted draws) /\
+        r.client_steps == client_start::client_started::send::client_tail /\
+        r.server_steps == server_start::probe::receive::first::server_tail /\
+        first.action == HT.Flight result material output)
+      (ensures result == BH.ServerFlightOk \/ result == BH.ServerFlightTransportFailed)
+  =
+  Pair.accepted r.client_config r.server_config identity secret draws send receive 20000;
+  let own = ID.indefinite_description_ghost C.x25519_private
+    (fun own ->
+      match receive.after.cs_model.model_handshake.hs_client_hello with
+      | Some ch -> CS.client_hello_kex ch C.KexX25519 == Some (C.x25519_public_from_private own)
+      | None -> False) in
+  assert (x.public own == C.x25519_public_from_private own);
+  Server.honest x identity secret first own material output result
 
 let accepted (x:X.functions{X.realizes x})
   (p256:ClientSample.p256_public_function{ClientSample.realizes_p256 p256})

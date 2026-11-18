@@ -9,6 +9,7 @@ module B = TLS13.Bytes
 module Bounds = TLS13.Impl.ConnectionState.Bounds
 module CL = TLS13.ConnectionLog
 module CM = TLS13.Impl.ConnectionState.Model
+module CLH = TLS13.Impl.ConnectionState.LocalHandshake
 module CR = TLS13.Impl.ConnectionState.Repr
 module CS = TLS13.Spec.StateMachine
 module CryptoSpec = TLS13.Crypto.Spec
@@ -253,12 +254,21 @@ let classical_server_hello_produced
     server_hello_from_payload_correct derived after payload
 
 noextract
+let classical_flight_ready (before:CS.connection_state) (payload:B.bytes) : prop =
+  ~(CR.client_hello_offers_hybrid before.CS.cs_model.CS.model_handshake.CS.hs_client_hello) /\
+  CLH.server_x25519_derivable before (CL.raw_slice payload 32 64) /\
+  before.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
+  B.length before.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <= Bounds.max_transcript_len
+
+noextract
 [@@"opaque_to_smt"]
 let server_hello_produced
   (before after:CS.connection_state) (payload:B.bytes) (result:server_flight_result) : prop =
   TLS13.Spec.StateMachine.Reachability.connection_state_consistent before /\
   B.length payload == 128 /\
   CL.raw_slice payload 0 32 <> GSHbody.serverHello_body_cst /\
+  (classical_flight_ready before payload ==>
+    (result == ServerFlightOk \/ result == ServerFlightTransportFailed)) /\
   ((result == ServerFlightOk \/ result == ServerFlightTransportFailed) ==>
     (classical_server_hello_produced before after payload \/
      (CR.client_hello_offers_hybrid before.CS.cs_model.CS.model_handshake.CS.hs_client_hello /\

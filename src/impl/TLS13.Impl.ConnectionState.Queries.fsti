@@ -674,29 +674,27 @@ fn can_schedule_derive_shared_secret_runtime
                  Some selection.CS.server_selected_client_hello
              | None -> False))
 
+let server_hello_send_ready (st0:CS.connection_state) : prop =
+  st0.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+  st0.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint /\
+  Some? st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret /\
+  st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
+  Some? st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
+  (match st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection with
+   | Some selection ->
+     CS.server_selection_key_share_consistent selection /\
+     CS.server_selected_kex_group selection == stored_client_hello_kex_group st0 /\
+     Some? selection.CS.server_key_share_private
+   | None -> False) /\
+  B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <= max_transcript_len
+
 fn can_send_server_hello_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
-            st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsClientHelloReceived /\
-            st0.CS.cs_model.CS.model_config.CS.config_role ==
-              CS.ServerEndpoint /\
-            Some?
-              st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret /\
-            st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
-            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-            (match st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection with
-             | Some selection ->
-               CS.server_selection_key_share_consistent selection /\
-               CS.server_selected_kex_group selection == stored_client_hello_kex_group st0 /\
-               Some? selection.CS.server_key_share_private
-             | None -> False) /\
-            B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <=
-              max_transcript_len)
+          pure (ok <==> server_hello_send_ready st0)
 
 (* The X25519MLKEM768 (RFC 10024) counterpart of [can_send_server_hello_runtime]:
    no (EC)DH private is required, and the transcript must have room for the

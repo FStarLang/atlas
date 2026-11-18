@@ -3167,23 +3167,7 @@ fn can_send_server_hello_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
-            st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsClientHelloReceived /\
-            st0.CS.cs_model.CS.model_config.CS.config_role ==
-              CS.ServerEndpoint /\
-            Some?
-              st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret /\
-            st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
-            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-            (match st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection with
-             | Some selection ->
-               CS.server_selection_key_share_consistent selection /\
-               CS.server_selected_kex_group selection == stored_client_hello_kex_group st0 /\
-               Some? selection.CS.server_key_share_private
-             | None -> False) /\
-            B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <=
-              max_transcript_len)
+          pure (ok <==> server_hello_send_ready st0)
 {
   unfold (connection_exactly c st0);
   unfold (connection_model_exactly c st0.CS.cs_model);
@@ -3273,6 +3257,7 @@ fn can_send_server_hello_runtime
   assert (pure (ok ==>
     B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <=
       max_transcript_len));
+  assert (pure (server_hello_send_ready st0 ==> ok));
   if ok {
     CSL.lemma_connection_state_consistent_server_pre_server_hello_shape st0;
     assert (pure (

@@ -42,7 +42,7 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
   (refresh:Refresh.outcome{None? refresh.decision})
   (client_start client_started send client_sent:CH.step) (client_tail:list CH.step)
   (server_start probe receive first:HT.step) (server_tail:list HT.step)
-  (status:BH.server_flight_result{status == BH.ServerFlightOk \/ status == BH.ServerFlightTransportFailed})
+  (status:BH.server_flight_result)
   (material:B.bytes_of_len 128) (output:BH.flight_output)
   : Ghost Sample.public_view
       (requires Public.valid identity secret r /\ Public.causal r /\ r.server_fuel >= 3 /\
@@ -67,6 +67,9 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
                Handshake.traffic=E.encode (Server.traffic first.after)}
            else None)))
   =
+  Sampled.produced x identity secret r draws
+    client_start client_started send (client_sent::client_tail) server_start probe receive first server_tail
+    status material output;
   let view = Sampled.accepted x p256 identity secret r draws
     client_start client_started send client_sent client_tail server_start probe receive first server_tail
     status material output in
