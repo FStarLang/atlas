@@ -2030,6 +2030,13 @@ receive callback's exact reach/readiness decision without assuming an execution
 equals the sampler. This is exhaustive initial-phase correspondence; matching
 the subsequent ServerHello/flight decisions and constructing the joint
 probability law remain obligations.
+`PeerRefresh.actual` extends the exhaustive initial correspondence through the
+next entropy boundary. Refresh is sampled iff the computed public callback
+returns a readiness value; otherwise the actual server entropy trace is empty.
+When reached, the exact 128-byte draw and refresh decision match the first
+actual suffix entry, including RNG failure, rejected selection, and sentinel
+collision. A stopped refresh has no later server entries or draws. This derives
+the draw's placement and public decision, not its conditional probability law.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
