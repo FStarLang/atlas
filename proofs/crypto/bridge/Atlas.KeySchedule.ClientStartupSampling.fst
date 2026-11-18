@@ -145,7 +145,7 @@ private let start_widths (start:CS.handshake_start)
     by (FStar.Tactics.norm [delta_only [`%CLH.start_draws; `%CLH.startup_draws; `%widths; `%L.map; `%L.append];
       iota; zeta]; FStar.Tactics.smt ())
 
-private let selected_widths (before after:CS.connection_state) (draws:RT.trace)
+let selected_widths (before after:CS.connection_state) (draws:RT.trace)
   : Lemma
       (requires Startup.selected before after draws)
       (ensures L.map (fun event -> event.RT.width) draws == widths)

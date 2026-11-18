@@ -1934,6 +1934,19 @@ draws. The cryptographic function parameters have explicit realization
 premises, following the existing X25519 adapter pattern.
 Selected-startup receipts now retain aggregate draw success, and sampled
 startup outcomes enforce agreement between their success flag and draw batch.
+`HelloSampling` extends that public projection to both Hello messages. The
+selected cipher suite is computed from the public ClientHello, and the echoed
+session ID is proved to be its random field rather than assumed. The first
+64 bytes of the server refresh supply the server random and X25519 seed;
+the remaining refresh bytes are not disclosed by this projection.
+`PeerSampledHellos.accepted` connects these sampled inputs to actual paired
+public journals after accepted ClientHello reception. It proves exact equality
+with the server's stored Hello transcript and identifies its stored 32-byte
+shared secret with X25519 on the sampled server seed and client public share.
+Both complete and partial ServerHello writes are covered. This is a
+branch-local deterministic correspondence: it neither conditions the sampling
+distribution on success nor establishes seed independence or the final joint
+endpoint probability law.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
