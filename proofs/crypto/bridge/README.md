@@ -2295,6 +2295,14 @@ is the existing whole-protected-message input predicate, with an explicit bounde
 decoder; it does not yet model fragmented handshake reassembly. These are receive
 steps, not yet a full client authentication/Finished-output controller or a joint
 client/server cryptographic observation theorem.
+`ClientReceive` additionally reconstructs the post-receive public state:
+structural metadata, transcript and read sequence. Its bounded decoder retains
+the serialization of the decoded message, so transcript extension is recomputed
+from current-game input rather than copied from a real execution. The actual
+buffered correspondence includes the following drain, exact failed states and
+stuttering read exhaustion. Successful server Finished resets the read sequence
+to zero, matching Atlas's atomic application-read-key installation; the public
+projection does not expose or assert security of that application key.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
