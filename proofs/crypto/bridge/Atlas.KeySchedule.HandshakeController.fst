@@ -11,6 +11,7 @@ module Refresh = Atlas.KeySchedule.ServerHelloSampling
 module Client = Atlas.KeySchedule.ClientHelloSampling
 module Sample = Atlas.KeySchedule.HelloSampling
 module Hellos = Atlas.KeySchedule.Hellos
+module Serialize = Atlas.KeySchedule.HelloSerializer
 module Handshake = Atlas.KeySchedule.HandshakeSampling
 module Flight = Atlas.KeySchedule.ServerFlightSampling
 module Write = Atlas.KeySchedule.WriteReplay
@@ -33,11 +34,7 @@ noeq type flight_plan = {
 }
 
 type selection = Sample.public_view -> option flight_plan
-type serializer = Sample.public_view -> TLS.Types.bytes
-
-let serializes (serialize:serializer) : prop =
-  forall input client server.
-    serialize (input,client,server) == E.from_bytes (Hellos.raw input client server)
+type serializer = Serialize.serializer
 
 let input (p:P.primitives) (serialize:serializer) (view:Sample.public_view)
   (shared:C.x25519_shared_secret) (plan:flight_plan) : Handshake.flight_input =
@@ -95,8 +92,8 @@ let selected (p:P.primitives) (x:X.functions{X.realizes x})
 private let encoded_empty () : Lemma (E.from_bytes B.empty == []) = ()
 
 let traffic_matches (p:P.primitives{Primitives.agrees 16762 p})
-  (serialize:serializer{serializes serialize})
-  (view:Sample.public_view) (shared:C.x25519_shared_secret) (plan:flight_plan)
+  (serialize:serializer) (view:Sample.public_view{Serialize.realizes serialize view})
+  (shared:C.x25519_shared_secret) (plan:flight_plan)
   (before:CS.connection_state{Install.pending before})
   : Lemma
       (requires
@@ -112,10 +109,10 @@ let traffic_matches (p:P.primitives{Primitives.agrees 16762 p})
   encoded_empty ()
 
 let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes x})
-  (p256:Client.p256_public_function) (serialize:serializer{serializes serialize})
+  (p256:Client.p256_public_function) (serialize:serializer)
   (config:CS.connection_config{not KEX.client_offers_hybrid})
   (next:selection) (startup:Startup.outcome) (refresh:Refresh.outcome)
-  (view:Sample.public_view) (material:B.bytes_of_len 128)
+  (view:Sample.public_view{Serialize.realizes serialize view}) (material:B.bytes_of_len 128)
   (shared:C.x25519_shared_secret) (plan:flight_plan)
   (before:CS.connection_state{Install.pending before})
   : Lemma

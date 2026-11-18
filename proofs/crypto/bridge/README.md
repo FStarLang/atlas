@@ -1967,6 +1967,13 @@ receipt supplies the required DH and handshake-secret equations. Matching the
 selected plan, including its signing family, installation/fuel boundary and
 adaptive writes, to the actual endpoint suffix is still required; no such
 whole-suffix equivalence is assumed or claimed here.
+`HelloSerializer.concrete` constructs the required total mathematical
+serializer for a fixed client configuration from finite tables over its five
+bounded public byte fields. `projected` proves every accepted sampled view is
+in that serializer's canonical domain; the controller only needs realization
+at the selected view. This discharges the serializer existence obligation
+without an axiom. As with the existing finite primitive adapters, the tables
+are proof-only constructions, not runtime serialization implementations.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
