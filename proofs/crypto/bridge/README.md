@@ -1903,6 +1903,15 @@ allowed. `ClientServerHelloPrefix.empty_prefix` proves that any valid partial
 client journal awaiting ServerHello, with no newly delivered input, leaves
 state and entropy unchanged and sends nothing; it does not require that the
 prefix be a completed workflow.
+`ClientStartupSampling` supplies the startup distribution used in the eventual
+joint execution. It samples the complete fixed-width draw batch sequentially
+under the conditional RNG law, updating the entropy history after every call.
+It does not stop sampling when an earlier call returns `None`. The result
+retains all three 32-byte draws and, when configured, the 96-byte hybrid draw.
+`actual` connects the recorded batch and aggregate success decision to the
+real startup journal step; `run_refines` and `run_normalized` prove ideal-source
+refinement and total mass. These are startup-component results, not a joint
+endpoint execution law.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
