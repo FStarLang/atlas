@@ -1983,6 +1983,15 @@ in that serializer's canonical domain; the controller only needs realization
 at the selected view. This discharges the serializer existence obligation
 without an axiom. As with the existing finite primitive adapters, the tables
 are proof-only constructions, not runtime serialization implementations.
+`ServerSelection.ready` computes the refresh-readiness decision from the
+public ClientHello and credential signature scheme, including unsupported
+cipher/signature offers. `actual` and `received` prove equivalence to Atlas's
+parameter-readiness predicate, including its negative result, for a fresh
+accepted ClientHello. Its receive adapter distinguishes not reaching refresh
+(`None`) from reaching a rejected selection (`Some false`): the latter still
+samples the complete refresh before rejecting, as the implementation does.
+The public transport decision that establishes whether refresh is reached
+remains to be connected to the initial write/read replay.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
