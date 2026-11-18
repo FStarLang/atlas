@@ -2137,6 +2137,16 @@ proves they do not condition away failures or add events to the actual trace.
 This supplies seed-independent auxiliary inputs for the pending SSProve
 driver construction; it does not yet prove that driver's public or
 replacement-key correspondence.
+`HandshakePublicInputs` reconstructs receive/selection gates and the exact
+hello view from public X25519 shares and seed-independent auxiliaries.
+`HandshakePublicOutput` uses that view to select either the exact stopped
+output or a protected-flight plan. Its `output` takes an explicit current-game
+traffic key and recomputes the protected records, Finished, and adaptive
+partial-write results; it never reuses a real execution's ciphertext or
+key-dependent transcript. `correspondence` proves its real-key interpretation
+equals the staged physical-server observation across all branches.
+Connecting this public adapter to SSProve's key-output queries and proving
+the resulting game/bound transfer are still pending.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
