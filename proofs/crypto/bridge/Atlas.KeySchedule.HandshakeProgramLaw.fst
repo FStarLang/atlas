@@ -13,6 +13,8 @@ module Hello = Atlas.KeySchedule.ServerHelloSampling
 module Flight = Atlas.KeySchedule.ServerFlightSampling
 module PostHello = Atlas.KeySchedule.ServerPostHello
 module D = SSProve.Distribution
+module Factor = Atlas.KeySchedule.EntropyFactor
+module Signing = Atlas.KeySchedule.Signing
 module O = SSProve.Oracle
 module L = FStar.List.Tot
 
@@ -214,3 +216,46 @@ let equivalent (rng:Random.source) (history:RT.trace)
   (control:Handshake.controller{not KEX.client_offers_hybrid})
   : Lemma (D.equivalent (Program.run (Canonical.run control) rng history) (Handshake.run rng history control))
   = FStar.Classical.forall_intro (expectation rng history control)
+
+private let unsigned (input:Handshake.flight_input) (sample:option Signing.nonce)
+  : Lemma
+      (requires not (Canonical.signing input))
+      (ensures
+        PostHello.observed_application input.family input.fuel input.write input.index
+          input.initial input.hello input.traffic sample ==
+        PostHello.observed_application input.family input.fuel input.write input.index
+          input.initial input.hello input.traffic None)
+  =
+  if input.fuel <= 2 then ()
+  else match Flight.prepare input.family (PostHello.protected_budget input.fuel) input.write
+    (input.index+2) input.initial input.hello input.traffic with
+  | Flight.Stopped _ -> ()
+  | Flight.Signing _ -> false_elim ()
+
+let presample_after_hello (rng:Random.source) (history:RT.trace) (control:Handshake.controller)
+  (start:Startup.outcome) (hello:Hello.outcome) (test:Handshake.outcome -> Tot real)
+  : Lemma
+      (requires D.mass (rng (L.append history [hello.draw]) 32) == 1.0R)
+      (ensures D.expect (Handshake.after_hello rng history control start hello) test ==
+        D.expect (rng (L.append history [hello.draw]) 32)
+          (fun sample -> test (Handshake.observed_after_hello control start hello sample)))
+  =
+  let next = L.append history [hello.draw] in
+  after_hello rng history control start hello test;
+  if None? hello.decision && Some? (control.flight start hello) &&
+      Canonical.signing (Some?.v (control.flight start hello)) then (
+    Program.sample_expectation rng next 32 (Handshake.observed_after_hello control start hello) test
+  ) else (
+    let one (sample:option Signing.nonce)
+      : Lemma (Handshake.observed_after_hello control start hello sample ==
+          Handshake.observed_after_hello control start hello None) =
+      if Some? hello.decision then ()
+      else match control.flight start hello with
+      | None -> ()
+      | Some input -> unsigned input sample in
+    FStar.Classical.forall_intro one;
+    Factor.constant (rng next 32) (test (Handshake.observed_after_hello control start hello None));
+    D.expect_ext (rng next 32)
+      (fun _ -> test (Handshake.observed_after_hello control start hello None))
+      (fun sample -> test (Handshake.observed_after_hello control start hello sample))
+  )

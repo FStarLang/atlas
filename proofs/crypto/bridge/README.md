@@ -2124,6 +2124,19 @@ admissibility must still be obtained from the Pulse endpoint execution.
 It is not a construction of that execution tree, nor the final cryptographic
 theorem. Joint client observations, replacement-key correspondence, and the
 SSProve bound transfer remain outstanding.
+`EntropyPublic`, `ClientStartupAuxiliary`, and `ServerHelloAuxiliary` separate
+the public failure decisions and auxiliary samples from both selected X25519
+seeds. `HandshakeAuxiliary.equivalent` moves the entire normalized auxiliary
+distribution outside the independent seed pair. Its deterministic interpreter
+then reconstructs exactly the staged outcome. The auxiliary distribution
+contains neither selected seed, and its failure-policy histories use only
+width/success information. Zero-byte representatives are used solely to
+construct these public histories, never as replacements for executed DH
+seeds. Unreached refresh/signing samples are latent variables: normalization
+proves they do not condition away failures or add events to the actual trace.
+This supplies seed-independent auxiliary inputs for the pending SSProve
+driver construction; it does not yet prove that driver's public or
+replacement-key correspondence.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
