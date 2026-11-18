@@ -87,14 +87,14 @@ fn anchors_wf
   !ok
 }
 
-#push-options "--z3rlimit 60"
+#push-options "--z3rlimit 10"
 fn is_anchor
   (c:array U8.t) (len:SZ.t)
   (a:array U8.t) (alen:SZ.t)
   requires pts_to c 'b ** pts_to a 'ab ** pure (ok_len 'b len /\ a_ok 'ab alen)
   returns r:bool
   ensures pts_to c 'b ** pts_to a 'ab **
-          pure (r ==> X.is_anchor (cb 'b len) (cb 'ab alen) 0)
+          pure (r == X.is_anchor (cb 'b len) (cb 'ab alen) 0)
 {
   let mut p = 0sz;
   let mut found = false;
@@ -102,9 +102,8 @@ fn is_anchor
   invariant exists* (vp:SZ.t) (vfound:bool).
     pts_to p vp ** pts_to found vfound ** pts_to c 'b ** pts_to a 'ab **
     pure (SZ.v vp <= SZ.v alen /\
-          (vfound ==> X.is_anchor (cb 'b len) (cb 'ab alen) 0) /\
-          (X.is_anchor (cb 'b len) (cb 'ab alen) (SZ.v vp) ==>
-           X.is_anchor (cb 'b len) (cb 'ab alen) 0))
+          X.is_anchor (cb 'b len) (cb 'ab alen) 0 ==
+            (vfound || X.is_anchor (cb 'b len) (cb 'ab alen) (SZ.v vp)))
   decreases (SZ.v alen - SZ.v (!p))
   {
     let vp = !p;
@@ -464,12 +463,16 @@ fn copy_leaf
   returns ok:bool
   ensures exists* ob.
           pts_to st 'sb ** pts_to offsets 'ofs ** pts_to lens 'ls ** pts_to out ob **
-          pure (B.length ob == SZ.v out_len /\ (ok ==> Cons? chain /\ ob == L.hd chain))
+          pure (B.length ob == SZ.v out_len /\
+                (ok <==> (match chain with
+                  | [] -> False
+                  | leaf::_ -> B.length leaf == SZ.v out_len)) /\
+                (ok ==> Cons? chain /\ ob == L.hd chain))
 {
+  chain_length 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain;
   if (count = 0sz) {
     false
   } else {
-    chain_length 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain;
     chain_index 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain 0;
     let o = offsets.(0sz);
     let l = lens.(0sz);

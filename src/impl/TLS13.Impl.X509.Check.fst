@@ -108,7 +108,7 @@ fn exts_find (e: t_TBSCertificate_extensions_opt) (#pm: perm) (#y: Ghost.erased 
 fn exts_check (e: t_TBSCertificate_extensions_opt) (#pm: perm) (#y: Ghost.erased XP.tbs)
   requires ext_opt pm e y
   returns r: bool
-  ensures ext_opt pm e y ** pure (r ==> C.extensions_ok (C.exts y))
+  ensures ext_opt pm e y ** pure (r == C.extensions_ok (C.exts y))
 {
   unfold ext_opt;
   match e {
@@ -178,7 +178,7 @@ fn tbs_find (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (k: U8.t
 fn tbs_exts_ok (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs)
   requires tbs_rel pm x y
   returns r: bool
-  ensures tbs_rel pm x y ** pure (r ==> C.extensions_ok (C.exts y))
+  ensures tbs_rel pm x y ** pure (r == C.extensions_ok (C.exts y))
 {
   unfold tbs_rel;
   rewrite (prel_option (arel true (D_ILC (ASN1.Syntax.mk_custom_id CONTEXT_SPECIFIC CONSTRUCTED 3) (CD_PREFIXED d_Extensions)))
@@ -245,6 +245,31 @@ let params_same_spec (a b: option asn1_value) : GTot bool =
   | Some p, Some q -> Seq.eq (VE.asn1_value_enc p) (VE.asn1_value_enc q)
   | _ -> false
 
+ghost fn params_shape (x: t_AlgorithmIdentifier_parameters_opt) (pm: perm)
+  (y: option asn1_value)
+  requires prel_option any_rel pm (oview_AlgorithmIdentifier_parameters x) y
+  ensures prel_option any_rel pm (oview_AlgorithmIdentifier_parameters x) y **
+    pure (AlgorithmIdentifier_parameters_absent? x <==> None? y)
+{
+  match x {
+    AlgorithmIdentifier_parameters_absent -> {
+      rewrite (prel_option any_rel pm (oview_AlgorithmIdentifier_parameters x) y)
+        as (prel_option any_rel pm None y);
+      opt_none_elim any_rel pm y;
+      rewrite (prel_option any_rel pm None y)
+        as (prel_option any_rel pm (oview_AlgorithmIdentifier_parameters x) y)
+    }
+    AlgorithmIdentifier_parameters_present s -> {
+      rewrite (prel_option any_rel pm (oview_AlgorithmIdentifier_parameters x) y)
+        as (prel_option any_rel pm (Some s) y);
+      let v = opt_some_elim any_rel pm s y;
+      opt_some_intro any_rel pm s v y;
+      rewrite (prel_option any_rel pm (Some s) y)
+        as (prel_option any_rel pm (oview_AlgorithmIdentifier_parameters x) y)
+    }
+  }
+}
+
 fn params_same (a: t_AlgorithmIdentifier_parameters_opt) (#pa: perm) (#ya: Ghost.erased (option asn1_value))
   (b: t_AlgorithmIdentifier_parameters_opt) (#pb: perm) (#yb: Ghost.erased (option asn1_value))
   requires prel_option any_rel pa (oview_AlgorithmIdentifier_parameters a) ya **
@@ -252,8 +277,10 @@ fn params_same (a: t_AlgorithmIdentifier_parameters_opt) (#pa: perm) (#ya: Ghost
   returns r: bool
   ensures prel_option any_rel pa (oview_AlgorithmIdentifier_parameters a) ya **
           prel_option any_rel pb (oview_AlgorithmIdentifier_parameters b) yb **
-          pure (r ==> params_same_spec ya yb)
+          pure (r <==> params_same_spec ya yb)
 {
+  params_shape a pa ya;
+  params_shape b pb yb;
   match a {
     AlgorithmIdentifier_parameters_absent -> {
       match b {
@@ -306,7 +333,7 @@ fn alg_same (a: t_AlgorithmIdentifier) (#pa: perm) (#va: Ghost.erased XP.alg_id)
   requires arel true d_AlgorithmIdentifier pa a va ** arel true d_AlgorithmIdentifier pb b vb
   returns r: bool
   ensures arel true d_AlgorithmIdentifier pa a va ** arel true d_AlgorithmIdentifier pb b vb **
-          pure (r ==> C.alg_same va vb)
+          pure (r <==> C.alg_same va vb)
 {
   alg_eq pa a va;
   alg_eq pb b vb;
@@ -335,7 +362,7 @@ fn tbs_alg_same (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs)
   (a: t_AlgorithmIdentifier) (#pa: perm) (#va: Ghost.erased XP.alg_id)
   requires tbs_rel pm x y ** arel true d_AlgorithmIdentifier pa a va
   returns r: bool
-  ensures tbs_rel pm x y ** arel true d_AlgorithmIdentifier pa a va ** pure (r ==> C.alg_same va (XP.tbs_sig_alg y))
+  ensures tbs_rel pm x y ** arel true d_AlgorithmIdentifier pa a va ** pure (r <==> C.alg_same va (XP.tbs_sig_alg y))
 {
   unfold tbs_rel;
   let r = alg_same a x.signature;
@@ -400,7 +427,7 @@ fn time_bytes (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t)) (g
   requires S.pts_to s #pm w
   returns r: F.time_value
   ensures S.pts_to s #pm w **
-          pure (r.t_ok ==> (if gen then C.generalized_time w else C.utc_time w) == Some (U64.v r.t_val))
+          pure (F.time_matches r (if gen then C.generalized_time w else C.utc_time w))
 {
   let buf = A.alloc 0uy 24sz;
   let n = copy_slice s buf 24sz;
@@ -419,7 +446,7 @@ fn time_bytes (s: S.slice U8.t) (#pm: perm) (#w: Ghost.erased (Seq.seq U8.t)) (g
 fn time_get (x: t_Time) (#pm: perm) (#y: Ghost.erased (asn1_t X.k_Time))
   requires arel true d_Time pm x y
   returns r: F.time_value
-  ensures arel true d_Time pm x y ** pure (r.t_ok ==> C.time_value y == Some (U64.v r.t_val))
+  ensures arel true d_Time pm x y ** pure (F.time_matches r (C.time_value y))
 {
   time_eq pm x y;
   rewrite (arel true d_Time pm x y) as (time_m pm x y);
@@ -449,7 +476,7 @@ fn time_get (x: t_Time) (#pm: perm) (#y: Ghost.erased (asn1_t X.k_Time))
 fn tbs_valid (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (now: U64.t)
   requires tbs_rel pm x y
   returns r: bool
-  ensures tbs_rel pm x y ** pure (r ==> C.valid_at y (U64.v now))
+  ensures tbs_rel pm x y ** pure (r <==> C.valid_at y (U64.v now))
 {
   unfold tbs_rel;
   with yv. assert (arel true d_Validity pm x.validity yv);
@@ -496,8 +523,20 @@ fn name_same (a: t_Name_kept) (#pa: perm) (#ya: Ghost.erased XP.name)
   requires arel true d_Name pa a ya ** arel true d_Name pb b yb
   returns r: bool
   ensures arel true d_Name pa a ya ** arel true d_Name pb b yb **
-          pure (r ==> Seq.eq (C.name_bytes ya) (C.name_bytes yb))
+          pure (r <==> Seq.eq (C.name_bytes ya) (C.name_bytes yb))
 {
+  name_eq pa a ya;
+  rewrite (arel true d_Name pa a ya) as (name_rel pa a ya);
+  unfold (name_rel pa a ya);
+  assert (pure (Name_raw_present? a.raw));
+  fold (name_rel pa a ya);
+  rewrite (name_rel pa a ya) as (arel true d_Name pa a ya);
+  name_eq pb b yb;
+  rewrite (arel true d_Name pb b yb) as (name_rel pb b yb);
+  unfold (name_rel pb b yb);
+  assert (pure (Name_raw_present? b.raw));
+  fold (name_rel pb b yb);
+  rewrite (name_rel pb b yb) as (arel true d_Name pb b yb);
   let ra = a.raw;
   let rb = b.raw;
   match ra {
@@ -632,13 +671,25 @@ fn tbs_leaf (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (leaf: b
 
 let epoch_eq () : Lemma (C.epoch_seconds == 62135596800) = assert_norm (C.epoch_seconds == 62135596800)
 
+let time_limit_eq () : Lemma (U64.v 18446744011573954815UL == 18446744011573954815) =
+  assert_norm (U64.v 18446744011573954815UL == 18446744011573954815)
+
+let time_rejected (t:U64.t) (y:XP.tbs)
+  : Lemma
+      (requires not (U64.lte t 18446744011573954815UL))
+      (ensures (~ (U64.v t <= 18446744011573954815 /\ C.valid_at y (U64.v t + C.epoch_seconds))))
+  = time_limit_eq ();
+    assert (U64.v t > 18446744011573954815)
+
 (** [valid_at y (t + epoch_seconds)], rejecting times past 2^64 - 1. *)
 fn tbs_valid_at (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (t: U64.t)
   requires tbs_rel pm x y
   returns r: bool
-  ensures tbs_rel pm x y ** pure (r ==> C.valid_at y (U64.v t + C.epoch_seconds))
+  ensures tbs_rel pm x y **
+    pure (r <==> U64.v t <= 18446744011573954815 /\ C.valid_at y (U64.v t + C.epoch_seconds))
 {
   epoch_eq ();
+  time_limit_eq ();
   if (U64.lte t 18446744011573954815UL) {
     let u = U64.add t 62135596800UL;
     assert (pure (U64.v u == U64.v t + C.epoch_seconds));
@@ -646,6 +697,7 @@ fn tbs_valid_at (x: t_TBSCertificate) (#pm: perm) (#y: Ghost.erased XP.tbs) (t: 
     rewrite each (U64.v u) as (U64.v t + C.epoch_seconds);
     r
   } else {
+    time_rejected t y;
     false
   }
 }
@@ -743,7 +795,7 @@ fn tbs_names (xc: t_TBSCertificate) (#pc: perm) (#yc: Ghost.erased XP.tbs)
   requires tbs_rel pc xc yc ** tbs_rel pp xp yp
   returns r: bool
   ensures tbs_rel pc xc yc ** tbs_rel pp xp yp **
-          pure (r ==> Seq.eq (C.name_bytes (XP.tbs_issuer yc)) (C.name_bytes (XP.tbs_subject yp)))
+          pure (r <==> Seq.eq (C.name_bytes (XP.tbs_issuer yc)) (C.name_bytes (XP.tbs_subject yp)))
 {
   unfold (tbs_rel pc xc yc);
   unfold (tbs_rel pp xp yp);
@@ -763,7 +815,7 @@ fn names_body (xc: t_Certificate) (#pc: perm) (#vc: Ghost.erased XP.certificate)
   requires arel true d_Certificate pc xc vc ** arel true d_Certificate pp xp vp
   returns r: bool
   ensures arel true d_Certificate pc xc vc ** arel true d_Certificate pp xp vp **
-          pure (r ==> C.names_issuer vc vp)
+          pure (r <==> C.names_issuer vc vp)
 {
   half_pos pc;
   half_pos pp;
@@ -784,7 +836,7 @@ fn names_check (c: A.array U8.t) (#p: perm) (#b: Ghost.erased (Seq.seq U8.t)) (c
   (d: A.array U8.t) (#q: perm) (#e: Ghost.erased (Seq.seq U8.t)) (dlen: SZ.t{SZ.v dlen <= Seq.length e})
   requires A.pts_to c #p b ** A.pts_to d #q e
   returns r: bool
-  ensures A.pts_to c #p b ** A.pts_to d #q e ** pure (r ==> names_spec (cert_at b clen) (cert_at e dlen))
+  ensures A.pts_to c #p b ** A.pts_to d #q e ** pure (r <==> names_spec (cert_at b clen) (cert_at e dlen))
 {
   cb_prefix b clen;
   cb_prefix e dlen;

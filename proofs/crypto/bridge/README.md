@@ -2337,6 +2337,13 @@ and proves both the control transition and exact authentication-state update,
 including rejection, without separate key/input/signature snapshot premises.
 It preserves the previously validated peer across receives; it does not yet
 derive the certificate-validation decision that installs that peer.
+The X.509 implementation now retains both outcomes for trust-anchor membership,
+leaf copying, parsed issuer-name comparison, signature-algorithm equality,
+validity-time parsing/checking, extension lookup (including buffer-capacity
+rejection), and extension-list validity. The Unix-time adapter retains its
+explicit 64-bit epoch-addition overflow guard. These are exact local contracts,
+not yet completeness of the full certificate-body, certificate-signature,
+chain-validation, or client authentication workflow.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

@@ -78,9 +78,11 @@ type found = {
 
 (** [r] says what [o] is, with the value in [d[0, fd_len)]. *)
 let found_ok (r: found) (o: option B.bytes) (d: Seq.seq U8.t) : prop =
-  r.fd_ok ==>
+  r.fd_some == Some? o /\
+  (r.fd_ok <==> (match o with | None -> True | Some value -> Seq.length value <= Seq.length d)) /\
+  (r.fd_ok ==>
   (if r.fd_some then SZ.v r.fd_len <= Seq.length d /\ o == Some (Seq.slice d 0 (SZ.v r.fd_len))
-   else o == None)
+   else o == None))
 
 (** Copy the value of extension [x] into [buf]. *)
 fn ext_value (x: t_Extension) (#pm: perm) (#h: Ghost.erased XP.extension)
@@ -105,7 +107,7 @@ fn ext_value (x: t_Extension) (#pm: perm) (#h: Ghost.erased XP.extension)
   ({ fd_ok = (SZ.gt n 0sz || empty); fd_some = true; fd_len = n })
 }
 
-#push-options "--z3rlimit 80 --fuel 2 --ifuel 2"
+#push-options "--z3rlimit 10 --fuel 2 --ifuel 2"
 (** [C.find_extension l k], copied into [buf]. *)
 fn find_ext (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (#l: Ghost.erased (list XP.extension)) (k: U8.t)
@@ -240,6 +242,8 @@ fn ext_same (x: t_Extension) (#px: perm) (#hx: Ghost.erased XP.extension)
   r
 }
 
+let half_positive (q:perm) : Lemma (q /. 2.0R >. 0.0R) = ()
+
 #push-options "--z3rlimit 80 --fuel 2 --ifuel 2"
 (** [C.oid_in] of [x]'s OID over the [count] elements at [off]. *)
 fn oid_in_rest (x: t_Extension) (#px: perm) (#hx: Ghost.erased XP.extension)
@@ -328,13 +332,15 @@ ghost fn unhalve (s: S.slice U8.t) (#q: perm) (#w: Seq.seq U8.t)
   rewrite (S.pts_to s #(q /. 2.0R +. q /. 2.0R) w) as (S.pts_to s #q w)
 }
 
-(** [C.extensions_ok l], failing closed. *)
+(** Exact extension-list validity, including rejected duplicates and critical OIDs. *)
+#push-options "--z3rlimit 10"
 fn exts_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq.seq U8.t))
   (#l: Ghost.erased (list XP.extension))
   requires S.pts_to input #q w ** pure (nl_at X.k_Extension w 0 (SZ.v count) l)
   returns r: bool
-  ensures S.pts_to input #q w ** pure (r ==> C.extensions_ok l)
+  ensures S.pts_to input #q w ** pure (r == C.extensions_ok l)
 {
+  half_positive q;
   let mut off = 0sz;
   let mut i = count;
   let mut ok = true;
@@ -342,8 +348,10 @@ fn exts_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq
   while (let vi = !i; let vo = !ok; (vo && SZ.gt vi 0sz))
   invariant exists* (voff vi: SZ.t) (vo: bool).
     pts_to off voff ** pts_to i vi ** pts_to ok vo ** S.pts_to input #q w **
-    pure (vo ==> nl_at X.k_Extension w (SZ.v voff) (SZ.v vi) (nl_rest X.k_Extension w (SZ.v voff) (SZ.v vi)) /\
-                 (C.extensions_ok (nl_rest X.k_Extension w (SZ.v voff) (SZ.v vi)) ==> C.extensions_ok l))
+    pure ((vo ==> nl_at X.k_Extension w (SZ.v voff) (SZ.v vi)
+                    (nl_rest X.k_Extension w (SZ.v voff) (SZ.v vi))) /\
+          C.extensions_ok l ==
+            (vo && C.extensions_ok (nl_rest X.k_Extension w (SZ.v voff) (SZ.v vi))))
   decreases ((if !ok then 1 else 0) + SZ.v (!i))
   {
     let vi = !i;
@@ -374,4 +382,5 @@ fn exts_ok (input: S.slice U8.t) (count: SZ.t) (#q: perm) (#w: Ghost.erased (Seq
     false
   }
 }
+#pop-options
 #pop-options
