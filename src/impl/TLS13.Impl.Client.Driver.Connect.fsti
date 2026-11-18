@@ -30,6 +30,7 @@ let completion (before after:CS.connection_state) (history final_history:RT.trac
   (fuel:nat) (status:driver_workflow_status) (last:option driver_workflow_status)
   (steps:list HT.step) : prop =
   HT.output_capacity (SZ.v driver_network_out_capacity) steps /\
+  HT.certificate_checks (SZ.v driver_public_key_payload_capacity) steps /\
   (match last with
   | None ->
     steps == [] /\ before == after /\ history == final_history /\

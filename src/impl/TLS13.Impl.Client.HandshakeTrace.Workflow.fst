@@ -151,25 +151,27 @@ let network_stops (fuel:pos) (after:CS.connection_state) (local network:HT.step)
 
 let current (d:DS.top_driver) (received:B.bytes)
   (before after:CS.connection_state) (history final_history:RT.trace)
-  (buffered:B.bytes) (buffered_len:SZ.t) (fuel capacity:nat)
+  (buffered:B.bytes) (buffered_len:SZ.t) (fuel capacity certificate_capacity:nat)
   (transport:bool) (last:DS.driver_workflow_status) : slprop =
   exists* (steps:list HT.step).
     HC.io_journal d received before after history final_history buffered buffered_len
       (2*fuel) transport (last = DS.DriverWorkflowOk) steps **
-    pure (replay_status fuel after steps == Some last /\ HT.output_capacity capacity steps)
+    pure (replay_status fuel after steps == Some last /\ HT.output_capacity capacity steps /\
+      HT.certificate_checks certificate_capacity steps)
 
 ghost fn finish
   (d:DS.top_driver) (#received:B.bytes) (#steps:list HT.step)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (#history:RT.trace) (#final_history:RT.trace)
-  (small fuel capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
+  (small fuel capacity certificate_capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
   (#old_transport:bool) (#old_continuing:bool)
   requires HC.io_journal d received before after history final_history 'buffered 'buffered_len
       small old_transport old_continuing steps **
     pure (small <= 2*fuel /\ transport == old_transport /\
       (last == DS.DriverWorkflowOk ==> old_continuing) /\
-      replay_status fuel after steps == Some last /\ HT.output_capacity capacity steps)
-  ensures current d received before after history final_history 'buffered 'buffered_len fuel capacity transport last
+      replay_status fuel after steps == Some last /\ HT.output_capacity capacity steps /\
+      HT.certificate_checks certificate_capacity steps)
+  ensures current d received before after history final_history 'buffered 'buffered_len fuel capacity certificate_capacity transport last
 {
   unfold (HC.io_journal d received before after history final_history 'buffered 'buffered_len
     small old_transport old_continuing steps);
@@ -185,25 +187,26 @@ ghost fn finish
   introduce exists* (events:list HT.step).
     HC.io_journal d received before after history final_history 'buffered 'buffered_len
       (2*fuel) transport (last = DS.DriverWorkflowOk) events **
-    pure (replay_status fuel after events == Some last /\ HT.output_capacity capacity events)
+    pure (replay_status fuel after events == Some last /\ HT.output_capacity capacity events /\
+      HT.certificate_checks certificate_capacity events)
     with steps;
-  fold (current d received before after history final_history 'buffered 'buffered_len fuel capacity transport last)
+  fold (current d received before after history final_history 'buffered 'buffered_len fuel capacity certificate_capacity transport last)
 }
 
 ghost fn empty
   (d:DS.top_driver) (#received:B.bytes) (#st:CS.connection_state) (#history:RT.trace)
-  (fuel capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
+  (fuel capacity certificate_capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
   requires BN.received_indexed (DS.top_driver_as_buffered d) st 'buffered 'buffered_len received **
     pure (not transport /\ replay_status fuel st [] == Some last)
-  ensures current d received st st history history 'buffered 'buffered_len fuel capacity transport last
+  ensures current d received st st history history 'buffered 'buffered_len fuel capacity certificate_capacity transport last
 {
   HC.io_empty d #received #st #history 0 (last = DS.DriverWorkflowOk);
   let steps = HC.io_name d #received #st #st #history #history 0 false (last = DS.DriverWorkflowOk);
   assert (pure (Ghost.reveal steps == []));
   finish d #received #(Ghost.reveal steps) #st #st #history #history
-    0 fuel capacity false last;
-  rewrite (current d received st st history history 'buffered 'buffered_len fuel capacity false last)
-    as (current d received st st history history 'buffered 'buffered_len fuel capacity transport last)
+    0 fuel capacity certificate_capacity false last;
+  rewrite (current d received st st history history 'buffered 'buffered_len fuel capacity certificate_capacity false last)
+    as (current d received st st history history 'buffered 'buffered_len fuel capacity certificate_capacity transport last)
 }
 
 #push-options "--fuel 0 --ifuel 0"
@@ -211,23 +214,25 @@ ghost fn prepend
   (d:DS.top_driver) (#received:B.bytes) (#left:list HT.step)
   (#before:CS.connection_state) (#middle:CS.connection_state) (#after:CS.connection_state)
   (#history:RT.trace) (#midway:RT.trace) (#final_history:RT.trace)
-  (fuel:pos) (next capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
+  (fuel:pos) (next capacity certificate_capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
   requires current d (HT.received received left) middle after midway final_history
-      'buffered 'buffered_len next capacity transport last **
+      'buffered 'buffered_len next capacity certificate_capacity transport last **
     pure (next == fuel-1 /\ O.execution before middle history midway 2 false true left /\
       HT.reads_from received left /\
       HT.output_capacity capacity left /\
+      HT.certificate_checks certificate_capacity left /\
       (forall tail. replay_status fuel after (L.append left tail) == replay_status (fuel-1) after tail))
-  ensures current d received before after history final_history 'buffered 'buffered_len fuel capacity transport last
+  ensures current d received before after history final_history 'buffered 'buffered_len fuel capacity certificate_capacity transport last
 {
   unfold (current d (HT.received received left) middle after midway final_history
-    'buffered 'buffered_len next capacity transport last);
+    'buffered 'buffered_len next capacity certificate_capacity transport last);
   with right. _;
   HT.capacity_append capacity left right;
+  HT.certificate_checks_append certificate_capacity left right;
   HC.io_join_named d #received #left #right #before #middle #after #history #midway #final_history
     2 (2*next) (2*fuel) transport (last = DS.DriverWorkflowOk);
   finish d #received #(L.append left right) #before #after #history #final_history
-    (2*fuel) fuel capacity transport last
+    (2*fuel) fuel capacity certificate_capacity transport last
 }
 #pop-options
 
@@ -235,12 +240,12 @@ ghost fn forget
   (d:DS.top_driver) (#received:B.bytes)
   (#before:CS.connection_state) (#after:CS.connection_state)
   (#history:RT.trace) (#final_history:RT.trace)
-  (fuel capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
-  requires current d received before after history final_history 'buffered 'buffered_len fuel capacity transport last
+  (fuel capacity certificate_capacity:nat) (transport:bool) (last:DS.driver_workflow_status)
+  requires current d received before after history final_history 'buffered 'buffered_len fuel capacity certificate_capacity transport last
   ensures HC.io_outputs d received before after history final_history 'buffered 'buffered_len
     (2*fuel) transport (last = DS.DriverWorkflowOk)
 {
-  unfold (current d received before after history final_history 'buffered 'buffered_len fuel capacity transport last);
+  unfold (current d received before after history final_history 'buffered 'buffered_len fuel capacity certificate_capacity transport last);
   with steps. _;
   HC.io_hide d #received #steps #before #after #history #final_history
     (2*fuel) transport (last = DS.DriverWorkflowOk)

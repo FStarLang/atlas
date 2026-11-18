@@ -125,6 +125,7 @@ ghost fn close_current_success
     pure (received == HT.received B.empty steps /\ HT.reads_from B.empty steps /\
       HTO.execution before after history final_history (2 * fuel) false true steps /\
       HT.output_capacity (SZ.v driver_network_out_capacity) steps /\
+      HT.certificate_checks (SZ.v driver_public_key_payload_capacity) steps /\
       Workflow.replay_status fuel after steps == Some DriverWorkflowOk /\
       client_driver_application_ready after /\
       after.CS.cs_model.CS.model_config == before.CS.cs_model.CS.model_config /\
@@ -386,7 +387,7 @@ fn run_indexed
              with st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
                assert (
                  Workflow.current td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
-                   (SZ.v fuel) (SZ.v driver_network_out_capacity)
+                   (SZ.v fuel) (SZ.v driver_network_out_capacity) (SZ.v driver_public_key_payload_capacity)
                    (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                    result.driver_workflow_status **
                  pts_to
@@ -411,7 +412,7 @@ fn run_indexed
                    (V.vec_to_array d.client_driver_app_out)
                    app_out_bytes);
              unfold (Workflow.current td B.empty 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len
-               (SZ.v fuel) (SZ.v driver_network_out_capacity)
+               (SZ.v fuel) (SZ.v driver_network_out_capacity) (SZ.v driver_public_key_payload_capacity)
                (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                result.driver_workflow_status);
              with steps. _;

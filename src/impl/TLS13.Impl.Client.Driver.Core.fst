@@ -2847,7 +2847,7 @@ fn rec driver_handshake_indexed
   ensures exists* st1 buffered_after network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes final_history.
            GR.pts_to log final_history **
            Workflow.current d 'received 'st0 st1 'history final_history buffered_after result.driver_workflow_rx_len (SZ.v fuel)
-             (SZ.v network_out_len)
+             (SZ.v network_out_len) (SZ.v certificate_public_key_len)
              (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
              result.driver_workflow_status **
            pure (RTrace.bounded_trace (SZ.v fuel)
@@ -2918,7 +2918,7 @@ fn rec driver_handshake_indexed
   };
   if (fuel = 0sz) {
     Workflow.empty d #'received #'st0 #'history (SZ.v fuel)
-      (SZ.v network_out_len)
+      (SZ.v network_out_len) (SZ.v certificate_public_key_len)
       (not (ready_write_complete no_op_local)) DriverWorkflowExhausted;
     ({
       driver_workflow_status = DriverWorkflowExhausted;
@@ -2949,7 +2949,7 @@ fn rec driver_handshake_indexed
       assert (pure (CS.protected_handshake_buffer_empty 'st0.CS.cs_model));
       fold (BN.received_indexed (top_driver_as_buffered d) 'st0 'buffered buffered_len 'received);
       Workflow.empty d #'received #'st0 #'history (SZ.v fuel)
-        (SZ.v network_out_len)
+        (SZ.v network_out_len) (SZ.v certificate_public_key_len)
         (not (ready_write_complete no_op_local)) DriverWorkflowOk;
       ({
         driver_workflow_status = DriverWorkflowOk;
@@ -2965,7 +2965,7 @@ fn rec driver_handshake_indexed
       if failed {
         fold (BN.received_indexed (top_driver_as_buffered d) 'st0 'buffered buffered_len 'received);
         Workflow.empty d #'received #'st0 #'history (SZ.v fuel)
-          (SZ.v network_out_len)
+          (SZ.v network_out_len) (SZ.v certificate_public_key_len)
           (not (ready_write_complete no_op_local)) DriverWorkflowStepFailed;
         ({
           driver_workflow_status = DriverWorkflowStepFailed;
@@ -3008,6 +3008,7 @@ fn rec driver_handshake_indexed
         let prefix = record_local_outputs d #'received #'st0 #st_local #'history #local_history
           #network_out_local #app_out_local local;
         assert (pure (HT.output_capacity (SZ.v network_out_len) (Ghost.reveal prefix)));
+        assert (pure (HT.certificate_checks (SZ.v certificate_public_key_len) (Ghost.reveal prefix)));
         ready_action_trace_bounds 'history 'st0 st_local local local_history;
         ready_action_start_source 'history 'st0 st_local local local_history;
         RTrace.weaken 1 (SZ.v fuel)
@@ -3070,6 +3071,8 @@ fn rec driver_handshake_indexed
             lemma_handshake_journal_budget (SZ.v next_fuel) (SZ.v fuel);
             let combined = Ghost.hide (List.append (Ghost.reveal prefix)
               [{HT.before=st_local; HT.after=st_drained; HT.history=local_history; HT.final_history=local_history; HT.action=HT.Drained}]);
+            HT.certificate_checks_append (SZ.v certificate_public_key_len) (Ghost.reveal prefix)
+              [{HT.before=st_local; HT.after=st_drained; HT.history=local_history; HT.final_history=local_history; HT.action=HT.Drained}];
             rewrite (HTO.io_journal d 'received 'st0 st_drained 'history local_history
               'buffered buffered_len 2 false true
               (List.append (Ghost.reveal prefix)
@@ -3101,7 +3104,7 @@ fn rec driver_handshake_indexed
             with st_after buffered_after.
               assert (Workflow.current d (HT.received 'received (Ghost.reveal combined)) st_drained st_after local_history final_history
                 buffered_after result.driver_workflow_rx_len (SZ.v next_fuel)
-                (SZ.v network_out_len)
+                (SZ.v network_out_len) (SZ.v certificate_public_key_len)
                 (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                 result.driver_workflow_status);
             STrace.compose 'st0 st_drained st_after 'history local_history final_history;
@@ -3114,7 +3117,7 @@ fn rec driver_handshake_indexed
               {HT.before=st_local; HT.after=st_drained; HT.history=local_history; HT.final_history=local_history; HT.action=HT.Drained};
             Workflow.prepend d #'received #(Ghost.reveal combined) #'st0 #st_drained #st_after
               #'history #local_history #final_history (SZ.v fuel) (SZ.v next_fuel)
-              (SZ.v network_out_len)
+              (SZ.v network_out_len) (SZ.v certificate_public_key_len)
               (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
               result.driver_workflow_status;
             result
@@ -3123,7 +3126,7 @@ fn rec driver_handshake_indexed
               {HT.before='st0; HT.after=st_local; HT.history='history; HT.final_history=local_history;
                HT.action=HT.Local local network_out_local app_out_local};
             Workflow.finish d #'received #(Ghost.reveal prefix) #'st0 #st_local #'history #local_history
-              1 (SZ.v fuel) (SZ.v network_out_len) (not (ready_write_complete local))
+              1 (SZ.v fuel) (SZ.v network_out_len) (SZ.v certificate_public_key_len) (not (ready_write_complete local))
               DriverWorkflowStepFailed;
             ({
               driver_workflow_status = DriverWorkflowStepFailed;
@@ -3143,7 +3146,7 @@ fn rec driver_handshake_indexed
               {HT.before='st0; HT.after=st_local; HT.history='history; HT.final_history=local_history;
                HT.action=HT.Local local network_out_local app_out_local};
             Workflow.finish d #'received #(Ghost.reveal prefix) #'st0 #st_local #'history #local_history
-              1 (SZ.v fuel) (SZ.v network_out_len) (not (ready_write_complete local))
+              1 (SZ.v fuel) (SZ.v network_out_len) (SZ.v certificate_public_key_len) (not (ready_write_complete local))
               DriverWorkflowStepFailed;
             ({
               driver_workflow_status = DriverWorkflowStepFailed;
@@ -3192,6 +3195,9 @@ fn rec driver_handshake_indexed
             HT.capacity_append (SZ.v network_out_len) (Ghost.reveal prefix)
               [{HT.before=st_local; HT.after=st_network; HT.history=local_history; HT.final_history=local_history;
                 HT.action=HT.Network network_out_local network_out_network app_out_local app_out_network network}];
+            HT.certificate_checks_append (SZ.v certificate_public_key_len) (Ghost.reveal prefix)
+              [{HT.before=st_local; HT.after=st_network; HT.history=local_history; HT.final_history=local_history;
+                HT.action=HT.Network network_out_local network_out_network app_out_local app_out_network network}];
             rewrite (HTO.io_journal d 'received 'st0 st_network 'history local_history
               buffered_network network.BN.completed_drive_pending_len 2 false
               (BS.DriveYield? network.BN.completed_drive_outcome)
@@ -3238,7 +3244,7 @@ fn rec driver_handshake_indexed
                 with st_after buffered_after.
                   assert (Workflow.current d (HT.received 'received (Ghost.reveal combined)) st_network st_after local_history final_history
                     buffered_after result.driver_workflow_rx_len (SZ.v next_fuel)
-                    (SZ.v network_out_len)
+                    (SZ.v network_out_len) (SZ.v certificate_public_key_len)
                     (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                     result.driver_workflow_status);
                 STrace.compose 'st0 st_network st_after 'history local_history final_history;
@@ -3252,7 +3258,7 @@ fn rec driver_handshake_indexed
                    HT.action=HT.Network network_out_local network_out_network app_out_local app_out_network network};
                 Workflow.prepend d #'received #(Ghost.reveal combined) #'st0 #st_network #st_after
                   #'history #local_history #final_history (SZ.v fuel) (SZ.v next_fuel)
-                  (SZ.v network_out_len)
+                  (SZ.v network_out_len) (SZ.v certificate_public_key_len)
                   (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                   result.driver_workflow_status;
                 result
@@ -3288,7 +3294,7 @@ fn rec driver_handshake_indexed
                 with st_after buffered_after.
                   assert (Workflow.current d (HT.received 'received (Ghost.reveal combined)) st_network st_after local_history final_history
                     buffered_after result.driver_workflow_rx_len (SZ.v next_fuel)
-                    (SZ.v network_out_len)
+                    (SZ.v network_out_len) (SZ.v certificate_public_key_len)
                     (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                     result.driver_workflow_status);
                 STrace.compose 'st0 st_network st_after 'history local_history final_history;
@@ -3302,14 +3308,14 @@ fn rec driver_handshake_indexed
                    HT.action=HT.Network network_out_local network_out_network app_out_local app_out_network network};
                 Workflow.prepend d #'received #(Ghost.reveal combined) #'st0 #st_network #st_after
                   #'history #local_history #final_history (SZ.v fuel) (SZ.v next_fuel)
-                  (SZ.v network_out_len)
+                  (SZ.v network_out_len) (SZ.v certificate_public_key_len)
                   (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
                   result.driver_workflow_status;
                 result
               }
               BS.DriveReject network_result status fuel_left -> {
                 Workflow.finish d #'received #(Ghost.reveal combined) #'st0 #st_network #'history #local_history
-                  2 (SZ.v fuel) (SZ.v network_out_len) (not (ready_write_complete local)) DriverWorkflowStepFailed;
+                  2 (SZ.v fuel) (SZ.v network_out_len) (SZ.v certificate_public_key_len) (not (ready_write_complete local)) DriverWorkflowStepFailed;
                 ({
                   driver_workflow_status = DriverWorkflowStepFailed;
                   driver_workflow_rx_len =
@@ -3326,7 +3332,7 @@ fn rec driver_handshake_indexed
               }
               BS.DriveBufferFull network_result fuel_left -> {
                 Workflow.finish d #'received #(Ghost.reveal combined) #'st0 #st_network #'history #local_history
-                  2 (SZ.v fuel) (SZ.v network_out_len) (not (ready_write_complete local)) DriverWorkflowStepFailed;
+                  2 (SZ.v fuel) (SZ.v network_out_len) (SZ.v certificate_public_key_len) (not (ready_write_complete local)) DriverWorkflowStepFailed;
                 ({
                   driver_workflow_status = DriverWorkflowStepFailed;
                   driver_workflow_rx_len =
@@ -3343,7 +3349,7 @@ fn rec driver_handshake_indexed
               }
               BS.DriveExhausted -> {
                 Workflow.finish d #'received #(Ghost.reveal combined) #'st0 #st_network #'history #local_history
-                  2 (SZ.v fuel) (SZ.v network_out_len) (not (ready_write_complete local)) DriverWorkflowExhausted;
+                  2 (SZ.v fuel) (SZ.v network_out_len) (SZ.v certificate_public_key_len) (not (ready_write_complete local)) DriverWorkflowExhausted;
                 ({
                   driver_workflow_status = DriverWorkflowExhausted;
                   driver_workflow_rx_len =
@@ -3456,11 +3462,11 @@ fn driver_handshake_traced
   with st1 buffered_after final_history.
     assert (GR.pts_to log final_history **
       Workflow.current d received 'st0 st1 'history final_history buffered_after
-        result.driver_workflow_rx_len (SZ.v fuel) (SZ.v network_out_len)
+        result.driver_workflow_rx_len (SZ.v fuel) (SZ.v network_out_len) (SZ.v certificate_public_key_len)
         (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
         result.driver_workflow_status);
   Workflow.forget d #received #'st0 #st1 #'history #final_history (SZ.v fuel)
-    (SZ.v network_out_len)
+    (SZ.v network_out_len) (SZ.v certificate_public_key_len)
     (not (ready_write_complete result.driver_workflow_local.driver_drain_last))
     result.driver_workflow_status;
   HTO.io_forget d #received #'st0 #st1 #'history #final_history (2 * SZ.v fuel)

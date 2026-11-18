@@ -23,6 +23,11 @@ let rec capacity_append capacity left right =
   | [] -> ()
   | _::rest -> capacity_append capacity rest right
 
+let rec certificate_checks_append capacity left right =
+  match left with
+  | [] -> ()
+  | _::rest -> certificate_checks_append capacity rest right
+
 let single s = ()
 
 let rec append before middle after history midway final_history left right =

@@ -2375,8 +2375,14 @@ The actual client's configuration-copy and validator wrappers now retain the
 exact client-role and validation decisions. `ActionTrace.certificate_checked`
 also characterizes top-level local dispatch using its actual authentication
 payload capacity: undersized buffers and failed validation leave the selected
-action unprocessed. This receipt is not yet carried through the whole workflow
-journal.
+action unprocessed. `HandshakeTrace.certificate_checks` now carries that receipt
+through the whole actual workflow journal. The workflow retains its caller's
+authentication capacity separately from its network capacity; the endpoint's
+`Connect.completion` specializes it to the actual allocated payload buffer.
+Failures, exhaustion, drained prefixes, and network outcomes retain the same
+receipt, without changing the journal shape or assuming a fixed capacity for
+generic indexed APIs. Exact peer-installation transition and public controller
+composition remain to be connected.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

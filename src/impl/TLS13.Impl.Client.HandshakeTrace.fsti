@@ -123,6 +123,20 @@ val capacity_append (capacity:nat) (left right:list step)
       (ensures output_capacity capacity (L.append left right))
       (decreases left)
 
+let rec certificate_checks (capacity:nat) (steps:list step) : prop =
+  match steps with
+  | [] -> True
+  | s::rest ->
+    (match s.action with
+     | Local result _ _ -> AT.certificate_checked s.before result capacity
+     | _ -> True) /\ certificate_checks capacity rest
+
+val certificate_checks_append (capacity:nat) (left right:list step)
+  : Lemma
+      (requires certificate_checks capacity left /\ certificate_checks capacity right)
+      (ensures certificate_checks capacity (L.append left right))
+      (decreases left)
+
 let rec ordered (steps:list step) : prop =
   match steps with
   | [] -> True
