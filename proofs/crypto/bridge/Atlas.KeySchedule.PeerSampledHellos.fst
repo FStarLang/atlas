@@ -12,6 +12,7 @@ module RT = TLS13.Crypto.RandomTrace
 module KEX = TLS13.KEX
 module Startup = Atlas.KeySchedule.ClientStartup
 module Draws = Atlas.KeySchedule.ClientStartupSampling
+module Refresh = Atlas.KeySchedule.ServerHelloSampling
 module Initial = Atlas.KeySchedule.ClientInitialPrefix
 module Client = Atlas.KeySchedule.ClientHelloProduction
 module Server = Atlas.KeySchedule.ServerHelloProduction
@@ -60,6 +61,10 @@ let accepted (x:X.functions{X.realizes x})
         (exists (shared:C.x25519_shared_secret).
           first.after.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
           x.shared (CL.raw_slice material 32 64) client_key == Some shared) /\
+        (exists (startup:Draws.outcome).
+          startup.draws == draws /\
+          Sample.project x p256 r.client_config startup (Refresh.observed true (Some material)) ==
+            Some (input,client_key,server_key)) /\
         server_key == x.public (CL.raw_slice material 32 64) /\
         (exists random own auxiliary.
           draws == [{RT.width=32; RT.value=Some random};
@@ -93,6 +98,11 @@ let accepted (x:X.functions{X.realizes x})
     C.x25519_shared (CL.raw_slice material 32 64) key);
   let input = Sample.public_inputs client key material in
   let server_key = Sample.server_share x material in
+  Sample.project_success x p256 r.client_config draws material;
+  assert (exists (startup:Draws.outcome).
+    startup.draws == draws /\
+    Sample.project x p256 r.client_config startup (Refresh.observed true (Some material)) ==
+      Some (input,key,server_key));
   let random,own,auxiliary = ClientSample.seeds draws in
   let raw = W.serialize_handshake (M.ClientHello (CM.client_hello_of_start start)) in
   prepend_empty raw;

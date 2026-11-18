@@ -11,6 +11,7 @@ module Client = Atlas.KeySchedule.ClientHello
 module ClientSampling = Atlas.KeySchedule.ClientHelloSampling
 module Startup = Atlas.KeySchedule.ClientStartup
 module Sampling = Atlas.KeySchedule.ClientStartupSampling
+module Refresh = Atlas.KeySchedule.ServerHelloSampling
 module Server = Atlas.KeySchedule.ServerHello
 module Production = Atlas.KeySchedule.ServerHelloProduction
 module Hellos = Atlas.KeySchedule.Hellos
@@ -40,6 +41,36 @@ let public_inputs (client:Client.public_inputs) (key:C.x25519_public)
 
 let server_share (x:X.functions) (material:B.bytes_of_len 128) : C.x25519_public =
   x.public (CL.raw_slice material 32 64)
+
+type public_view = Hellos.public_inputs & C.x25519_public & C.x25519_public
+
+let project (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (startup:Sampling.outcome) (refresh:Refresh.outcome) : option public_view =
+  if not startup.successful || not (ClientSampling.metadata_ready config) ||
+      Some? refresh.decision then None
+  else
+    let material = Refresh.successful_material refresh in
+    let client,key = ClientSampling.sampled_start x p256 config startup.draws in
+    Some (public_inputs client key material, key, server_share x material)
+
+let flight_callback (#a:Type0) (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (next:public_view -> option a) (startup:Sampling.outcome) (refresh:Refresh.outcome)
+  : option a =
+  match project x p256 config startup refresh with
+  | None -> None
+  | Some view -> next view
+
+let project_success (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config{not KEX.client_offers_hybrid /\ ClientSampling.metadata_ready config})
+  (draws:Sampling.samples Sampling.widths{CLH.successful_draws draws})
+  (material:B.bytes_of_len 128{CL.raw_slice material 0 32 <> SHB.serverHello_body_cst})
+  : Lemma (
+      let client,key = ClientSampling.sampled_start x p256 config draws in
+      project x p256 config (Sampling.observed draws) (Refresh.observed true (Some material)) ==
+        Some (public_inputs client key material, key, server_share x material))
+  = ()
 
 let server_actual (x:X.functions{X.realizes x})
   (client:Client.public_inputs) (key:C.x25519_public)

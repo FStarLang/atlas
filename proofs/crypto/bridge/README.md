@@ -1947,6 +1947,15 @@ Both complete and partial ServerHello writes are covered. This is a
 branch-local deterministic correspondence: it neither conditions the sampling
 distribution on success nor establishes seed independence or the final joint
 endpoint probability law.
+The computable `HelloSampling.project` and `flight_callback` expose only the
+public Hello inputs and the two public shares to a continuation, never the
+startup/refresh draw batches or their private seeds. Failed startup, invalid
+metadata, and stopped refresh produce no accepted public view. Refresh outcomes
+intrinsically retain a 128-byte draw and a decision consistent with that draw;
+an accepted outcome therefore supplies non-sentinel material without a new
+success assumption. The paired-journal theorem also identifies the resulting
+public projection. This adapter does not yet supply the internal traffic-key
+derivation or the full adaptive transport/controller correspondence.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

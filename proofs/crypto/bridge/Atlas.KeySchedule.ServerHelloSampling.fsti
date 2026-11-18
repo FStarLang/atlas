@@ -25,8 +25,8 @@ let decide (ready:bool) (sample:option (B.bytes_of_len 128)) : option HT.refresh
     else None
 
 type outcome = {
-  decision: option HT.refresh_stop;
-  draw: RT.event
+  draw: (event:RT.event{event.width == 128});
+  decision: (result:option HT.refresh_stop{exists ready. result == decide ready draw.value})
 }
 
 let observed (ready:bool) (sample:option (B.bytes_of_len 128)) : outcome =
@@ -34,6 +34,12 @@ let observed (ready:bool) (sample:option (B.bytes_of_len 128)) : outcome =
 
 let run (rng:Random.source) (history:RT.trace) (ready:bool) : D.dist outcome =
   D.map (observed ready) (rng history 128)
+
+let successful_material (hello:outcome{None? hello.decision})
+  : material:B.bytes_of_len 128{
+      hello.draw.value == Some material /\
+      CL.raw_slice material 0 32 <> GSH.serverHello_body_cst}
+  = Some?.v hello.draw.value
 
 val actual (identity secret:B.bytes)
   (first:HT.step{HT.valid identity secret first /\
