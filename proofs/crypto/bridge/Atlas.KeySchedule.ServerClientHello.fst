@@ -13,6 +13,9 @@ module BS = Common.BufferedStream
 module Clear = Atlas.KeySchedule.CleartextWire
 module Transport = Atlas.KeySchedule.ClientFlightTransport
 module Read = Atlas.KeySchedule.ReadReplay
+module Await = Atlas.KeySchedule.ServerAwaitFinished
+module E = Atlas.KeySchedule.Encoding
+module L = FStar.List.Tot
 module History = Common.TCP.History
 module M = TLS13.Messages
 module W = TLS13.Wire.Spec
@@ -26,6 +29,14 @@ module ID = FStar.IndefiniteDescription
 let ready (hello:CH.clientHello) (st:CS.connection_state) : GTot prop =
   B.length (W.serialize_handshake (M.ClientHello hello)) <= Bounds.max_client_hello_len /\
   Q.client_hello_receive_ready st (B.length (W.serialize_handshake (M.ClientHello hello)))
+
+let initial_ready (config:CS.connection_config{
+    config.config_role == CS.ServerEndpoint /\ Some? config.config_server})
+  (hello:CH.clientHello)
+  : Lemma (
+      ready hello (CM.started_server_state (CS.initial config)) <==>
+      B.length (W.serialize_handshake (M.ClientHello hello)) <= Bounds.max_client_hello_len)
+  = ()
 
 let received (step:HT.step) : GTot B.bytes =
   match step.action with
@@ -114,3 +125,96 @@ let state (hello:CH.clientHello) (before after:CS.connection_state) (raw:B.bytes
   =
   Seq.lemma_eq_intro (B.append before.cs_wire_log.raw_sent B.empty) before.cs_wire_log.raw_sent;
   Seq.lemma_eq_elim (B.append before.cs_wire_log.raw_sent B.empty) before.cs_wire_log.raw_sent
+
+private let empty_append (pending:B.bytes)
+  : Lemma
+      (requires B.empty == B.append B.empty pending)
+      (ensures pending == E.to_bytes [])
+  =
+  Seq.lemma_eq_intro (B.append B.empty pending) pending;
+  Seq.lemma_eq_elim (B.append B.empty pending) pending;
+  Seq.lemma_eq_intro pending (E.to_bytes []);
+  Seq.lemma_eq_elim pending (E.to_bytes [])
+
+private let empty_encoding () : Lemma (B.empty == E.to_bytes []) =
+  Seq.lemma_eq_intro B.empty (E.to_bytes []);
+  Seq.lemma_eq_elim B.empty (E.to_bytes [])
+
+private let empty_pending (before after:CS.connection_state)
+  (old_network network old_app app:B.bytes) (result:BN.completed_drive)
+  : Lemma
+      (requires ST.server_connection_control_not_failed before /\
+        before.cs_wire_log.raw_received == B.empty /\
+        Ghost.reveal result.completed_drive_read_start == B.empty /\
+        BN.completed_drive_correct before after old_network network old_app app result)
+      (ensures BN.completed_drive_input (E.to_bytes []) result)
+  =
+  let pending = ID.indefinite_description_ghost B.bytes (fun pending ->
+    Seq.equal (Ghost.reveal result.completed_drive_read_start)
+      (B.append before.cs_wire_log.raw_received pending) /\
+    BN.completed_drive_input pending result) in
+  Seq.lemma_eq_elim B.empty (B.append B.empty pending);
+  empty_append pending
+
+let replay (identity secret:B.bytes) (step:HT.step) (read:Read.reader) (index:nat)
+  : Lemma
+      (requires HT.valid identity secret step /\ HT.Network? step.action /\
+        ST.server_connection_control_not_failed step.before /\
+        step.before.cs_wire_log.raw_received == B.empty /\ HT.reads_from B.empty [step] /\
+        (match step.action with
+         | HT.Network _ _ _ _ result ->
+           Read.policy read index [] [] (Ghost.reveal result.completed_drive_read_chunks)
+         | _ -> False))
+      (ensures (match step.action with
+        | HT.Network _ _ _ _ result ->
+          Read.run (SZ.v (Ghost.reveal result.completed_drive_read_fuel))
+            Read.record_more read index [] [] ==
+            {Read.received=E.from_bytes (received step);
+             Read.pending=E.from_bytes (received step);
+             Read.chunks=L.map E.from_bytes (Ghost.reveal result.completed_drive_read_chunks);
+             Read.fuel_left=SZ.v (BS.drive_fuel_left result.completed_drive_outcome);
+             Read.status=(if BS.DriveExhausted? result.completed_drive_outcome
+               then Read.ReadExhausted else Read.InputReady)}
+        | _ -> False))
+  =
+  Read.record_more_realizes ();
+  empty_encoding ();
+  match step.action with
+  | HT.Network old_network network old_app app result ->
+    empty_pending step.before step.after old_network network old_app app result;
+    Await.replay Read.record_more read index [] [] step.before step.after
+      old_network network old_app app result
+  | _ -> false_elim ()
+
+let accepted_replay (hello:CH.clientHello{Clear.profile (M.ClientHello hello)})
+  (identity secret:B.bytes) (step:HT.step) (read:Read.reader) (index fuel:nat)
+  : Lemma
+      (requires HT.valid identity secret step /\ HT.Network? step.action /\
+        ST.server_connection_control_not_failed step.before /\
+        step.before.cs_wire_log.raw_received == B.empty /\ HT.reads_from B.empty [step] /\
+        History.bytes_exact_prefix (received step) (Clear.packet (M.ClientHello hello)) /\
+        (match step.action with
+         | HT.Network _ _ _ _ result ->
+           SZ.v (Ghost.reveal result.completed_drive_read_fuel) == fuel /\
+           Read.policy read index [] [] (Ghost.reveal result.completed_drive_read_chunks)
+         | _ -> False))
+      (ensures (match step.action with
+        | HT.Network _ _ _ _ result ->
+          (((Read.run fuel Read.record_more read index [] []).status == Read.InputReady /\
+              ready hello step.before) <==>
+            BS.DriveYield? result.completed_drive_outcome)
+        | _ -> False))
+  =
+  let packet = Clear.packet (M.ClientHello hello) in
+  Seq.append_empty_r packet;
+  empty_encoding ();
+  Seq.lemma_eq_intro (B.append B.empty (B.append packet B.empty)) packet;
+  Seq.lemma_eq_elim (B.append B.empty (B.append packet B.empty)) packet;
+  actual hello identity secret step B.empty;
+  replay identity secret step read index;
+  match step.action with
+  | HT.Network _ _ _ _ result ->
+    (match result.completed_drive_outcome with
+     | BS.DriveYield _ _ _ _ | BS.DriveReject _ _ _ | BS.DriveExhausted -> ()
+     | _ -> false_elim ())
+  | _ -> false_elim ()

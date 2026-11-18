@@ -1992,6 +1992,14 @@ accepted ClientHello. Its receive adapter distinguishes not reaching refresh
 samples the complete refresh before rejecting, as the implementation does.
 The public transport decision that establishes whether refresh is reached
 remains to be connected to the initial write/read replay.
+`ServerClientHello.replay` now reconstructs the first buffered read from its
+actual empty-history journal entry and per-read public policy, retaining every
+chunk and the exact remaining read fuel. `accepted_replay` identifies actual
+ClientHello acceptance iff that replay reaches a complete input and the
+receive-length gate holds; rejection and exhaustion are not discarded.
+`initial_ready` reduces the fresh server's receive gate to the public serialized
+ClientHello length bound. These are initial-read component correspondences,
+not yet the composed public-startup/write/read decision or its probability law.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
