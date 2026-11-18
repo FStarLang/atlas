@@ -48,6 +48,7 @@ private let server_silent_frame (initial:B.bytes) (first:HT.step) (rest:list HT.
       (requires first.action == HT.StartServer \/ first.action == HT.Local BL.LocalNotReady [])
       (ensures
         HT.received initial (first::rest) == HT.received initial rest /\
+        HT.sent initial (first::rest) == HT.sent initial rest /\
         (HT.reads_from initial (first::rest) <==> HT.reads_from initial rest) /\
         HT.draws (first::rest) == HT.draws rest /\
         (HT.ordered (first::rest) ==> HT.ordered rest))
@@ -58,6 +59,7 @@ private let server_network_frame (initial:B.bytes) (first:HT.step) (rest:list HT
       (requires HT.Network? first.action /\ HT.reads_from initial (first::rest))
       (ensures
         HT.received initial (first::rest) == HT.received (Receive.received first) rest /\
+        HT.sent initial (first::rest) == HT.sent initial rest /\
         HT.reads_from (Receive.received first) rest /\
         HT.draws (first::rest) == HT.draws rest /\
         (HT.ordered (first::rest) ==> HT.ordered rest))
@@ -116,6 +118,8 @@ let public_accepted
         CH.valid send /\ CH.output_capacity 20000 [send] /\ CH.write_complete send.action /\
         receive.before == CM.started_server_state (CS.initial server_config) /\
         HT.valid identity secret receive /\ HT.step_draws receive.action == [] /\
+        send.after.cs_wire_log.raw_received == B.empty /\ receive.after.cs_wire_log.raw_sent == B.empty /\
+        receive.after.cs_model.model_config == server_config /\
         CH.follows send.after client_after send.final_history final_history client_tail /\
         CH.reads_from B.empty client_tail /\ CH.output_capacity 20000 client_tail /\
         CW.replay_status (client_fuel-2) client_after client_tail == Some client_last /\
@@ -123,6 +127,7 @@ let public_accepted
         HT.reads_from (Receive.received receive) server_tail /\
         Workflow.replay_status (server_fuel-2) server_after server_tail == Some server_last /\
         server_draws == HT.draws server_tail /\
+        HT.sent B.empty (server_start::probe::receive::server_tail) == HT.sent B.empty server_tail /\
         CH.received B.empty (client_start::client_started::send::client_sent::client_tail) ==
           CH.received B.empty client_tail /\
         HT.received B.empty (server_start::probe::receive::server_tail) ==

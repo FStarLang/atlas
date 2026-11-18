@@ -59,6 +59,9 @@ let accepted (client_config:CS.connection_config{client_config.config_role == CS
       (ensures
         CH.write_complete send.action /\ Client.pending send.after /\
         send.final_history == send.history /\ HT.step_draws receive.action == [] /\
+        send.after.cs_model.model_config == client_config /\
+        receive.after.cs_model.model_config == server_config /\
+        send.after.cs_wire_log.raw_received == B.empty /\ receive.after.cs_wire_log.raw_sent == B.empty /\
         (not KEX.client_offers_hybrid ==> Server.profile receive.after) /\
         send.after.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
         send.after.cs_model.model_handshake.hs_client_finished == None /\

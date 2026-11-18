@@ -1829,8 +1829,15 @@ are derived, not supplied. The suffix uses the same client entropy history and
 the server's cumulative physical read history. This is still a branch theorem:
 it does not condition away failures in the eventual probabilistic model, nor
 does it establish the joint execution law or cryptographic security bound.
-Combining the accepted public prefix with all stopped/failure branches of
-both endpoints into one whole-execution result remains work.
+`PeerPublicHandshake.accepted_hellos` now composes these results from the
+fresh public journals through the client completion receipt. Its server bytes
+and entropy are equal to those of the explicit observed controller, including
+the 128-byte selection draw and the reached signing outcome. It preserves
+post-Hello exhaustion, signing/transport failure and incomplete client
+processing rather than requiring final handshake success. It still selects
+the branch where ClientHello was accepted and ServerHello was completely
+written. Combining it with all earlier stopped/failure branches into one
+whole-execution result remains work.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
