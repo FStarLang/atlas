@@ -2084,6 +2084,17 @@ the three classical startup draws as nested conditional RNG calls, each with
 its actual extended history. All three attempts remain present even when an
 earlier one fails. This supplies the startup part of the pending entropy
 factorization without assuming independent seeds or conditioning on success.
+`EntropyFactor` proves expectation exchange for finite subdistributions and
+presampling of a failure-aware entropy attempt. `ClientStartupFactor` and
+`ServerHelloFactor` use these laws to move each selected X25519 seed outside
+its auxiliary randomness and failure decision. `HandshakeSeedFactor.equivalent`
+composes them across the entire staged controller: its execution distribution
+equals a mixture over two independent uniform 32-byte seeds, followed by the
+remaining conditional randomness. The model has total mass one, including
+unreached startup/refresh, failed entropy, sentinel collisions, and partial
+transport. These are internal probability spaces, not public exposure of the
+seeds or entropy journals. The actual endpoint probability-law connection and
+replacement-key observation/security transfer are still outstanding.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
