@@ -1843,6 +1843,14 @@ ServerHello writes. It retains the exact server prefix receipt and entropy,
 and proves that the client stays at its post-ClientHello state with no further
 entropy and reports exhaustion. Earlier client-start/send and server-receive
 failure branches still need aggregation into the whole-execution result.
+`PeerClientHelloStop.public_stopped` covers canonical ClientHello reception
+that stops without acceptance. From the public journals and physical stream
+prefixes it derives an unchanged started-server state, no server entropy,
+and the exact rejection/exhaustion receipt. A complete client write leaves
+the client waiting until exhaustion; a partial write instead gives its real
+send failure. In both cases the client retains exactly its startup draws and
+its post-send state. This case does not require the non-hybrid restriction,
+since neither endpoint reaches shared-secret derivation.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

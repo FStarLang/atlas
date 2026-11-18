@@ -29,13 +29,13 @@ module SZ = FStar.SizeT
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
-private let client_capacity (capacity:nat) (first:CH.step) (rest:list CH.step)
+let client_capacity (capacity:nat) (first:CH.step) (rest:list CH.step)
   : Lemma
       (requires CH.output_capacity capacity (first::rest))
       (ensures CH.output_capacity capacity [first] /\ CH.output_capacity capacity rest)
   = ()
 
-private let client_read_frame (initial:B.bytes) (first:CH.step) (rest:list CH.step)
+let client_read_frame (initial:B.bytes) (first:CH.step) (rest:list CH.step)
   : Lemma
       (requires not (CH.Network? first.action))
       (ensures
@@ -43,7 +43,7 @@ private let client_read_frame (initial:B.bytes) (first:CH.step) (rest:list CH.st
         (CH.reads_from initial (first::rest) <==> CH.reads_from initial rest))
   = match first.action with | CH.Local _ _ _ | CH.Drained -> () | _ -> false_elim ()
 
-private let server_silent_frame (initial:B.bytes) (first:HT.step) (rest:list HT.step)
+let server_silent_frame (initial:B.bytes) (first:HT.step) (rest:list HT.step)
   : Lemma
       (requires first.action == HT.StartServer \/ first.action == HT.Local BL.LocalNotReady [])
       (ensures
@@ -54,7 +54,7 @@ private let server_silent_frame (initial:B.bytes) (first:HT.step) (rest:list HT.
         (HT.ordered (first::rest) ==> HT.ordered rest))
   = match first.action with | HT.StartServer | HT.Local _ _ -> () | _ -> false_elim ()
 
-private let server_network_frame (initial:B.bytes) (first:HT.step) (rest:list HT.step)
+let server_network_frame (initial:B.bytes) (first:HT.step) (rest:list HT.step)
   : Lemma
       (requires HT.Network? first.action /\ HT.reads_from initial (first::rest))
       (ensures
