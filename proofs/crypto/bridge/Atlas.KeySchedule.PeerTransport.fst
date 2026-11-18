@@ -11,6 +11,8 @@ module Receive = Atlas.KeySchedule.ServerClientHello
 module Public = Atlas.KeySchedule.PeerPublicClientHello
 module L = FStar.List.Tot
 module Seq = FStar.Seq
+module CS = TLS13.Spec.StateMachine
+module RT = TLS13.Crypto.RandomTrace
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -143,3 +145,73 @@ let server_read_cut (left right:list turn) (step:HT.step)
   match step.action with
   | HT.Network _ _ _ _ _ -> ()
   | _ -> false_elim ()
+
+let rec projections_append (left right:list turn)
+  : Lemma
+      (ensures
+        client_steps (L.append left right) == L.append (client_steps left) (client_steps right) /\
+        server_steps (L.append left right) == L.append (server_steps left) (server_steps right))
+      (decreases left)
+  =
+  match left with
+  | [] -> ()
+  | _::rest -> projections_append rest right
+
+let rec prefix (client_sent server_sent client_received server_received:B.bytes)
+  (left right:list turn)
+  : Lemma
+      (requires admissible client_sent server_sent client_received server_received (L.append left right))
+      (ensures admissible client_sent server_sent client_received server_received left)
+      (decreases left)
+  =
+  match left with
+  | [] -> ()
+  | Client step::rest ->
+    prefix (CH.step_sent client_sent step.action) server_sent
+      (CH.step_received client_received step.action) server_received rest right
+  | Server step::rest ->
+    prefix client_sent (HT.step_sent server_sent step.action)
+      client_received (HT.step_received server_received step.action) rest right
+
+let rec client_writes_extend (initial:B.bytes) (steps:list CH.step)
+  : Lemma (ensures History.bytes_exact_prefix initial (CH.sent initial steps)) (decreases steps)
+  =
+  match steps with
+  | [] -> reflexive initial
+  | step::rest ->
+    let next = CH.step_sent initial step.action in
+    client_write_extends initial step.action;
+    client_writes_extend next rest;
+    Prefix.prefix_transitive initial next (CH.sent next rest)
+
+let rec server_cut (turns:list turn) (before:list HT.step) (step:HT.step) (after:list HT.step)
+  : Ghost (list turn & list turn)
+      (requires server_steps turns == L.append before (step::after))
+      (ensures (fun (left,right) -> turns == L.append left (Server step::right) /\
+        server_steps left == before /\ server_steps right == after))
+      (decreases turns)
+  =
+  match turns with
+  | [] -> false_elim ()
+  | Client current::rest ->
+    let left,right = server_cut rest before step after in
+    Client current::left,right
+  | Server current::rest ->
+    (match before with
+     | [] -> [],rest
+     | _::tail ->
+       let left,right = server_cut rest tail step after in
+       Server current::left,right)
+
+let rec client_follows_split (before after:CS.connection_state) (history final_history:RT.trace)
+  (left right:list CH.step)
+  : Ghost (CS.connection_state & RT.trace)
+      (requires CH.follows before after history final_history (L.append left right))
+      (ensures (fun (middle,midway) ->
+        CH.follows before middle history midway left /\ CH.follows middle after midway final_history right))
+      (decreases left)
+  =
+  match left with
+  | [] -> before,history
+  | first::rest ->
+    client_follows_split first.after after first.final_history final_history rest right

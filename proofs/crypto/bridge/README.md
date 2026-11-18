@@ -1902,9 +1902,17 @@ read, rather than against future output. Empty reads and partial writes remain
 allowed. `ClientServerHelloPrefix.empty_prefix` proves that any valid partial
 client journal awaiting ServerHello, with no newly delivered input, leaves
 state and entropy unchanged and sends nothing; it does not require that the
-prefix be a completed workflow. Deriving the initial ClientHello delivery
-bound from these cuts and constructing the joint probabilistic execution
-remain separate obligations.
+prefix be a completed workflow.
+`PeerTransportInitial.causal` now derives the entire `Public.causal` premise
+from an admissible interleaving and the actual fresh public executions. It
+cuts the schedule at the server's first receive. The earlier server startup
+and probe send nothing, so the client cannot progress beyond its ClientHello
+write before that cut. Early client failure is handled by its empty-output
+receipt instead. `PeerPublicHandshake.interleaved_execution` therefore
+provides the exhaustive handshake correspondence without separately supplied
+stream-prefix assumptions. Constructing the joint probabilistic execution
+and its admissible schedule, relating adaptive writes to the controller, and
+proving the joint entropy law and cryptographic observation transfer remain.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

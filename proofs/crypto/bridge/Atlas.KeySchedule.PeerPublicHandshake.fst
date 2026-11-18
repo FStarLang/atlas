@@ -17,6 +17,8 @@ module RT = TLS13.Crypto.RandomTrace
 module KEX = TLS13.KEX
 module Initial = Atlas.KeySchedule.PeerInitialPrefix
 module Public = Atlas.KeySchedule.PeerPublicClientHello
+module Transport = Atlas.KeySchedule.PeerTransport
+module Causal = Atlas.KeySchedule.PeerTransportInitial
 module Pair = Atlas.KeySchedule.PeerClientHello
 module Prefix = Atlas.KeySchedule.ServerHelloPrefix
 module Hello = Atlas.KeySchedule.PeerServerHello
@@ -276,3 +278,21 @@ let public_execution
         ServerHelloStopped draws
       )
     | _, _ -> false_elim ()
+
+let interleaved_execution
+  (x:X.functions{X.realizes x}) (template:Flight.server_flight) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer}) (config:CS.server_config)
+  (f:Server.families template.certificate_chain signer) (write:Write.writer) (index:nat)
+  (r:Public.execution) (turns:list Transport.turn)
+  : Ghost outcome
+      (requires Public.valid identity secret r /\
+        r.client_steps == Transport.client_steps turns /\ r.server_steps == Transport.server_steps turns /\
+        Transport.admissible B.empty B.empty B.empty B.empty turns /\
+        not KEX.client_offers_hybrid /\
+        C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        r.server_config.config_server == Some config /\ config.server_certificate_chain == template.certificate_chain /\
+        write_policy r write index)
+      (ensures (receipt template identity secret signer f write index r))
+  =
+  Causal.causal identity secret r turns;
+  public_execution x template identity secret signer config f write index r
