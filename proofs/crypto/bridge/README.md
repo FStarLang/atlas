@@ -2020,8 +2020,16 @@ Stopped receptions return `None`, including partial-write and read-exhaustion
 cases, while accepted-but-unsupported selection remains `Some false`.
 `HelloSerializer.client_for` constructs a serializer for any fixed configuration;
 its realization obligation is guarded by metadata readiness, not by successful
-transport. Startup and early-server cases and the joint probability law remain
-separate obligations.
+transport. `PeerStartup` now reconstructs the complete startup batch whenever
+public entry and fuel reach it, including failed draws. Its no-Hello theorem
+distinguishes no startup from a sampled startup stopped by entropy failure,
+invalid public metadata, or insufficient client fuel. It also identifies the
+same batch in the early-server, stopped-receive, and accepted-receive receipts.
+`PeerClientHelloTransport.actual` composes all four cases, proving the public
+receive callback's exact reach/readiness decision without assuming an execution
+equals the sampler. This is exhaustive initial-phase correspondence; matching
+the subsequent ServerHello/flight decisions and constructing the joint
+probability law remain obligations.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

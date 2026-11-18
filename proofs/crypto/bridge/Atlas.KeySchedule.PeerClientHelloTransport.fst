@@ -20,6 +20,7 @@ module Production = Atlas.KeySchedule.ClientHelloProduction
 module Client = Atlas.KeySchedule.ClientHelloSampling
 module Hello = Atlas.KeySchedule.ClientHello
 module Public = Atlas.KeySchedule.PeerPublicClientHello
+module PeerStartup = Atlas.KeySchedule.PeerStartup
 module Frames = Atlas.KeySchedule.PeerInitialPrefix
 module Prefix = Atlas.KeySchedule.ClientFlightTransport
 module Transport = Atlas.KeySchedule.ClientHelloTransport
@@ -159,3 +160,65 @@ let received (x:X.functions{X.realizes x})
     Selection.received r.server_config scheme input key packet
   );
   Draws.observed draws,input,key
+
+let policy (net:Transport.network) (r:Public.execution) : GTot prop =
+  match r.client_steps, r.server_steps with
+  | _::_::send::_, _::_::receive::_ -> write_policy net send /\ read_policy net send receive
+  | _, _ -> True
+
+let refresh_decision (r:Public.execution) (kind:Public.outcome) (decision:option bool) : GTot prop =
+  if Public.ClientHelloAccepted? kind && r.server_fuel >= 3 then
+    match r.server_steps, decision with
+    | _::_::receive::_, Some ready -> ready == true <==> Q.server_parameters_ready receive.HT.after
+    | _, _ -> False
+  else decision == None
+
+noeq type initial_outcome = {
+  kind: Public.outcome;
+  startup: option Draws.outcome
+}
+
+let actual (x:X.functions{X.realizes x})
+  (p256:Client.p256_public_function{Client.realizes_p256 p256})
+  (identity secret:B.bytes) (r:Public.execution{not KEX.client_offers_hybrid})
+  (serialize:Serialize.client_serializer{Serialize.client_agrees r.client_config serialize})
+  (config:CS.server_config)
+  (scheme:TLS13.Types.signature_scheme{
+    scheme == C.credential_signature_scheme config.server_credential_identity})
+  (net:Transport.network)
+  : Ghost initial_outcome
+      (requires Public.valid identity secret r /\ Public.causal r /\
+        r.server_config.config_server == Some config /\ policy net r)
+      (ensures (fun result ->
+        Public.receipt identity secret r result.kind /\
+        Some? result.startup == PeerStartup.reached r /\
+        (match result.startup with
+         | None -> result.kind == Public.NoClientHello /\ r.final_history == r.history
+         | Some startup ->
+           PeerStartup.receipt r startup /\
+           refresh_decision r result.kind
+             (Client.receive_callback x p256 r.client_config
+               (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net)
+               startup))))
+  =
+  let kind = Public.classify identity secret r in
+  match kind with
+  | Public.NoClientHello ->
+    let startup = PeerStartup.no_hello identity secret r in
+    (match startup with
+     | None -> ()
+     | Some sampled -> PeerStartup.no_hello_callback x p256 r serialize scheme net sampled);
+    {kind; startup}
+  | Public.EarlyServer draws ->
+    let startup = PeerStartup.selected identity secret r draws kind in
+    PeerStartup.early_callback x p256 r serialize scheme net startup;
+    {kind; startup=Some startup}
+  | Public.ReceiveStopped draws _ | Public.ClientHelloAccepted draws ->
+    let startup = PeerStartup.selected identity secret r draws kind in
+    (match r.client_steps, r.server_steps with
+     | client_start::client_started::send::client_tail, server_start::probe::receive::server_tail ->
+       let sampled,input,key = received x p256 identity secret r serialize config scheme net draws kind
+         client_start client_started send client_tail server_start probe receive server_tail in
+       assert (sampled == startup)
+     | _, _ -> false_elim ());
+    {kind; startup=Some startup}

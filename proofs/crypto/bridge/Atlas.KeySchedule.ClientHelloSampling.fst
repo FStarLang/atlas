@@ -21,6 +21,19 @@ let metadata_ready (config:CS.connection_config) : bool =
   1 <= L.length config.config_cipher_suites && L.length config.config_cipher_suites <= 16 &&
   1 <= L.length config.config_signature_schemes && L.length config.config_signature_schemes <= 16
 
+let selected_valid (before after:CS.connection_state) (draws:RT.trace)
+  : Lemma
+      (requires Startup.selected before after draws /\ metadata_ready before.cs_model.model_config)
+      (ensures (match after.cs_model.model_handshake.hs_start with
+        | Some start -> CM.valid_start start
+        | None -> False))
+  =
+  Startup.selected_frame before after draws;
+  reveal_opaque (`%Startup.selected) Startup.selected;
+  let start = Some?.v after.cs_model.model_handshake.hs_start in
+  assert (CS.start_matches_config before.cs_model.model_config start);
+  Seq.lemma_eq_elim start.start_server_name before.cs_model.model_config.config_server_name
+
 private let classical_shape (draws:Sampling.samples Sampling.widths)
   : Lemma
       (requires not KEX.client_offers_hybrid /\ CLH.successful_draws draws)
