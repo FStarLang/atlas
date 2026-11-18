@@ -2037,6 +2037,17 @@ When reached, the exact 128-byte draw and refresh decision match the first
 actual suffix entry, including RNG failure, rejected selection, and sentinel
 collision. A stopped refresh has no later server entries or draws. This derives
 the draw's placement and public decision, not its conditional probability law.
+`ServerHelloTransport` constructs a total public ServerHello packet serializer
+and replays its physical write, retaining partial output. Its continuation
+selects the post-Hello family by the public negotiated suite and derives the
+fuel, write index, and initial bytes from the public phase boundary.
+`PeerServerHelloTransport.actual` connects that selection to actual complete or
+partial ServerHello writes, then composes it with the internal DH/HKDF
+controller. A complete write selects the exact actual transcript and traffic
+secret; a partial write selects no protected flight. This removes a supplied
+plan-matching premise on these branches. It does not yet rule out the separate
+pre-write protocol-failure branch admitted by the current server receipt, or
+establish the joint execution law.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

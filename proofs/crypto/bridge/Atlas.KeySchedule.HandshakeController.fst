@@ -91,6 +91,20 @@ let selected (p:P.primitives) (x:X.functions{X.realizes x})
   let client,key = Client.sampled_start x p256 config startup.draws in
   assert (view == (Sample.public_inputs client key material, key, Sample.server_share x material))
 
+let unselected (p:P.primitives) (x:X.functions{X.realizes x})
+  (p256:Client.p256_public_function) (serialize:serializer)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (next:selection) (startup:Startup.outcome) (refresh:Refresh.outcome)
+  (view:Sample.public_view)
+  : Lemma
+      (requires Sample.project x p256 config startup refresh == Some view /\ next view == None)
+      (ensures prepare p x p256 serialize config next startup refresh == None)
+  =
+  assert (startup.successful /\ Client.metadata_ready config /\ None? refresh.decision);
+  let material = Refresh.successful_material refresh in
+  let client,key = Client.sampled_start x p256 config startup.draws in
+  assert (view == (Sample.public_inputs client key material, key, Sample.server_share x material))
+
 private let encoded_empty () : Lemma (E.from_bytes B.empty == []) = ()
 
 let traffic_matches (p:P.primitives{Primitives.agrees 16762 p})

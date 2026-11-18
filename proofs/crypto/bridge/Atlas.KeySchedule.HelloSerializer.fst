@@ -86,6 +86,14 @@ let concrete (config:CS.connection_config{Client.metadata_ready config})
   FStar.Classical.forall_intro law;
   serialize
 
+let agrees (config:CS.connection_config) (serialize:serializer) : prop =
+  Client.metadata_ready config ==>
+    (forall (view:Sample.public_view{canonical config view}). realizes serialize view)
+
+let for_config (config:CS.connection_config)
+  : GTot (serialize:serializer{agrees config serialize}) =
+  if Client.metadata_ready config then concrete config else (fun _ -> [])
+
 type client_serializer = ClientHello.public_inputs -> C.x25519_public -> TLS.Types.bytes
 
 let client_realizes (serialize:client_serializer) (input:ClientHello.public_inputs)
