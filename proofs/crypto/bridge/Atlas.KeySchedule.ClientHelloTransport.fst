@@ -79,7 +79,7 @@ let actual_write (wire:TLS.Types.bytes) (net:network)
   SZ.size_v_inj written;
   SZ.size_v_inj requested
 
-private let started_initial (config:CS.connection_config{config.config_role == CS.ServerEndpoint})
+let started_initial (config:CS.connection_config{config.config_role == CS.ServerEndpoint})
   : Lemma (
       let before = CM.started_server_state (CS.initial config) in
       ST.server_connection_control_not_failed before /\ before.cs_wire_log.raw_received == B.empty)

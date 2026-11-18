@@ -2010,6 +2010,18 @@ entry/fuel decisions and uses `ServerSelection` for parameter readiness.
 `HelloSerializer.client_concrete` supplies the required total public packet
 builder from the three bounded client-side fields. Composing all startup and
 early-stop cases with these per-operation laws remains required.
+`PeerClientHelloTransport.received` now composes these laws with actual paired
+public journals for both accepted and stopped ClientHello receptions. It
+reconstructs the sampled startup, public message, physical write prefix, and
+received bytes from the journal, assuming only per-operation write/read policy
+agreement. The callback reaches refresh exactly in the accepted case with
+remaining server fuel; its readiness agrees with the actual parameter selector.
+Stopped receptions return `None`, including partial-write and read-exhaustion
+cases, while accepted-but-unsupported selection remains `Some false`.
+`HelloSerializer.client_for` constructs a serializer for any fixed configuration;
+its realization obligation is guarded by metadata readiness, not by successful
+transport. Startup and early-server cases and the joint probability law remain
+separate obligations.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

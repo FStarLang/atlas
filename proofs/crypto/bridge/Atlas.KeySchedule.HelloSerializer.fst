@@ -118,3 +118,12 @@ let client_concrete (config:CS.connection_config{Client.metadata_ready config})
     E.bytes_inverse key in
   FStar.Classical.forall_intro (fun input -> FStar.Classical.forall_intro (law input));
   serialize
+
+let client_agrees (config:CS.connection_config) (serialize:client_serializer) : prop =
+  Client.metadata_ready config ==>
+    (forall (input:ClientHello.public_inputs{client_canonical config input}) key.
+      client_realizes serialize input key)
+
+let client_for (config:CS.connection_config)
+  : GTot (serialize:client_serializer{client_agrees config serialize}) =
+  if Client.metadata_ready config then client_concrete config else (fun _ _ -> [])
