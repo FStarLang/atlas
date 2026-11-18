@@ -28,6 +28,8 @@ module M = TLS13.Messages
 module W = TLS13.Wire.Spec
 module Seq = FStar.Seq
 module SHB = TLS13.Wire.Generated.ServerHello_body
+module K = TLS13.Keys
+module Install = Atlas.KeySchedule.ServerKeyInstallation
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -57,10 +59,13 @@ let accepted (x:X.functions{X.realizes x})
       (ensures (fun (input,client_key,server_key) ->
         ClientSample.metadata_ready r.client_config /\ CLH.successful_draws draws /\
         CL.raw_slice material 0 32 <> SHB.serverHello_body_cst /\
+        Install.pending first.after /\
         first.after.cs_model.model_handshake.hs_transcript == Hellos.raw input client_key server_key /\
         (exists (shared:C.x25519_shared_secret).
           first.after.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
-          x.shared (CL.raw_slice material 32 64) client_key == Some shared) /\
+          x.shared (CL.raw_slice material 32 64) client_key == Some shared /\
+          first.after.cs_model.model_handshake.hs_keys.ks_handshake_secret ==
+            Some (K.handshake_secret (K.early_secret B.empty) shared)) /\
         (exists (startup:Draws.outcome).
           startup.draws == draws /\
           Sample.project x p256 r.client_config startup (Refresh.observed true (Some material)) ==

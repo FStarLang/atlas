@@ -1956,6 +1956,17 @@ an accepted outcome therefore supplies non-sentinel material without a new
 success assumption. The paired-journal theorem also identifies the resulting
 public projection. This adapter does not yet supply the internal traffic-key
 derivation or the full adaptive transport/controller correspondence.
+`HandshakeController` now supplies the internal derivation for the staged
+sampler. ClientHello reception and flight-plan selection receive only their
+public views; X25519 and HKDF run inside the controller, not inside those
+callbacks. The selected plan carries public fuel/write decisions and a signing
+family, while the controller supplies its transcript and handshake traffic
+secret. Under the explicit primitive/serializer realizations, `actual` proves
+that these two inputs equal Atlas's post-ServerHello inputs. The paired Hello
+receipt supplies the required DH and handshake-secret equations. Matching the
+selected plan, including its signing family, installation/fuel boundary and
+adaptive writes, to the actual endpoint suffix is still required; no such
+whole-suffix equivalence is assumed or claimed here.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
