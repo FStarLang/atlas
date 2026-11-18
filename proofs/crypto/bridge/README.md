@@ -2327,6 +2327,16 @@ public control transition, and unchanged entropy and physical output. A rejected
 signature leaves TLS state unchanged but stops the outer workflow; it is not
 silently treated as a successful stuttering step. Exact public certificate-validation
 decisions and authentication/receive-loop composition remain separate obligations.
+`ClientAuthenticationInput` reconstructs the certificate, leaf, CertificateVerify
+message, and signature-verification input alongside the public receive state.
+The verification input is recomputed from the current transcript, before appending
+CertificateVerify, using a bounded total builder rather than a real-execution
+snapshot. Its direct and buffered correspondence lemmas preserve rejection and
+read exhaustion. Its selected-signature theorem consumes this public projection
+and proves both the control transition and exact authentication-state update,
+including rejection, without separate key/input/signature snapshot premises.
+It preserves the previously validated peer across receives; it does not yet
+derive the certificate-validation decision that installs that peer.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
