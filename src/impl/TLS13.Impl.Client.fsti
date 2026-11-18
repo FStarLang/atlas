@@ -552,13 +552,7 @@ fn can_verify_certificate_signature
   requires CR.connection_exactly c 'st0
   returns ok:bool
   ensures CR.connection_exactly c 'st0 **
-          pure (ok ==>
-            'st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
-            'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input)
+          pure (ok <==> local_action_enabled 'st0 0 0 CT.LocalVerifyCertificateSignature)
 
 fn copy_validated_peer_public_key
   (c:client)

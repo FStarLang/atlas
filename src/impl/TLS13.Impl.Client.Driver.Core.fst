@@ -898,13 +898,7 @@ fn driver_can_verify_certificate_signature_indexed
   returns ok:bool
   ensures buffered_driver_indexed (driver_as_buffered d)
             'st0 'buffered 'pending_len 'model 'received 'committed 'sent **
-          pure (ok ==>
-            'st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
-            'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input)
+          pure (ok <==> C.local_action_enabled 'st0 0 0 CT.LocalVerifyCertificateSignature)
 {
   open_driver_connection_indexed d;
   rewrite (C.connection_exactly d.driver_client 'st0)
@@ -921,13 +915,7 @@ fn driver_can_verify_certificate_signature
   requires driver_exactly d 'st0 'buffered 'pending_len
   returns ok:bool
   ensures driver_exactly d 'st0 'buffered 'pending_len **
-          pure (ok ==>
-            'st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
-            'st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_validated_peer /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify /\
-            Some? 'st0.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input)
+          pure (ok <==> C.local_action_enabled 'st0 0 0 CT.LocalVerifyCertificateSignature)
 {
   unfold (driver_exactly d 'st0 'buffered 'pending_len);
   unfold (buffered_driver_exactly (driver_as_buffered d) 'st0 'buffered 'pending_len);

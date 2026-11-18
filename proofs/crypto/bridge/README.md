@@ -2314,6 +2314,14 @@ reports failure without rolling back TLS state. The public writer is constrained
 only by its per-operation policy receipt, not by an assumed whole-output equality.
 Authentication and receive-loop composition are still needed to derive entry
 to this completion controller from the entire public client execution.
+`ClientSignature` provides a bounded total P256 signature verifier over public
+certificate, verification-input and signature bytes. Its proof-only Pulse wrapper
+calls the actual `verify_peer_signature` and retains both acceptance and rejection
+under the P256 credential/scheme scope. The client and driver readiness wrappers
+now preserve the underlying query's equivalence, including the already-verified
+flag, rather than only its successful case. These facts do not yet retain the
+signature decision in the outer workflow journal or establish an exact public
+certificate-validation decision.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
