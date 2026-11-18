@@ -16,6 +16,8 @@ module Accept = TLS13.Impl.Server.Driver.BufferedAccept
 module RT = TLS13.Crypto.RandomTrace
 module KEX = TLS13.KEX
 module Initial = Atlas.KeySchedule.PeerInitialPrefix
+module Pair = Atlas.KeySchedule.PeerClientHello
+module Prefix = Atlas.KeySchedule.ServerHelloPrefix
 module Hello = Atlas.KeySchedule.PeerServerHello
 module Startup = Atlas.KeySchedule.ClientStartup
 module Receive = Atlas.KeySchedule.ServerClientHello
@@ -102,3 +104,61 @@ let accepted_hellos
     server_after server_tail (Receive.received receive) server_remaining server_last
     client_after send.final_history final_history B.empty client_tail client_remaining client_last 20000 in
   draws,shared,sample
+
+let stopped_server_hello
+  (client_config:CS.connection_config{client_config.config_role == CS.ClientEndpoint})
+  (server_config:CS.connection_config{server_config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes)
+  (client_start client_started send client_sent:CH.step) (client_tail:list CH.step)
+  (client_after:CS.connection_state) (history final_history:RT.trace)
+  (client_fuel:nat{2 <= client_fuel}) (client_status client_last:DS.driver_workflow_status)
+  (server_start probe receive:HT.step) (server_tail:list HT.step)
+  (server_after:CS.connection_state) (server_draws:RT.trace)
+  (server_fuel:nat{2 <= server_fuel}) (server_status:Accept.accept_status)
+  (server_last:Workflow.handshake_status)
+  : Ghost RT.trace
+      (requires not KEX.client_offers_hybrid /\
+        CH.follows (CS.initial client_config) client_after history final_history
+          (client_start::client_started::send::client_sent::client_tail) /\
+        CH.reads_from B.empty (client_start::client_started::send::client_sent::client_tail) /\
+        Connect.completion (CS.initial client_config) client_after history final_history
+          client_fuel client_status (Some client_last)
+          (client_start::client_started::send::client_sent::client_tail) /\
+        (match client_start.action, send.action with
+         | CH.Local first _ _, CH.Local hello _ _ ->
+           first.ready_local_resp.status == CT.StepOk /\ hello.ready_local_resp.status == CT.StepOk
+         | _, _ -> False) /\
+        Accept.execution (CS.initial server_config) server_after identity secret
+          server_fuel server_status (Some server_last)
+          (server_start::probe::receive::server_tail) server_draws /\
+        HT.reads_from B.empty (server_start::probe::receive::server_tail) /\
+        (match receive.action with
+         | HT.Network _ _ _ _ result -> BS.DriveYield? result.BN.completed_drive_outcome
+         | _ -> False) /\
+        History.bytes_exact_prefix (Receive.received receive)
+          (CH.step_sent send.before.cs_wire_log.raw_sent send.action) /\
+        (match server_tail with
+         | first::_ ->
+           (match first.action with | HT.Flight result _ _ -> result <> BH.ServerFlightOk | _ -> True)
+         | [] -> True) /\
+        History.bytes_exact_prefix
+          (CH.received B.empty (client_start::client_started::send::client_sent::client_tail))
+          (HT.sent B.empty (server_start::probe::receive::server_tail)))
+      (ensures (fun draws ->
+        Startup.selected (CS.initial client_config) send.before draws /\
+        send.history == L.append history draws /\ CH.write_complete send.action /\
+        client_after == send.after /\ final_history == send.history /\
+        client_last == DS.DriverWorkflowExhausted /\ client_status == DS.DriverWorkflowExhausted /\
+        server_draws == HT.draws server_tail /\
+        Prefix.receipt identity secret receive.after server_after server_tail (server_fuel-2) server_last))
+  =
+  let server_remaining : nat = server_fuel-2 in
+  let client_remaining : nat = client_fuel-2 in
+  let draws = Initial.public_accepted client_config server_config identity secret
+    client_start client_started send client_sent client_tail client_after history final_history
+    client_fuel client_status client_last server_start probe receive server_tail
+    server_after server_draws server_fuel server_status server_last in
+  Pair.accepted client_config server_config identity secret draws send receive 20000;
+  Hello.stopped identity secret receive.after server_after server_tail server_remaining server_last
+    send.after client_after send.history final_history B.empty client_tail client_remaining client_last;
+  draws

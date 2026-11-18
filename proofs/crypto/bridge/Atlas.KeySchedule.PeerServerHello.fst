@@ -253,3 +253,39 @@ let no_hello (identity secret:B.bytes) (server_before:CS.connection_state{Produc
        | _ -> false_elim ())
     | [] -> false_elim ());
   Client.empty_stream before after history final_history received steps fuel last
+
+let stopped (identity secret:B.bytes) (server_before:CS.connection_state{Production.profile server_before})
+  (server_after:CS.connection_state) (server_steps:list HT.step)
+  (server_fuel:nat) (server_last:Workflow.handshake_status)
+  (before:CS.connection_state{Client.pending before}) (after:CS.connection_state)
+  (history final_history:RT.trace) (received:B.bytes) (steps:list CH.step)
+  (fuel:nat) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires HT.follows identity secret server_before server_after server_steps /\
+        Workflow.replay_status server_fuel server_after server_steps == Some server_last /\
+        (match server_steps with
+         | first::_ ->
+           (match first.action with | HT.Flight result _ _ -> result <> BH.ServerFlightOk | _ -> True)
+         | [] -> True) /\
+        before.cs_wire_log.raw_received == server_before.cs_wire_log.raw_sent /\
+        CH.follows before after history final_history steps /\ CH.reads_from received steps /\
+        CW.replay_status fuel after steps == Some last /\
+        History.bytes_exact_prefix (CH.received received steps)
+          (HT.sent server_before.cs_wire_log.raw_sent server_steps))
+      (ensures after == before /\ final_history == history /\ last == DS.DriverWorkflowExhausted /\
+        Prefix.receipt identity secret server_before server_after server_steps server_fuel server_last)
+  =
+  Prefix.extract identity secret server_before server_after server_steps server_fuel server_last;
+  match server_steps with
+  | first::rest ->
+    (match first.action with
+     | HT.Flight BH.ServerFlightTransportFailed material output ->
+       assert (server_fuel > 0);
+       partial identity secret first material output server_after rest server_fuel server_last
+         before after history final_history received steps fuel last
+     | _ ->
+       no_hello identity secret server_before server_after server_steps server_fuel server_last
+         before after history final_history received steps fuel last)
+  | [] ->
+    no_hello identity secret server_before server_after server_steps server_fuel server_last
+      before after history final_history received steps fuel last

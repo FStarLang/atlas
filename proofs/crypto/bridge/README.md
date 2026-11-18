@@ -1836,8 +1836,13 @@ the 128-byte selection draw and the reached signing outcome. It preserves
 post-Hello exhaustion, signing/transport failure and incomplete client
 processing rather than requiring final handshake success. It still selects
 the branch where ClientHello was accepted and ServerHello was completely
-written. Combining it with all earlier stopped/failure branches into one
-whole-execution result remains work.
+written. `stopped_server_hello` covers the complementary ServerHello branches
+after accepted ClientHello: exhausted outer fuel, failed refresh draws,
+selection rejection, sentinel collision, pre-send failure and partial
+ServerHello writes. It retains the exact server prefix receipt and entropy,
+and proves that the client stays at its post-ClientHello state with no further
+entropy and reports exhaustion. Earlier client-start/send and server-receive
+failure branches still need aggregation into the whole-execution result.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after
