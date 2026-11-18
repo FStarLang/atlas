@@ -61,6 +61,9 @@ let observed (control:Handshake.controller) (startup:option Startup.outcome)
 let startup_draws (startup:option Startup.outcome) : RT.trace =
   match startup with | None -> [] | Some start -> start.draws
 
+private let empty_encoding () : Lemma (E.from_bytes B.empty == []) =
+  match E.from_bytes B.empty with | [] -> () | _::_ -> ()
+
 let sent (x:X.functions) (p256:Client.p256_public_function)
   (config:CS.connection_config{not KEX.client_offers_hybrid})
   (packet:ServerTransport.serializer) (write:Write.writer) (index:nat)
@@ -208,6 +211,9 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
         by (FStar.Tactics.norm [delta_only [`%receipt; `%observed; `%startup_draws;
           `%Handshake.draws; `%Handshake.observed_after_hello]; iota; zeta]; FStar.Tactics.smt ());
       stopped_refresh_output identity secret r initial.kind next hello;
+      assert (sent x p256 r.client_config packet write index result == Some [])
+        by (FStar.Tactics.norm [delta_only [`%sent]; iota; zeta]; FStar.Tactics.smt ());
+      empty_encoding ();
       initial,refresh,result
     ) else (
       reveal_opaque (`%Prepare.prepared) Prepare.prepared;

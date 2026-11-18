@@ -10,6 +10,10 @@ module RT = TLS13.Crypto.RandomTrace
 module CL = TLS13.ConnectionLog
 module CPI = Common.ProtocolImplementation
 module SZ = FStar.SizeT
+module Crypto = TLS13.Crypto.Spec
+module T = TLS13.Types
+module Sem = TLS13.Wire.Semantics
+module X = TLS13.X509.Spec
 
 let write_complete (result:DS.ready_local_action_result) : bool =
   not result.DS.ready_local_processed ||
@@ -20,6 +24,26 @@ let internal_processed (result:DS.ready_local_action_result) : prop =
    result.DS.ready_local_action.CT.next_local_kind <> CT.LocalValidateCertificate /\
    result.DS.ready_local_action.CT.next_local_kind <> CT.LocalVerifyCertificateSignature) ==>
   result.DS.ready_local_processed
+
+let internal_only (result:DS.ready_local_action_result) : prop =
+  result.DS.ready_local_processed ==>
+    result.DS.ready_local_action.CT.next_local_kind <> CT.LocalValidateCertificate /\
+    result.DS.ready_local_action.CT.next_local_kind <> CT.LocalVerifyCertificateSignature
+
+[@@"opaque_to_smt"]
+let signature_checked (before:CS.connection_state) (result:DS.ready_local_action_result) : prop =
+  (result.DS.ready_local_action.CT.next_local_ready /\
+   result.DS.ready_local_action.CT.next_local_kind == CT.LocalVerifyCertificateSignature) ==>
+    (match before.CS.cs_model.CS.model_handshake.CS.hs_validated_peer,
+       before.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify,
+       before.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input with
+     | Some peer, Some cv, Some input ->
+       (Sem.certificateVerify_scheme cv == T.Ecdsa_secp256r1_sha256 /\
+        Crypto.credential_signature_scheme peer.X.leaf_public_key == T.Ecdsa_secp256r1_sha256) ==>
+         result.DS.ready_local_processed ==
+           Crypto.verify_signature T.Ecdsa_secp256r1_sha256 peer.X.leaf_public_key input
+             (Sem.certificateVerify_signature_bytes cv)
+     | _ -> True)
 
 let sent (before:CS.connection_state) (network:B.bytes)
   (result:DS.ready_local_action_result) : B.bytes =

@@ -78,6 +78,15 @@ let installation_response
     installation_result before after CS.TrafficApplication CS.TrafficRead resp
   | _ -> True
 
+let signature_ready (before:CS.connection_state) : prop =
+  let model = before.CS.cs_model in
+  let hs = model.CS.model_handshake in
+  model.CS.model_control == CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
+  model.CS.model_config.CS.config_role == CS.ClientEndpoint /\
+  Some? hs.CS.hs_validated_peer /\ Some? hs.CS.hs_certificate_verify /\
+  Some? hs.CS.hs_buffers.CS.hb_certificate_verify_input /\
+  hs.CS.hs_certificate_verify_verified == false
+
 let local_execution_result
   (before after:CS.connection_state) (kind:CT.local_event_kind)
   (resp:CT.client_response) (network_len:nat) : prop =
@@ -114,6 +123,16 @@ let local_execution_result
        exists shared.
          after == CM.derived_shared_secret_state before shared /\
          CS.legal_event before.CS.cs_model (CS.ConnLocalEvent (CS.LocalDeriveSharedSecret shared))
+     else
+       resp.CT.status == CT.IllegalTransition /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  else if kind = CT.LocalVerifyCertificateSignature then
+    resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
+    (resp.CT.status == CT.StepOk <==> signature_ready before) /\
+    (if resp.CT.status == CT.StepOk then
+       exists cv.
+         before.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify == Some cv /\
+         after == CM.verified_certificate_signature_state before cv
      else
        resp.CT.status == CT.IllegalTransition /\
        after == CM.local_fail_state before CM.tls_unexpected_message_error)

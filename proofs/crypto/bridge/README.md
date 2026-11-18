@@ -2319,9 +2319,14 @@ certificate, verification-input and signature bytes. Its proof-only Pulse wrappe
 calls the actual `verify_peer_signature` and retains both acceptance and rejection
 under the P256 credential/scheme scope. The client and driver readiness wrappers
 now preserve the underlying query's equivalence, including the already-verified
-flag, rather than only its successful case. These facts do not yet retain the
-signature decision in the outer workflow journal or establish an exact public
-certificate-validation decision.
+flag, rather than only its successful case. The actual outer workflow journal
+now retains the exact P256 signature decision, and the local handler contract
+identifies its successful state transition and zero outputs. `ClientSignature.selected`
+therefore proves continuation exactly when the public verifier accepts, the exact
+public control transition, and unchanged entropy and physical output. A rejected
+signature leaves TLS state unchanged but stops the outer workflow; it is not
+silently treated as a successful stuttering step. Exact public certificate-validation
+decisions and authentication/receive-loop composition remain separate obligations.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

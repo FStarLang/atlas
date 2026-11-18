@@ -1213,6 +1213,7 @@ fn process_ready_internal_local_action_once_indexed
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            pure (AT.internal_processed result) **
+           pure (AT.internal_only result) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -1599,6 +1600,7 @@ fn driver_handshake_step_indexed
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            pure (AT.internal_processed result) **
+           pure (AT.internal_only result) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -2077,6 +2079,7 @@ fn top_driver_process_one_local_action_indexed
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
            pure (AT.internal_processed result) **
+           pure (AT.signature_checked 'st0 result) **
            pure (C.next_local_action_exact 'st0 (B.length network_out_bytes) 0
              result.ready_local_action) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
@@ -2105,6 +2108,7 @@ fn top_driver_process_one_local_action_indexed
                  TChannel.application_log st1 ==
                    TChannel.application_log 'st0)
 {
+  reveal_opaque (`%AT.signature_checked) AT.signature_checked;
   let step =
     driver_handshake_step_indexed
       #log
@@ -2392,6 +2396,8 @@ fn top_driver_process_one_local_action_indexed
             st1.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify));
           let ready =
             driver_can_verify_certificate_signature_indexed d.top_driver_core;
+          assert (pure (C.local_action_enabled st1 0 0 CT.LocalVerifyCertificateSignature));
+          assert (pure ready);
           let input_len =
             driver_copy_certificate_verify_input_indexed
               d.top_driver_core
@@ -2422,6 +2428,13 @@ fn top_driver_process_one_local_action_indexed
                     st1 'buffered 'pending_len 'model 'received 'committed
                     (ready_action_sent 'st0 network_out_bytes step) **
                     pts_to auth_leaf_der auth_leaf_der_bytes);
+          Seq.lemma_eq_elim (Seq.slice auth_leaf_der_bytes 0 (SZ.v public_key_len))
+            (Some?.v st1.CS.cs_model.CS.model_handshake.CS.hs_validated_peer).X.leaf_public_key;
+          Seq.lemma_eq_elim (Seq.slice auth_cv_input_bytes 0 (SZ.v input_len))
+            (Some?.v st1.CS.cs_model.CS.model_handshake.CS.hs_buffers.CS.hb_certificate_verify_input);
+          Seq.lemma_eq_elim (Seq.slice auth_signature_bytes 0 (SZ.v signature_snapshot.CR.cv_signature_len))
+            (Sem.certificateVerify_signature_bytes
+              (Some?.v st1.CS.cs_model.CS.model_handshake.CS.hs_certificate_verify));
           let signature_ok =
             CV.verify_peer_signature
               auth_leaf_der
@@ -2585,6 +2598,7 @@ fn top_driver_process_one_local_action_traced
            GR.pts_to log final_history **
            pure (ready_action_trace 'history 'st0 st1 result final_history) **
            pure (AT.functional 'st0 st1 result network_out_bytes app_out_bytes) **
+           pure (AT.signature_checked 'st0 result) **
            ready_action_observation d.top_driver_core.driver_tcp_history 'st0 network_out_bytes result **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
@@ -2661,6 +2675,7 @@ fn top_driver_process_one_local_action
   returns result: ready_local_action_result
   ensures exists* st1 network_out_bytes auth_leaf_der_bytes auth_payload_bytes auth_cv_input_bytes auth_signature_bytes app_out_bytes.
            Interrupted.top_after_write (ready_write_complete result) d st1 'buffered 'pending_len **
+           pure (AT.signature_checked 'st0 result) **
            pts_to empty_payload 'empty_payload_bytes **
            pts_to network_out network_out_bytes **
            pts_to auth_leaf_der auth_leaf_der_bytes **
@@ -2732,6 +2747,7 @@ ghost fn record_local_outputs
     ready_action_observation d.top_driver_core.driver_tcp_history before network result **
     pure (C.next_local_action_exact before (B.length network) 0 result.ready_local_action /\
       AT.internal_processed result /\
+      AT.signature_checked before result /\
       AT.functional before after result network application /\
       AT.trace history before after result final_history)
   returns steps:Ghost.erased (list HT.step)
