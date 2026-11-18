@@ -1432,9 +1432,9 @@ fn try_send_close_notify
       assert (pure (SZ.v written == 24));
       assert (pure (SZ.v written <= B.length network_out_bytes));
       let raw_sent = Ghost.hide (Seq.slice network_out_bytes 0 (SZ.v written));
-      assert (pure (Seq.equal
+      Seq.lemma_eq_refl
         (Ghost.reveal raw_sent)
-        (Seq.slice network_out_bytes 0 (SZ.v written))));
+        (Seq.slice network_out_bytes 0 (SZ.v written));
       assert (pure (CS.raw_records_exactly
         (Ghost.reveal raw_sent)
         T.Application_data

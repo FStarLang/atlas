@@ -1787,7 +1787,22 @@ same journal. Its `public_initial` theorem starts at the actual fresh
 all startup draws, metadata rejection, partial writes and exhaustion.
 `selected_message` derives the sent public share from the selected private
 seed, the hybrid offering flag, transcript extension and wire-history frame.
-Server-side ClientHello reception and paired pre-Hello alignment remain work.
+`ServerClientHello` now derives actual server reception from causal prefixes
+of that cleartext record. It records exact acceptance gates, consumed bytes
+and transcript extension; rejection returns IllegalTransition without changing
+the server state, and exhausted reads likewise leave it unchanged. The shared
+`CleartextWire` lemmas cover both Hello messages, including incomplete records
+and read-ahead. `ServerClientHelloPrefix` extracts the bounded receive round
+from the awaiting-ClientHello state, retaining its silent local probe and the
+same-journal suffix after acceptance. Its current scope excludes the
+certificate-empty guard case.
+`PeerClientHello.accepted` pairs an actual selected client startup/send with
+an accepted causal server read from the fresh started-server state. It derives
+the common ClientHello transcript, matching selected public share and both
+wire-history alignments. Acceptance also forces the client's physical write
+to have completed; a partial write cannot account for the consumed record.
+Extracting fresh server startup from the public journal and composing these
+paired prefix receipts with `PeerServerHello` remain work.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

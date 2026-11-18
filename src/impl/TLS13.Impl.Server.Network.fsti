@@ -23,6 +23,7 @@ module U8 = FStar.UInt8
 module W = TLS13.Wire.Spec
 module DW = TLS13.Impl.Parser.DecoderWF
 module T = TLS13.Types
+module Q = TLS13.Impl.ConnectionState.Queries
 
 type server = CR.connection_state
 
@@ -48,9 +49,24 @@ let awaiting_finished_result (st:CS.connection_state) (input:B.bytes)
         else (ST.ConnectionFailed, consumed)
       | _ -> (ST.IllegalTransition, 0)
 
+let client_hello_result (st after:CS.connection_state) (resp:ST.server_buffer_response) (input:B.bytes)
+  : GTot prop =
+  match DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input with
+  | Some (consumed, M.TlsHandshake (M.ClientHello ch)) ->
+    resp.ST.response.ST.network_out_len == 0sz /\ resp.ST.response.ST.app_out_len == 0sz /\
+    (resp.ST.response.ST.status == ST.StepOk <==>
+      B.length (W.serialize_handshake (M.ClientHello ch)) <= Bounds.max_client_hello_len /\
+      Q.client_hello_receive_ready st (B.length (W.serialize_handshake (M.ClientHello ch)))) /\
+    (if resp.ST.response.ST.status = ST.StepOk then
+       SZ.v resp.ST.consumed_len == consumed /\
+       after == CM.received_client_hello_state st ch (Seq.slice input 0 consumed)
+     else resp.ST.response.ST.status == ST.IllegalTransition /\ resp.ST.consumed_len == 0sz /\ after == st)
+  | _ -> True
+
 [@@"opaque_to_smt"]
 let decoded_input_result (st after:CS.connection_state) (resp:ST.server_buffer_response) (input:B.bytes)
   : GTot prop =
+  client_hello_result st after resp input /\
   (match DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input with
    | None -> True
    | Some (consumed, message) ->

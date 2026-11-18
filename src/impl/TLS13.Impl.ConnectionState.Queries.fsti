@@ -470,6 +470,13 @@ fn can_receive_server_hello
                 CL.message_value = M.TlsHandshake (M.ServerHello sh);
               }))
 
+let client_hello_receive_ready (st:CS.connection_state) (fragment_len:nat) : prop =
+  st.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsAwaitingClientHello /\
+  st.CS.cs_model.CS.model_config.CS.config_role == CS.ServerEndpoint /\
+  Some? st.CS.cs_model.CS.model_config.CS.config_server /\
+  st.CS.cs_model.CS.model_handshake.CS.hs_client_hello == None /\
+  B.length st.CS.cs_model.CS.model_handshake.CS.hs_transcript + fragment_len <= max_transcript_len
+
 fn can_receive_client_hello
   (c:connection_state)
   (fragment_len:SZ.t)
@@ -479,6 +486,7 @@ fn can_receive_client_hello
            pure (Some? st0.CS.cs_model.CS.model_config.CS.config_server)
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> client_hello_receive_ready st0 (SZ.v fragment_len)) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsAwaitingClientHello /\

@@ -1843,6 +1843,7 @@ fn can_receive_client_hello
            pure (Some? st0.CS.cs_model.CS.model_config.CS.config_server)
   returns ok: bool
   ensures connection_exactly c st0 **
+          pure (ok <==> client_hello_receive_ready st0 (SZ.v fragment_len)) **
           pure (ok ==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsAwaitingClientHello /\
@@ -1879,10 +1880,12 @@ fn can_receive_client_hello
   let stage = !c.control.handshake_stage_tag;
   let tag_ok = tag = 1uy;
   let stage_ok = stage = 12uy;
+  assert (pure ((tag_ok && stage_ok) <==>
+    st0.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsAwaitingClientHello));
 
   let has_client_hello = !c.handshake.messages.client_hello_present;
   let no_client_hello = not has_client_hello;
-  assert (pure (no_client_hello ==>
+  assert (pure (no_client_hello <==>
     st0.CS.cs_model.CS.model_handshake.CS.hs_client_hello == None));
 
   let current_transcript_len = !c.handshake.transcript.len;
@@ -1896,6 +1899,8 @@ fn can_receive_client_hello
     assert (pure (SZ.fits (max_transcript_len - SZ.v fragment_len)));
     let max_start = SZ.sub max_transcript_len_sz fragment_len;
     let transcript_room = SZ.lte current_transcript_len max_start;
+    assert (pure (transcript_room <==>
+      B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + SZ.v fragment_len <= max_transcript_len));
     let control_ok = tag_ok && stage_ok && role_ok;
     let ok = control_ok && no_client_hello && transcript_room;
 
