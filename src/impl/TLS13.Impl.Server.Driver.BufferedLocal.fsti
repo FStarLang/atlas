@@ -59,9 +59,10 @@ let traced_actions
     pure (bounded_draws fuel last draws)
 
 let certificate_guard_failed (st:CS.connection_state) : prop =
-  match st.cs_model.model_config.config_server with
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsServerEncryptedFlightSent /\
+  (match st.cs_model.model_config.config_server with
   | Some cfg -> B.length cfg.server_certificate_chain == 0
-  | None -> False
+  | None -> False)
 
 let supported_kind (kind:ST.local_event_kind) : bool =
   match kind with

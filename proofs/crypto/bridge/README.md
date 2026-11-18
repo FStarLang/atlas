@@ -1794,8 +1794,10 @@ the server state, and exhausted reads likewise leave it unchanged. The shared
 `CleartextWire` lemmas cover both Hello messages, including incomplete records
 and read-ahead. `ServerClientHelloPrefix` extracts the bounded receive round
 from the awaiting-ClientHello state, retaining its silent local probe and the
-same-journal suffix after acceptance. Its current scope excludes the
-certificate-empty guard case.
+same-journal suffix after acceptance, including servers with an empty
+certificate chain. The local certificate guard is scoped to the actual
+certificate-send stage; it cannot spuriously terminate the earlier
+awaiting-ClientHello probe. The genuine later empty-chain failure is retained.
 `PeerClientHello.accepted` pairs an actual selected client startup/send with
 an accepted causal server read from the fresh started-server state. It derives
 the common ClientHello transcript, matching selected public share and both

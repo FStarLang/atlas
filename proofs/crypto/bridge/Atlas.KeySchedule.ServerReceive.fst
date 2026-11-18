@@ -114,6 +114,12 @@ let receive_sent (before:CS.connection_state) (network:HT.step) (rest:list HT.st
     assert (HT.sent sent (Await.probe before :: network :: rest) == HT.sent sent (network :: rest)) in
   FStar.Classical.forall_intro law
 
+let receive_draws (before:CS.connection_state) (network:HT.step) (rest:list HT.step)
+  : Lemma
+      (requires HT.Network? network.action)
+      (ensures HT.draws (Await.probe before :: network :: rest) == HT.draws rest)
+  = ()
+
 let rec actual input_limit transcript_limit alg sequence more read index decode finished traffic
   identity secret fuel read_fuel last before after steps received pending =
   E.bytes_roundtrip received;
@@ -125,6 +131,7 @@ let rec actual input_limit transcript_limit alg sequence more read index decode 
     match part.network.action with
     | HT.Network old_network network old_app app execution ->
       receive_sent before part.network part.remaining;
+      receive_draws before part.network part.remaining;
       let chunks = Ghost.reveal execution.BN.completed_drive_read_chunks in
       let incoming = BS.received_after (E.to_bytes pending) chunks in
       let physical = BS.received_after (E.to_bytes received) chunks in

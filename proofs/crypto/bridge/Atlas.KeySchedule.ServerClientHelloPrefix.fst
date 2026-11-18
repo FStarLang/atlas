@@ -24,8 +24,7 @@ module SZ = FStar.SizeT
 
 let pending (st:CS.connection_state) : prop =
   st.cs_model.model_config.config_role == CS.ServerEndpoint /\
-  st.cs_model.model_control == CS.ControlHandshaking CS.HsAwaitingClientHello /\
-  not (BL.certificate_guard_failed st)
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsAwaitingClientHello
 
 let no_local_step (identity secret:B.bytes) (step:LT.step)
   : Lemma (requires pending step.before /\ LT.valid identity secret step) (ensures False)
