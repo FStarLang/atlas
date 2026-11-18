@@ -1867,6 +1867,14 @@ failure. `ClientHelloPrefix.unanswered` supplies the common client-side
 argument for this case and receive-stop cases. The remaining endpoint
 composition work is the complete case partition, followed by the joint
 probabilistic execution law and cryptographic observation transfer.
+`ClientInitialPrefix.public_hello_shape` now derives the successful startup,
+drain and ClientHello-send prefix whenever the no-ClientHello case does not
+apply, including the minimum fuel and entered-handshake facts.
+`ServerInitialPrefix.public_receive_shape` derives the startup/probe/network
+prefix whenever public Accept entered with at least two iterations.
+`PeerInitialPrefix.public_accepted_drain` derives the client's post-send drain
+from actual causal server acceptance; it is not an additional successful-write
+premise. These shape lemmas prepare the exhaustive case aggregation.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

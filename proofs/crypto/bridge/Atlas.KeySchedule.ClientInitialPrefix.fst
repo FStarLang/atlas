@@ -187,3 +187,55 @@ let public_no_hello (config:CS.connection_config{config.config_role == CS.Client
          ) else assert (rest == [])
        | _ -> false_elim ())
     | [] -> false_elim ()
+
+let client_hello_shape (steps:list HT.step) : prop =
+  match steps with
+  | first::drained::send::_ ->
+    HT.Drained? drained.action /\
+    (match first.action, send.action with
+     | HT.Local startup _ _, HT.Local hello _ _ ->
+       startup.ready_local_resp.status == CT.StepOk /\ hello.ready_local_resp.status == CT.StepOk
+     | _, _ -> False)
+  | _ -> False
+
+private let nonempty_fuel (fuel:nat) (after:CS.connection_state) (first:HT.step) (rest:list HT.step)
+  (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Workflow.replay_status fuel after (first::rest) == Some last)
+      (ensures fuel > 0)
+  = ()
+
+let public_hello_shape (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
+  (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
+  (fuel:nat) (status:DS.driver_workflow_status) (last:option DS.driver_workflow_status)
+  : Lemma
+      (requires HT.follows (CS.initial config) after history final_history steps /\
+        Connect.completion (CS.initial config) after history final_history fuel status last steps /\
+        not (no_client_hello steps))
+      (ensures 2 <= fuel /\ Some? last /\ client_hello_shape steps)
+  =
+  public_initial config after history final_history steps fuel status last;
+  match last with
+  | None -> false_elim ()
+  | Some inner ->
+    if fuel = 0 then false_elim ()
+    else match steps with
+    | first::rest ->
+      let draws = ID.indefinite_description_ghost RT.trace
+        (Startup.outcome (CS.initial config) after history final_history first rest fuel inner) in
+      (match first.action with
+       | HT.Local result _ _ ->
+         if result.ready_local_resp.status <> CT.StepOk then (
+           assert (rest == []);
+           false_elim ()
+         ) else
+           match rest with
+           | drained::tail ->
+             (match tail with
+              | send::more ->
+                assert (Hello.receipt 20000 first.after after first.final_history final_history tail (fuel-1) inner);
+                nonempty_fuel (fuel-1) after send more inner
+              | [] -> false_elim ())
+           | [] -> false_elim ()
+       | _ -> false_elim ())
+    | [] -> false_elim ()

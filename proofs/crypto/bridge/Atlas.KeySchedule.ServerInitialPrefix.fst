@@ -7,6 +7,7 @@ module HT = TLS13.Impl.Server.HandshakeTrace
 module RT = TLS13.Crypto.RandomTrace
 module Workflow = TLS13.Impl.Server.Driver.BufferedWorkflow
 module Accept = TLS13.Impl.Server.Driver.BufferedAccept
+module BL = TLS13.Impl.Server.Driver.BufferedLocal
 module Hello = Atlas.KeySchedule.ServerClientHelloPrefix
 module Clear = Atlas.KeySchedule.CleartextWire
 module History = Common.TCP.History
@@ -157,3 +158,30 @@ let public_early (config:CS.connection_config{config.config_role == CS.ServerEnd
   assert (HT.reads_from B.empty steps /\ HT.received B.empty steps == B.empty);
   Seq.lemma_eq_intro B.empty (Seq.slice B.empty 0 0);
   public_empty config identity secret after steps draws fuel status last
+
+let receive_shape (steps:list HT.step) : prop =
+  match steps with
+  | first::probe::network::_ ->
+    first.action == HT.StartServer /\ probe.action == HT.Local BL.LocalNotReady [] /\ HT.Network? network.action
+  | _ -> False
+
+let public_receive_shape (config:CS.connection_config{config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes) (after:CS.connection_state) (steps:list HT.step) (draws:RT.trace)
+  (fuel:nat{2 <= fuel}) (status:Accept.accept_status) (last:option Workflow.handshake_status)
+  : Lemma
+      (requires Accept.execution (CS.initial config) after identity secret fuel status last steps draws /\ Some? last)
+      (ensures receive_shape steps)
+  =
+  let remaining : pos = fuel-1 in
+  let inner = Some?.v last in
+  extract_startup identity secret (CS.initial config) after steps fuel inner;
+  match steps with
+  | first::rest ->
+    (match rest with
+     | probe::tail ->
+       Hello.first_probe identity secret first.after after probe tail remaining inner;
+       (match tail with
+        | network::_ -> assert (HT.Network? network.action)
+        | [] -> false_elim ())
+     | [] -> false_elim ())
+  | [] -> false_elim ()

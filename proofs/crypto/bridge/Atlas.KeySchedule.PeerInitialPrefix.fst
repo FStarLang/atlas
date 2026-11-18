@@ -167,3 +167,62 @@ let public_accepted
   client_read_frame B.empty send (client_sent::client_tail);
   client_read_frame B.empty client_sent client_tail;
   draws
+
+let public_accepted_drain
+  (client_config:CS.connection_config{client_config.config_role == CS.ClientEndpoint})
+  (server_config:CS.connection_config{server_config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes)
+  (client_start client_started send:CH.step) (client_tail:list CH.step)
+  (client_after:CS.connection_state) (history final_history:RT.trace)
+  (client_fuel:nat{2 <= client_fuel}) (client_status client_last:DS.driver_workflow_status)
+  (server_start probe receive:HT.step) (server_tail:list HT.step)
+  (server_after:CS.connection_state) (server_draws:RT.trace)
+  (server_fuel:nat{2 <= server_fuel}) (server_status:Accept.accept_status)
+  (server_last:Workflow.handshake_status)
+  : Lemma
+      (requires
+        CH.follows (CS.initial client_config) client_after history final_history
+          (client_start::client_started::send::client_tail) /\
+        Connect.completion (CS.initial client_config) client_after history final_history
+          client_fuel client_status (Some client_last) (client_start::client_started::send::client_tail) /\
+        Client.client_hello_shape (client_start::client_started::send::client_tail) /\
+        Accept.execution (CS.initial server_config) server_after identity secret
+          server_fuel server_status (Some server_last)
+          (server_start::probe::receive::server_tail) server_draws /\
+        (match receive.action with
+         | HT.Network _ _ _ _ result -> BS.DriveYield? result.BN.completed_drive_outcome
+         | _ -> False) /\
+        History.bytes_exact_prefix (Receive.received receive)
+          (CH.step_sent send.before.cs_wire_log.raw_sent send.action))
+      (ensures CH.write_complete send.action /\
+        (match client_tail with | drained::_ -> CH.Drained? drained.action | [] -> False))
+  =
+  let client_remaining : pos = client_fuel-1 in
+  let server_remaining : pos = server_fuel-1 in
+  assert_norm (SZ.v DS.driver_network_out_capacity == 20000);
+  client_capacity 20000 client_start (client_started::send::client_tail);
+  client_capacity 20000 client_started (send::client_tail);
+  client_capacity 20000 send client_tail;
+  Client.public_initial client_config client_after history final_history
+    (client_start::client_started::send::client_tail) client_fuel client_status (Some client_last);
+  let draws = ID.indefinite_description_ghost RT.trace
+    (Startup.outcome (CS.initial client_config) client_after history final_history
+      client_start (client_started::send::client_tail) client_fuel client_last) in
+  assert (Startup.selected (CS.initial client_config) send.before draws);
+  assert (Hello.receipt 20000 send.before client_after send.history final_history
+    (send::client_tail) client_remaining client_last);
+  Server.extract_startup identity secret (CS.initial server_config) server_after
+    (server_start::probe::receive::server_tail) server_fuel server_last;
+  Probe.first_probe identity secret server_start.after server_after probe (receive::server_tail)
+    server_remaining server_last;
+  assert (receive.before == CM.started_server_state (CS.initial server_config));
+  Pair.accepted client_config server_config identity secret draws send receive 20000
+
+let stopped_receive_tail (receive:HT.step) (rest:list HT.step)
+  : Lemma
+      (requires HT.ordered (receive::rest) /\
+        (match receive.action with
+         | HT.Network _ _ _ _ result -> not (BS.DriveYield? result.BN.completed_drive_outcome)
+         | _ -> False))
+      (ensures rest == [])
+  = ()
