@@ -7,6 +7,7 @@ module RT = TLS13.Crypto.RandomTrace
 module Initial = Atlas.KeySchedule.PeerClientHelloTransport
 module Observation = Atlas.KeySchedule.PeerHandshakeObservation
 module Startup = Atlas.KeySchedule.ClientStartupSampling
+module ClientEntropy = Atlas.KeySchedule.ClientEntropyPrefix
 module Hello = Atlas.KeySchedule.ServerHelloSampling
 module Handshake = Atlas.KeySchedule.HandshakeSampling
 module Canonical = Atlas.KeySchedule.HandshakeProgram
@@ -73,6 +74,27 @@ let recorded (r:Public.execution) (events:RT.trace) : prop =
         events == L.append startup r.server_draws
     | [] -> False
   else events == r.server_draws
+
+let whole_history (r:Public.execution) (events:RT.trace) : prop =
+  L.append r.history events == L.append r.final_history r.server_draws
+
+let whole_history_recorded (identity secret:TLS13.Bytes.bytes) (r:Public.execution) (events:RT.trace)
+  : Lemma
+      (requires Public.valid identity secret r /\ whole_history r events)
+      (ensures recorded r events)
+  =
+  let startup = ClientEntropy.actual identity secret r in
+  match startup with
+  | None -> FStar.List.Tot.Properties.append_injective r.history r.history events r.server_draws
+  | Some start ->
+    FStar.List.Tot.Properties.append_assoc r.history start.draws r.server_draws;
+    FStar.List.Tot.Properties.append_injective r.history r.history events (L.append start.draws r.server_draws);
+    (match r.client_steps with
+     | first::_ ->
+       FStar.Classical.exists_intro
+         (fun startup -> first.final_history == L.append r.history startup /\
+           events == L.append startup r.server_draws) start.draws
+     | [] -> false_elim ())
 
 let recorded_trace (control:Handshake.controller{not KEX.client_offers_hybrid}) (r:Public.execution)
   (initial:Initial.initial_outcome) (refresh:option Hello.outcome) (result:Handshake.outcome)

@@ -22,6 +22,7 @@ module SZ = FStar.SizeT
 module U16 = FStar.UInt16
 module U8 = FStar.UInt8
 module Repr = TLS13.Impl.ConnectionState.Repr
+module Prefix = Atlas.KeySchedule.ClientEntropyPrefix
 
 val initial (server_name trust_anchors:B.bytes) (validation_time:SZ.t)
   : Lemma
@@ -75,6 +76,27 @@ fn connect_indexed
       TLS13.Impl.Client.RandomTrace.bounded_trace (SZ.v fuel)
         (status = DS.DriverWorkflowStepFailed) 'history final_history /\
       ST.traced 'before after 'history final_history /\
+      (forall start. after.CS.cs_model.CS.model_handshake.CS.hs_start == Some start ==>
+        recorded_start 'history final_history start))
+
+noextract
+fn connect_initial_indexed
+  (#log:GR.ref RT.trace)
+  (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
+  (d:DS.client_driver)
+  (host:array U8.t) (host_len:SZ.t) (port:U16.t)
+  (local_fuel:SZ.t) (fuel:SZ.t)
+  requires DS.client_driver_live d (CS.initial config) **
+           GR.pts_to log 'history **
+           pts_to host 'host_bytes **
+           pure (B.length 'host_bytes == SZ.v host_len)
+  returns status:DS.driver_workflow_status
+  ensures exists* after final_history.
+    GR.pts_to log final_history **
+    Connect.current_result_indexed d (CS.initial config) after 'history final_history (SZ.v fuel) status **
+    pts_to host 'host_bytes **
+    pure (Prefix.exact_trace 'history final_history /\
+      ST.traced (CS.initial config) after 'history final_history /\
       (forall start. after.CS.cs_model.CS.model_handshake.CS.hs_start == Some start ==>
         recorded_start 'history final_history start))
 

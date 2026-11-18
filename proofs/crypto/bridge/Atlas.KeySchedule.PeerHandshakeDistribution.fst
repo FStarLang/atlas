@@ -13,6 +13,9 @@ module Startup = Atlas.KeySchedule.PeerStartup
 module Initial = Atlas.KeySchedule.PeerClientHelloTransport
 module Observation = Atlas.KeySchedule.PeerHandshakeObservation
 module Peer = Atlas.KeySchedule.PeerHandshakeProgram
+module Transport = Atlas.KeySchedule.PeerTransport
+module Causal = Atlas.KeySchedule.PeerTransportInitial
+module Interleaved = Atlas.KeySchedule.PeerEntropyInterleaving
 module Client = Atlas.KeySchedule.ClientHelloSampling
 module ClientTransport = Atlas.KeySchedule.ClientHelloTransport
 module ServerTransport = Atlas.KeySchedule.ServerHelloTransport
@@ -48,6 +51,37 @@ let admissible (identity secret:B.bytes) (reference:Public.execution)
   (forall events r. Program.executes actual events r ==>
     same_public reference r /\ Public.valid identity secret r /\ Public.causal r /\
     Initial.policy net r /\ Observation.write_policy r write index /\ Peer.recorded r events)
+
+let interleaved_journal (r:Public.execution) (events:RT.trace) (turns:list Transport.turn) : GTot prop =
+  r.client_steps == Transport.client_steps turns /\ r.server_steps == Transport.server_steps turns /\
+  Transport.admissible B.empty B.empty B.empty B.empty turns /\ events == Interleaved.draws turns
+
+let interleaved_admissible (identity secret:B.bytes) (reference:Public.execution)
+  (net:ClientTransport.network) (write:Write.writer) (index:nat)
+  (actual:Program.code Public.execution) : GTot prop =
+  Program.sequential actual /\
+  (forall events r. Program.executes actual events r ==>
+    same_public reference r /\ Public.valid identity secret r /\
+    Initial.policy net r /\ Observation.write_policy r write index /\
+    (exists turns. interleaved_journal r events turns))
+
+let from_interleavings (identity secret:B.bytes) (reference:Public.execution)
+  (net:ClientTransport.network) (write:Write.writer) (index:nat)
+  (actual:Program.code Public.execution)
+  : Lemma
+      (requires interleaved_admissible identity secret reference net write index actual)
+      (ensures admissible identity secret reference net write index actual)
+  =
+  let one (events:RT.trace) (r:Public.execution)
+    : Lemma (Program.executes actual events r ==>
+        same_public reference r /\ Public.valid identity secret r /\ Public.causal r /\
+        Initial.policy net r /\ Observation.write_policy r write index /\ Peer.recorded r events) =
+    FStar.Classical.impl_intro (fun _ ->
+      let turns = FStar.IndefiniteDescription.indefinite_description_ghost (list Transport.turn)
+        (interleaved_journal r events) in
+      Causal.causal identity secret r turns;
+      Interleaved.actual identity secret r turns) in
+  FStar.Classical.forall_intro (fun events -> FStar.Classical.forall_intro (one events))
 
 let physical (r:Public.execution) : option TLS.Types.bytes =
   Some (E.from_bytes (HT.sent B.empty r.server_steps))

@@ -2172,6 +2172,26 @@ tree from the Pulse execution and deriving its per-leaf admissibility remain.
 The observation covered here is the complete or partial server handshake wire
 output, including failure and exhaustion; it does not yet include joint client
 observations or claim application-data security.
+`ClientEntropyPrefix` now proves that an actual fresh public client execution
+has either no entropy calls or exactly its complete startup batch. Once the
+start witness is installed, every later client journal entry preserves the
+entropy history, including authentication, failure and exhaustion.
+`ClientEntropy.connect_initial_indexed` exposes this exact whole-history fact
+from the actual Pulse Connect implementation, retaining its indexed completion
+receipt. `PeerHandshakeProgram.whole_history_recorded` consequently derives
+the canonical entropy provenance from the complete client and server journals.
+`PeerEntropyInterleaving.actual` proves their chronological composition: an
+accepted server ClientHello receive must follow a client turn, the earlier
+server startup/probe are entropy-silent, and all client turns after startup
+are entropy-silent. Thus the entropy events in any admissible actual
+interleaving are precisely the startup batch followed by the server journal,
+with no permutation or independence assumption.
+`PeerHandshakeDistribution.from_interleavings` uses this fact and the transport
+causality theorem to derive its original admissibility predicate. It no longer
+needs separate causal-prefix or canonical-entropy-provenance premises when
+supplied the actual interleaved journals. A sequential computation tree whose
+leaves carry these journals, the endpoint contracts, and the per-operation
+public policies must still be constructed from the Pulse execution.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
