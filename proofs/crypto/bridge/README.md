@@ -1912,6 +1912,17 @@ retains all three 32-byte draws and, when configured, the 96-byte hybrid draw.
 real startup journal step; `run_refines` and `run_normalized` prove ideal-source
 refinement and total mass. These are startup-component results, not a joint
 endpoint execution law.
+`HandshakeSampling` composes startup, reached server refresh, and reached
+server-flight signing into one staged distribution. Each stage receives the
+history extended by the preceding actual draws. Startup failure, stopped
+ClientHello transport, refresh failure/selection rejection/sentinel collision,
+and stops before signing are explicit outcomes rather than discarded mass.
+Its refinement and normalization theorems lift the conditional RNG law through
+these adaptive stage decisions. The supplied controller is an endpoint-stage
+controller, not yet a public-view-only network adversary: linking it to the
+actual interleaved journals and proving the required public-observation
+restriction remain obligations. This model alone is not the final endpoint
+probability law or security transfer.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
