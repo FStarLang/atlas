@@ -1892,6 +1892,19 @@ observed server writes to the supplied controller. These premises must still
 be derived from a joint causal transport model, together with the joint
 conditional entropy law and cryptographic observation transfer. The theorem
 retains the existing classical X25519 and P-256 adapter scope.
+`PeerTransport` begins that transport layer with interleavings of the actual
+client and server journal steps. An admissible turn can read only a prefix of
+the peer's bytes already written, and its indexed read history must agree with
+the preceding reads. `public_streams` derives both whole-stream prefix
+relations and read-index coherence from this model. `server_read_cut` derives
+the stronger temporal bound against client output before a particular server
+read, rather than against future output. Empty reads and partial writes remain
+allowed. `ClientServerHelloPrefix.empty_prefix` proves that any valid partial
+client journal awaiting ServerHello, with no newly delivered input, leaves
+state and entropy unchanged and sends nothing; it does not require that the
+prefix be a completed workflow. Deriving the initial ClientHello delivery
+bound from these cuts and constructing the joint probabilistic execution
+remain separate obligations.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

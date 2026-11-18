@@ -254,6 +254,47 @@ let empty_stream (before:CS.connection_state{pending before}) (after:CS.connecti
     unavailable local;
     false_elim ()
 
+let empty_step (step:HT.step) (sent:B.bytes)
+  : Lemma
+      (requires HT.valid step /\ pending step.before /\
+        (HT.Network? step.action ==>
+          History.bytes_exact_prefix (Transport.received step) step.before.cs_wire_log.raw_received))
+      (ensures step.after == step.before /\ step.final_history == step.history /\
+        HT.step_sent sent step.action == sent)
+  =
+  match step.action with
+  | HT.Local _ _ _ -> unavailable step
+  | HT.Drained -> Flight.empty_drain step.before step.after
+  | HT.Network _ _ _ _ result ->
+    Transport.input_history step;
+    (match result.completed_drive_outcome with
+     | BS.DriveYield input _ _ _ | BS.DriveReject input _ _ ->
+       let bytes = BN.result_input input in
+       assert (B.length bytes == 0);
+       Seq.lemma_eq_intro bytes B.empty;
+       Seq.lemma_eq_elim bytes B.empty;
+       assert (W.record_prefix_incomplete bytes);
+       false_elim ()
+     | BS.DriveExhausted -> ()
+     | _ -> false_elim ())
+
+let rec empty_prefix (before:CS.connection_state{pending before}) (after:CS.connection_state)
+  (history final_history:RT.trace) (received sent:B.bytes) (steps:list HT.step)
+  : Lemma
+      (requires HT.follows before after history final_history steps /\ HT.reads_from received steps /\
+        History.bytes_exact_prefix (HT.received received steps) before.cs_wire_log.raw_received)
+      (ensures after == before /\ final_history == history /\ HT.sent sent steps == sent)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | first::rest ->
+    let midway = HT.step_received received first.action in
+    Transport.journal_extends midway rest;
+    Transport.prefix_transitive midway (HT.received midway rest) before.cs_wire_log.raw_received;
+    empty_step first sent;
+    empty_prefix before after history final_history midway sent rest
+
 let installation_receipt (hello:SH.serverHello) (before after:CS.connection_state)
   (history final_history:RT.trace) (steps:list HT.step) (fuel:nat) (last:DS.driver_workflow_status)
   : GTot prop =
