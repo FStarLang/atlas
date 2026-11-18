@@ -16,6 +16,7 @@ module Accept = TLS13.Impl.Server.Driver.BufferedAccept
 module RT = TLS13.Crypto.RandomTrace
 module KEX = TLS13.KEX
 module Initial = Atlas.KeySchedule.PeerInitialPrefix
+module Public = Atlas.KeySchedule.PeerPublicClientHello
 module Pair = Atlas.KeySchedule.PeerClientHello
 module Prefix = Atlas.KeySchedule.ServerHelloPrefix
 module Hello = Atlas.KeySchedule.PeerServerHello
@@ -162,3 +163,116 @@ let stopped_server_hello
   Hello.stopped identity secret receive.after server_after server_tail server_remaining server_last
     send.after client_after send.history final_history B.empty client_tail client_remaining client_last;
   draws
+
+noeq type outcome =
+  | InitialStop: result:Public.outcome -> outcome
+  | ServerHelloStopped: draws:RT.trace -> outcome
+  | ServerHelloComplete: draws:RT.trace -> shared:C.secret -> sample:option Signing.nonce -> outcome
+
+let write_policy (r:Public.execution) (write:Write.writer) (index:nat) : GTot prop =
+  if r.server_fuel >= 2 then
+    match r.server_steps with
+    | _::_::_::tail -> Server.write_policy (r.server_fuel-2) tail write index
+    | _ -> True
+  else True
+
+let complete_server_hello (steps:list HT.step) : bool =
+  match steps with
+  | first::_ -> (match first.HT.action with | HT.Flight result _ _ -> result = BH.ServerFlightOk | _ -> false)
+  | [] -> false
+
+let receipt
+  (template:Flight.server_flight) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer})
+  (f:Server.families template.certificate_chain signer) (write:Write.writer) (index:nat)
+  (r:Public.execution) (result:outcome) : GTot prop =
+  match result with
+  | InitialStop stopped ->
+    not (Public.ClientHelloAccepted? stopped) /\ Public.receipt identity secret r stopped
+  | ServerHelloStopped draws ->
+    Public.receipt identity secret r (Public.ClientHelloAccepted draws) /\
+    (match r.client_steps, r.server_steps, r.server_last with
+     | _::_::send::_, _::_::receive::tail, Some last ->
+       not (complete_server_hello tail) /\
+       r.client_after == send.CH.after /\ r.final_history == send.CH.history /\
+       r.client_last == Some DS.DriverWorkflowExhausted /\ r.client_status == DS.DriverWorkflowExhausted /\
+       (if r.server_fuel >= 2 then
+          Prefix.receipt identity secret receive.HT.after r.server_after tail (r.server_fuel-2) last
+        else False)
+     | _, _, _ -> False)
+  | ServerHelloComplete draws shared sample ->
+    Public.receipt identity secret r (Public.ClientHelloAccepted draws) /\
+    (if r.server_fuel >= 3 /\ r.client_fuel >= 2 then
+       match r.client_steps, r.server_steps, r.client_last with
+       | _::_::send::_::client_tail, _::_::_::first::_, Some client_last ->
+         Install.pending first.HT.after /\ B.length first.HT.after.cs_model.model_handshake.hs_transcript <= 16762 /\
+         first.HT.after.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
+         (match first.HT.action with
+          | HT.Flight status material _ ->
+            status == BH.ServerFlightOk /\
+            (let observed = Server.observed template.certificate_chain signer f
+               (r.server_fuel-3) write (index+1) first.HT.after sample in
+             E.to_bytes observed.output.sent == HT.sent B.empty r.server_steps /\
+             r.server_draws == {RT.width=128; RT.value=Some material}::observed.draws) /\
+            (let boundary = {template with hello=first.HT.after.cs_model.model_handshake.hs_transcript} in
+             let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.HT.after) in
+             Client.completion_receipt (Production.message first.HT.before material) flight shared
+               send.CH.after r.client_after send.CH.final_history r.final_history client_tail
+               (r.client_fuel-2) client_last)
+          | _ -> False)
+       | _, _, _ -> False
+     else False)
+
+private let nonempty_server_fuel (fuel:nat) (after:CS.connection_state) (first:HT.step) (rest:list HT.step)
+  (last:Workflow.handshake_status)
+  : Lemma
+      (requires Workflow.replay_status fuel after (first::rest) == Some last)
+      (ensures fuel > 0)
+  = ()
+
+let public_execution
+  (x:X.functions{X.realizes x}) (template:Flight.server_flight) (identity secret:B.bytes)
+  (signer:Signing.functions{Signing.realizes identity secret signer}) (config:CS.server_config)
+  (f:Server.families template.certificate_chain signer) (write:Write.writer) (index:nat)
+  (r:Public.execution)
+  : Ghost outcome
+      (requires Public.valid identity secret r /\ Public.causal r /\
+        not KEX.client_offers_hybrid /\
+        C.credential_signature_scheme identity == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        r.server_config.config_server == Some config /\ config.server_certificate_chain == template.certificate_chain /\
+        write_policy r write index)
+      (ensures (receipt template identity secret signer f write index r))
+  =
+  let initial = Public.classify identity secret r in
+  match initial with
+  | Public.NoClientHello | Public.EarlyServer _ | Public.ReceiveStopped _ _ -> InitialStop initial
+  | Public.ClientHelloAccepted draws ->
+    let client_last = Some?.v r.client_last in
+    let server_last = Some?.v r.server_last in
+    match r.client_steps, r.server_steps with
+    | client_start::client_started::send::client_sent::client_tail, server_start::probe::receive::server_tail ->
+      if complete_server_hello server_tail then (
+        match server_tail with
+        | first::tail ->
+          nonempty_server_fuel (r.server_fuel-2) r.server_after first tail server_last;
+          (match first.action with
+           | HT.Flight _ material output ->
+             let _,shared,sample = accepted_hellos x template identity secret signer config f write index
+               r.client_config r.server_config client_start client_started send client_sent client_tail
+               r.client_after r.history r.final_history r.client_fuel r.client_status client_last
+               server_start probe receive first tail material output r.server_after r.server_draws
+               r.server_fuel r.server_status server_last in
+             assert (receipt template identity secret signer f write index r
+               (ServerHelloComplete draws shared sample))
+               by (FStar.Tactics.norm [delta_only [`%receipt]; iota; zeta]; FStar.Tactics.smt ());
+             ServerHelloComplete draws shared sample
+           | _ -> false_elim ())
+        | [] -> false_elim ()
+      ) else (
+        let _ = stopped_server_hello r.client_config r.server_config identity secret
+          client_start client_started send client_sent client_tail r.client_after r.history r.final_history
+          r.client_fuel r.client_status client_last server_start probe receive server_tail
+          r.server_after r.server_draws r.server_fuel r.server_status server_last in
+        ServerHelloStopped draws
+      )
+    | _, _ -> false_elim ()

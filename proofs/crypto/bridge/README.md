@@ -1841,8 +1841,8 @@ after accepted ClientHello: exhausted outer fuel, failed refresh draws,
 selection rejection, sentinel collision, pre-send failure and partial
 ServerHello writes. It retains the exact server prefix receipt and entropy,
 and proves that the client stays at its post-ClientHello state with no further
-entropy and reports exhaustion. Earlier client-start/send and server-receive
-failure branches still need aggregation into the whole-execution result.
+entropy and reports exhaustion. The total `public_execution` theorem below
+also incorporates earlier client-start/send and server-receive failures.
 `PeerClientHelloStop.public_stopped` covers canonical ClientHello reception
 that stops without acceptance. From the public journals and physical stream
 prefixes it derives an unchanged started-server state, no server entropy,
@@ -1864,9 +1864,7 @@ listen/transport failure or zero/one outer iteration. Even when the client
 has produced ClientHello, the server has no reads, writes or entropy; the
 client either exhausts after a full write or reports its partial-write
 failure. `ClientHelloPrefix.unanswered` supplies the common client-side
-argument for this case and receive-stop cases. The remaining endpoint
-composition work is the complete case partition, followed by the joint
-probabilistic execution law and cryptographic observation transfer.
+argument for this case and receive-stop cases.
 `ClientInitialPrefix.public_hello_shape` now derives the successful startup,
 drain and ClientHello-send prefix whenever the no-ClientHello case does not
 apply, including the minimum fuel and entered-handshake facts.
@@ -1874,7 +1872,26 @@ apply, including the minimum fuel and entered-handshake facts.
 prefix whenever public Accept entered with at least two iterations.
 `PeerInitialPrefix.public_accepted_drain` derives the client's post-send drain
 from actual causal server acceptance; it is not an additional successful-write
-premise. These shape lemmas prepare the exhaustive case aggregation.
+premise.
+`PeerPublicClientHello.classify` assembles an exhaustive result over arbitrary
+fresh public journals: no ClientHello, early server termination, stopped
+ClientHello reception, or accepted ClientHello. Each constructor carries its
+proved receipt, not just a branch label. Accepted receipts retain both suffix
+journals and their exact fuel, read, write and entropy frames.
+`PeerPublicHandshake.public_execution` extends this partition through
+ServerHello production and client completion. It covers all five cases,
+without assuming a successful prefix or discarding stopped executions.
+Complete ServerHello writes yield the explicit server-controller bytes and
+entropy together with the client completion receipt; absent or partial writes
+retain the actual server prefix receipt and unchanged, exhausted client.
+This is a deterministic correspondence theorem, not yet the endpoint crypto
+theorem. Its `Public.causal` premise explicitly separates whole-stream prefix
+relations from the temporal restriction that the server's initial read is a
+prefix of the actual ClientHello write. Its write-policy premise relates
+observed server writes to the supplied controller. These premises must still
+be derived from a joint causal transport model, together with the joint
+conditional entropy law and cryptographic observation transfer. The theorem
+retains the existing classical X25519 and P-256 adapter scope.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

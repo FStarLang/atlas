@@ -137,13 +137,13 @@ let public_initial (config:CS.connection_config{config.config_role == CS.ClientE
   | None -> ()
   | Some inner -> extract 20000 (CS.initial config) after history final_history steps fuel inner
 
-let no_client_hello (steps:list HT.step) : prop =
+let no_client_hello (steps:list HT.step) : bool =
   match steps with
   | _::_::send::_ ->
     (match send.action with
      | HT.Local result _ _ -> result.ready_local_resp.status <> CT.StepOk
-     | _ -> False)
-  | _ -> True
+     | _ -> false)
+  | _ -> true
 
 let public_no_hello (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
   (after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
