@@ -2325,8 +2325,8 @@ identifies its successful state transition and zero outputs. `ClientSignature.se
 therefore proves continuation exactly when the public verifier accepts, the exact
 public control transition, and unchanged entropy and physical output. A rejected
 signature leaves TLS state unchanged but stops the outer workflow; it is not
-silently treated as a successful stuttering step. Exact public certificate-validation
-decisions and authentication/receive-loop composition remain separate obligations.
+silently treated as a successful stuttering step. Authentication/receive-loop
+composition remains a separate obligation.
 `ClientAuthenticationInput` reconstructs the certificate, leaf, CertificateVerify
 message, and signature-verification input alongside the public receive state.
 The verification input is recomputed from the current transcript, before appending
@@ -2335,8 +2335,10 @@ snapshot. Its direct and buffered correspondence lemmas preserve rejection and
 read exhaustion. Its selected-signature theorem consumes this public projection
 and proves both the control transition and exact authentication-state update,
 including rejection, without separate key/input/signature snapshot premises.
-It preserves the previously validated peer across receives; it does not yet
-derive the certificate-validation decision that installs that peer.
+It preserves the previously validated peer across receives. Its selected-certificate
+theorem uses the current public certificate and leaf, configured hostname, anchors,
+validation time, and actual authentication capacity to reconstruct the validation
+decision and exact installed peer; it does not use a recorded real-game decision.
 The X.509 implementation now retains both outcomes for trust-anchor membership,
 leaf copying, parsed issuer-name comparison, signature-algorithm equality,
 validity-time parsing/checking, extension lookup (including buffer-capacity
@@ -2369,8 +2371,10 @@ the 65535-depth continuation bound, empty-chain rejection, machine-time conversi
 failure, and all per-certificate rejection cases. The original successful
 validation theorem against `X509.Spec.validate_chain` remains intact; these
 operational predicates do not incorrectly claim completeness against its
-unbounded policy. Driver authentication journals and the public client controller
-still need to consume the exact validator result and peer-installation transition.
+unbounded policy. A narrow `Validate` interface exposes the implemented bounded
+decision and the actual `validate_into` contract, hiding the internal X.509 proof
+context from journal and replay proofs. The bounded decision is implemented and
+verified in the module body, not introduced as an axiom.
 The actual client's configuration-copy and validator wrappers now retain the
 exact client-role and validation decisions. `ActionTrace.certificate_checked`
 also characterizes top-level local dispatch using its actual authentication
@@ -2381,8 +2385,15 @@ authentication capacity separately from its network capacity; the endpoint's
 `Connect.completion` specializes it to the actual allocated payload buffer.
 Failures, exhaustion, drained prefixes, and network outcomes retain the same
 receipt, without changing the journal shape or assuming a fixed capacity for
-generic indexed APIs. Exact peer-installation transition and public controller
-composition remain to be connected.
+generic indexed APIs. The local handler now retains exact validation readiness,
+peer installation, and handler rejection. `ClientCertificate.selected` combines
+this with the actual journal receipt: continuation is exactly the public bounded
+verifier's result, acceptance installs the reconstructed peer, and rejection
+stutters TLS state but stops the workflow. Both outcomes preserve entropy and
+physical output. The public verifier uses a private finite-list table over bounded
+DER chains, retaining buffer, parsing, algorithm, and time-conversion failures.
+Its chain bounds and certificate/leaf consistency still need to be derived and
+preserved when composing the whole receive/authentication controller.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

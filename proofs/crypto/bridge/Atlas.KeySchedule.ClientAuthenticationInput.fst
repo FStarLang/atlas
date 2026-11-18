@@ -108,3 +108,15 @@ let selected key_limit input_limit signature_limit verify step =
      | HT.Local result _ _ -> if result.ready_local_processed then () else ()
      | _ -> false_elim ())
   | _ -> false_elim ()
+
+let selected_certificate count_limit item_limit hostname anchors time capacity verify step =
+  match step.before.cs_model.model_handshake.hs_certificate,
+    step.before.cs_model.model_handshake.hs_buffers.hb_certificate_leaf_der with
+  | Some cert, Some leaf ->
+    E.bytes_inverse leaf;
+    Atlas.KeySchedule.ClientCertificate.selected count_limit item_limit hostname anchors time capacity
+      verify cert leaf step;
+    (match step.HT.action with
+     | HT.Local result _ _ -> if result.ready_local_processed then () else ()
+     | _ -> false_elim ())
+  | _ -> false_elim ()

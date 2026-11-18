@@ -20,6 +20,8 @@ module Read = Atlas.KeySchedule.ReadReplay
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
 module SZ = FStar.SizeT
 module Signature = Atlas.KeySchedule.ClientSignature
+module Certificate = Atlas.KeySchedule.ClientCertificate
+module Bounds = TLS13.Impl.ConnectionState.Bounds
 module HT = TLS13.Impl.Client.HandshakeTrace
 module T = TLS13.Types
 
@@ -153,5 +155,48 @@ val selected (key_limit input_limit signature_limit:nat)
         HT.continuing step.action == accepted /\
         Receive.project step.after == Signature.advance (Receive.project step.before) accepted /\
         project step.after == signature_advance (project step.before) accepted /\
+        step.final_history == step.history /\
+        HT.step_sent step.before.cs_wire_log.raw_sent step.action == step.before.cs_wire_log.raw_sent))
+
+let certificate_scope (count_limit item_limit:nat) (before:state) : prop =
+  match before.certificate, before.leaf with
+  | Some cert, Some leaf ->
+    (match Sem.certificate_entries cert with | first::_ -> first == E.to_bytes leaf | [] -> False) /\
+    L.length (Sem.certificate_entries cert) <= count_limit /\
+    L.for_all (fun item -> B.length item <= item_limit) (Sem.certificate_entries cert)
+  | _ -> False
+
+let certificate_decision (verify:Certificate.verifier) (before:state) : bool =
+  match before.certificate with
+  | Some cert -> verify (Certificate.encode_chain (Sem.certificate_entries cert))
+  | None -> false
+
+let certificate_advance (hostname:B.bytes) (before:state) (accepted:bool) : state =
+  if accepted then
+    (match before.leaf with
+     | Some leaf -> {before with peer=Some (Certificate.peer hostname (E.to_bytes leaf))}
+     | None -> before)
+  else before
+
+val selected_certificate (count_limit item_limit:nat) (hostname anchors:B.bytes)
+  (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
+  (verify:Certificate.verifier{
+    Certificate.realizes count_limit item_limit hostname anchors time capacity verify})
+  (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ HT.certificate_checks capacity [step] /\
+        certificate_scope count_limit item_limit (project step.before) /\
+        step.before.cs_model.model_config.config_server_name == hostname /\
+        step.before.cs_model.model_config.config_trust_store.X.anchors == anchors /\
+        step.before.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
+        (match step.action with
+         | HT.Local result _ _ ->
+           result.ready_local_action.next_local_kind == CT.LocalValidateCertificate
+         | _ -> False))
+      (ensures (
+        let accepted = certificate_decision verify (project step.before) in
+        HT.continuing step.action == accepted /\
+        Receive.project step.after == Certificate.advance (Receive.project step.before) accepted /\
+        project step.after == certificate_advance hostname (project step.before) accepted /\
         step.final_history == step.history /\
         HT.step_sent step.before.cs_wire_log.raw_sent step.action == step.before.cs_wire_log.raw_sent))
