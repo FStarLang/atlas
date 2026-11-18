@@ -2362,8 +2362,15 @@ P-256 credential scope. `Check.signature_code` retains signature-algorithm,
 TBSCertificate-copy, signature-copy, and capacity failures; `Check.signed_checked`
 composes these decisions with the actual cryptographic verifier, retaining both
 acceptance and rejection and the original successful-signature soundness.
-Chain traversal and driver authentication journals still need their complete
-operational replay.
+`Validate.anchored_checked`, `chains_checked`, `validate_checked`, and
+`validate_into_checked` now give exact bounded anchor scanning, chain traversal,
+and final leaf-copy decisions. They retain malformed/oversized anchor handling,
+the 65535-depth continuation bound, empty-chain rejection, machine-time conversion
+failure, and all per-certificate rejection cases. The original successful
+validation theorem against `X509.Spec.validate_chain` remains intact; these
+operational predicates do not incorrectly claim completeness against its
+unbounded policy. Driver authentication journals and the public client controller
+still need to consume the exact validator result and peer-installation transition.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

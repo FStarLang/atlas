@@ -130,13 +130,35 @@ let anchored_opt (a:B.bytes) (pos:nat) (o:option XP.certificate) : GTot bool =
   | Some v -> X.anchored a pos v
   | None -> false
 
+let names_checked (child parent:option XP.certificate) : GTot bool =
+  match child, parent with
+  | Some c, Some p -> X.names_issuer c p
+  | _ -> false
+
+let rec anchored_checked (a:B.bytes) (pos:nat) (o:option XP.certificate)
+  : GTot bool (decreases (if B.length a > pos then B.length a - pos else 0)) =
+  pos < B.length a &&
+  (match C.der_tlv a 0x30uy pos (B.length a) with
+   | None -> false
+   | Some (_, e) ->
+     let issuer = Seq.slice a pos e in
+     (e - pos <= SZ.v PK.max_certificate_len &&
+      names_checked o (X.parse_certificate issuer) &&
+      Ck.signed_checked o issuer) ||
+     anchored_checked a e o)
+
 let anchored_step (a:B.bytes) (pos:nat) (o:option XP.certificate) (e:nat) (anc:B.bytes)
   : Lemma (requires pos < B.length a /\
                     (match C.der_tlv a 0x30uy pos (B.length a) with
                      | Some (_, e') -> e' == e
                      | None -> False) /\
                     anc == Seq.slice a pos e)
-          (ensures ((match o with Some v -> X.anchor_issues anc v | None -> false) ==>
+          (ensures
+                   anchored_checked a pos o ==
+                     ((e - pos <= SZ.v PK.max_certificate_len &&
+                       names_checked o (X.parse_certificate anc) &&
+                       Ck.signed_checked o anc) || anchored_checked a e o) /\
+                   ((match o with Some v -> X.anchor_issues anc v | None -> false) ==>
                     anchored_opt a pos o) /\
                    (anchored_opt a e o ==> anchored_opt a pos o))
   = ()
@@ -159,7 +181,7 @@ let sz_sub_add (a b:SZ.t)
   : Lemma (requires SZ.v a <= SZ.v b) (ensures SZ.v a + SZ.v (SZ.sub b a) == SZ.v b)
   = ()
 
-#push-options "--z3rlimit 100"
+#push-options "--z3rlimit 10"
 fn anchored
   (a:array U8.t) (alen:SZ.t)
   (c:array U8.t) (len:SZ.t)
@@ -167,7 +189,8 @@ fn anchored
            pure (a_ok 'ab alen /\ ok_len 'b len)
   returns ok:bool
   ensures pts_to a 'ab ** pts_to c 'b **
-          pure (ok ==> anchored_opt (cb 'ab alen) 0 (Ck.cert_at 'b len))
+          pure (ok == anchored_checked (cb 'ab alen) 0 (Ck.cert_at 'b len) /\
+                (ok ==> anchored_opt (cb 'ab alen) 0 (Ck.cert_at 'b len)))
 {
   A.pts_to_len a;
   let av = V.alloc 0uy PK.max_certificate_len;
@@ -179,6 +202,8 @@ fn anchored
     pts_to p vp ** pts_to found vfound ** pts_to a 'ab ** pts_to c 'b **
     pts_to (V.vec_to_array av) d **
     pure (SZ.v vp <= SZ.v alen /\ B.length d == SZ.v PK.max_certificate_len /\
+          anchored_checked (cb 'ab alen) 0 (Ck.cert_at 'b len) ==
+            (vfound || anchored_checked (cb 'ab alen) (SZ.v vp) (Ck.cert_at 'b len)) /\
           (vfound ==> anchored_opt (cb 'ab alen) 0 (Ck.cert_at 'b len)) /\
           (anchored_opt (cb 'ab alen) (SZ.v vp) (Ck.cert_at 'b len) ==>
            anchored_opt (cb 'ab alen) 0 (Ck.cert_at 'b len)))
@@ -233,6 +258,13 @@ let rec skip_cons (#a:Type) (k:nat) (l:list a)
           (ensures skip k l == L.index l k :: skip (k + 1) l)
           (decreases k)
   = if k = 0 then () else skip_cons (k - 1) (L.tl l)
+
+let rec skip_end (#a:Type) (k:nat) (l:list a)
+  : Lemma
+      (requires L.length l <= k)
+      (ensures skip k l == [])
+      (decreases l)
+  = match l with [] -> () | _::rest -> skip_end (k - 1) rest
 
 let rec chain_length (sb:B.bytes) (sl:nat) (ofs ls:Seq.seq SZ.t) (count:nat) (chain:list B.bytes)
   : Lemma (requires IM.certificate_chain_matches sb sl ofs ls count chain)
@@ -295,7 +327,35 @@ let chain_ok (sb:B.bytes) (sl:nat) (ofs ls:Seq.seq SZ.t) (count:nat) (chain:list
 let goal (a:B.bytes) (t:nat) (chain:list B.bytes{Cons? chain}) : GTot bool =
   chains_opt a t (L.hd chain) 0 (L.tl chain)
 
-#push-options "--z3rlimit 200 --fuel 1 --ifuel 1"
+let rec chains_checked (a:B.bytes) (t:nat) (hostname:B.bytes) (depth:nat) (chain:list B.bytes)
+  : GTot bool (decreases chain) =
+  match chain with
+  | [] -> false
+  | current::rest ->
+    anchored_checked a 0 (X.parse_certificate current) ||
+    (depth < 0xFFFF &&
+     (match rest with
+     | [] -> false
+     | next::_ ->
+       Ck.cert_checked next t false hostname true depth &&
+       names_checked (X.parse_certificate current) (X.parse_certificate next) &&
+       Ck.signed_checked (X.parse_certificate current) next &&
+       chains_checked a t hostname (depth + 1) rest))
+
+#push-options "--z3rlimit 10"
+private let chains_terminal (a:B.bytes) (t:nat) (hostname:B.bytes)
+  (depth:nat) (chain:list B.bytes)
+  : Lemma
+      (requires depth < L.length chain /\
+        not (anchored_checked a 0 (X.parse_certificate (L.index chain depth))) /\
+        (~ (depth + 1 < L.length chain /\ depth < 0xFFFF)))
+      (ensures not (chains_checked a t hostname depth (skip depth chain)))
+  = skip_cons depth chain;
+    if depth < 0xFFFF then skip_end (depth + 1) chain
+    else assert (depth >= 0xFFFF)
+#pop-options
+
+#push-options "--z3rlimit 10 --fuel 1 --ifuel 1"
 fn chains_from_leaf
   (st:array U8.t) (st_len:SZ.t) (offsets lens:array SZ.t) (count:SZ.t)
   (a:array U8.t) (alen:SZ.t) (h:array U8.t) (hlen:SZ.t) (t:U64.t)
@@ -304,9 +364,12 @@ fn chains_from_leaf
            pure (chain_ok 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain /\ a_ok 'ab alen /\ ok_len 'hb hlen)
   returns ok:bool
   ensures pts_to st 'sb ** pts_to offsets 'ofs ** pts_to lens 'ls ** pts_to a 'ab ** pts_to h 'hb **
-          pure (Cons? chain /\ (ok ==> goal (cb 'ab alen) (U64.v t) chain))
+          pure (Cons? chain /\
+                ok == chains_checked (cb 'ab alen) (U64.v t) (cb 'hb hlen) 0 chain /\
+                (ok ==> goal (cb 'ab alen) (U64.v t) chain))
 {
   chain_length 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain;
+  skip_end (SZ.v count) chain;
   skip_cons 0 chain;
   let cv = V.alloc 0uy PK.max_certificate_len;
   let nv = V.alloc 0uy PK.max_certificate_len;
@@ -322,6 +385,9 @@ fn chains_from_leaf
     pure (SZ.v vk <= SZ.v count /\
           B.length dc == SZ.v PK.max_certificate_len /\
           B.length dn == SZ.v PK.max_certificate_len /\
+          chains_checked (cb 'ab alen) (U64.v t) (cb 'hb hlen) 0 chain ==
+            (vsucc || chains_checked (cb 'ab alen) (U64.v t) (cb 'hb hlen)
+                        (SZ.v vk) (skip (SZ.v vk) chain)) /\
           (vsucc ==> goal (cb 'ab alen) (U64.v t) chain) /\
           (SZ.v vk < SZ.v count ==>
             chains_opt (cb 'ab alen) (U64.v t) (L.index chain (SZ.v vk)) (SZ.v vk)
@@ -330,6 +396,7 @@ fn chains_from_leaf
   decreases (SZ.v count - SZ.v (!k))
   {
     let vk = !k;
+    skip_cons (SZ.v vk) chain;
     chain_index 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain (SZ.v vk);
     let o = offsets.(vk);
     let l = lens.(vk);
@@ -362,6 +429,7 @@ fn chains_from_leaf
         k := count;
       }
     } else {
+      chains_terminal (cb 'ab alen) (U64.v t) (cb 'hb hlen) (SZ.v vk) chain;
       k := count;
     }
   };
@@ -390,7 +458,16 @@ let validate_chain_intro (hostname:B.bytes) (t:nat) (a:B.bytes) (chain:list B.by
           (ensures accepted hostname t a chain)
   = XD.validate_chain_def hostname ({ XS.seconds_since_epoch = t }) ({ XS.anchors = a }) chain
 
-#push-options "--z3rlimit 120"
+let validate_checked (hostname:B.bytes) (t:nat) (anchors:B.bytes) (chain:list B.bytes)
+  : GTot bool =
+  match chain with
+  | [] -> false
+  | leaf::_ ->
+    X.anchors_wf anchors 0 &&
+    Ck.cert_checked leaf t true hostname false 0 &&
+    (X.is_anchor leaf anchors 0 || chains_checked anchors t hostname 0 chain)
+
+#push-options "--z3rlimit 10"
 fn validate
   (st:array U8.t) (st_len:SZ.t) (offsets lens:array SZ.t) (count:SZ.t)
   (a:array U8.t) (alen:SZ.t)
@@ -405,8 +482,10 @@ fn validate
   returns ok:bool
   ensures pts_to st 'sb ** pts_to offsets 'ofs ** pts_to lens 'ls ** pts_to a 'ab **
           pts_to h 'hb **
-          pure (ok ==> accepted (cb 'hb hlen) (U64.v t) (cb 'ab alen) chain)
+          pure (ok == validate_checked (cb 'hb hlen) (U64.v t) (cb 'ab alen) chain /\
+                (ok ==> accepted (cb 'hb hlen) (U64.v t) (cb 'ab alen) chain))
 {
+  chain_length 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain;
   if (count = 0sz) {
     false
   } else {
@@ -414,7 +493,6 @@ fn validate
     if (not aw) {
       false
     } else {
-      chain_length 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain;
       chain_index 'sb (SZ.v st_len) 'ofs 'ls (SZ.v count) chain 0;
       let lv = V.alloc 0uy PK.max_certificate_len;
       V.to_array_pts_to lv;
@@ -491,6 +569,25 @@ let size_to_u64_fits (x:SZ.t)
   : Lemma (SZ.fits (SZ.v x % pow2 64))
   = SZ.fits_lte (SZ.v x % pow2 64) (SZ.v x)
 
+let validate_into_checked (hostname:B.bytes) (t:nat) (anchors:B.bytes)
+  (chain:list B.bytes) (output_length:nat) : GTot bool =
+  t < pow2 64 &&
+  validate_checked hostname t anchors chain &&
+  (match chain with [] -> false | leaf::_ -> B.length leaf = output_length)
+
+#push-options "--z3rlimit 10"
+private let time_rejected (t:SZ.t)
+  : Lemma
+      (requires SZ.uint64_to_sizet (SZ.sizet_to_uint64 t) <> t)
+      (ensures (~ (SZ.v t < pow2 64)))
+  = if SZ.v t < pow2 64 then begin
+      FStar.Math.Lemmas.small_mod (SZ.v t) (pow2 64);
+      assert (U64.v (SZ.sizet_to_uint64 t) == SZ.v t);
+      assert (SZ.v (SZ.uint64_to_sizet (SZ.sizet_to_uint64 t)) == SZ.v t);
+      assert (SZ.uint64_to_sizet (SZ.sizet_to_uint64 t) == t)
+    end
+#pop-options
+
 (** [validate], then [copy_leaf]: on success [out] holds the accepted leaf.
     Rejects anchors too large to scan and times not representable in 64
     bits. *)
@@ -512,6 +609,7 @@ fn validate_into
           pts_to st 'sb ** pts_to offsets 'ofs ** pts_to lens 'ls ** pts_to a 'ab **
           pts_to h 'hb ** pts_to out ob **
           pure (B.length ob == SZ.v out_len /\
+                ok == validate_into_checked (cb 'hb hlen) (SZ.v t) (cb 'ab alen) chain (SZ.v out_len) /\
                 (ok ==> Cons? chain /\ ob == L.hd chain /\
                         accepted (cb 'hb hlen) (SZ.v t) (cb 'ab alen) chain))
 {
@@ -525,6 +623,7 @@ fn validate_into
       false
     }
   } else {
+    time_rejected t;
     false
   }
 }
