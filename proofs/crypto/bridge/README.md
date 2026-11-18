@@ -1923,6 +1923,17 @@ controller, not yet a public-view-only network adversary: linking it to the
 actual interleaved journals and proving the required public-observation
 restriction remain obligations. This model alone is not the final endpoint
 probability law or security transfer.
+`ClientHelloSampling` connects a successful classical startup batch to the
+existing public ClientHello builder. It recovers the actual client random and
+the public X25519/P-256 shares, and proves equality with the actual canonical
+ClientHello. The unused hybrid public field is erased when hybrid KEX is
+disabled. Its computable `receive_callback` passes only these public inputs
+and the X25519 public share to the transport callback; startup or metadata
+failure returns the stopped-stage decision without removing any sampled
+draws. The cryptographic function parameters have explicit realization
+premises, following the existing X25519 adapter pattern.
+Selected-startup receipts now retain aggregate draw success, and sampled
+startup outcomes enforce agreement between their success flag and draw batch.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup

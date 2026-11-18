@@ -24,6 +24,7 @@ module Flight = Atlas.KeySchedule.ClientFlight
 
 [@@"opaque_to_smt"]
 let selected (before after:CS.connection_state) (draws:RT.trace) : prop =
+  CLH.successful_draws draws /\
   exists (start:CS.handshake_start) (own:C.x25519_private).
     after == CM.started_handshake_state before start /\
     CM.can_start_handshake before start /\

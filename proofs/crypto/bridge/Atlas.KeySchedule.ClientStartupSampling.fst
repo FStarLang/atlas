@@ -108,7 +108,7 @@ private let rec batch_normalized (sizes:list nat) (policy:Random.failure_policy)
 
 type outcome = {
   draws: samples widths;
-  successful: bool
+  successful: (success:bool{success == CLH.successful_draws draws})
 }
 
 let observed (draws:samples widths) : outcome =
