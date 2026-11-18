@@ -2077,8 +2077,8 @@ exhaustion. Its public `sent` projection equals the server's whole physical
 output in every case: empty early output, partial ServerHello, and the complete
 or partial protected flight. The controller receives only public configuration,
 entry/fuel, serialization and per-operation transport choices; DH/HKDF remains
-internal. This is deterministic correspondence, not yet a probability-law or
-cryptographic-bound transfer theorem.
+internal. This is the deterministic correspondence used by the probability-law
+and conditional cryptographic-bound transfer below.
 `ClientStartupSampling.classical_expectation` exposes the exact joint law of
 the three classical startup draws as nested conditional RNG calls, each with
 its actual extended history. All three attempts remain present even when an
@@ -2093,8 +2093,8 @@ equals a mixture over two independent uniform 32-byte seeds, followed by the
 remaining conditional randomness. The model has total mass one, including
 unreached startup/refresh, failed entropy, sentinel collisions, and partial
 transport. These are internal probability spaces, not public exposure of the
-seeds or entropy journals. The actual endpoint probability-law connection and
-replacement-key observation/security transfer are still outstanding.
+seeds or entropy journals. The subsequent computation-tree theorem and public
+output adapter connect this model to the conditional security result below.
 `EntropyProgram` reuses SSProve's oracle syntax for sequential entropy requests.
 Its trace-to-expectation theorem derives equality of observed executions from
 pointwise exact trace correctness under any common history-dependent RNG
@@ -2121,9 +2121,9 @@ fixed public configuration/entry/fuel, and exact journal provenance. Its output
 distribution equals the independent-seed staged model and has total mass one.
 This is a conditional computation-tree theorem: the tree and its per-leaf
 admissibility must still be obtained from the Pulse endpoint execution.
-It is not a construction of that execution tree, nor the final cryptographic
-theorem. Joint client observations, replacement-key correspondence, and the
-SSProve bound transfer remain outstanding.
+It is not a construction of that execution tree, nor the final paired-endpoint
+theorem. The following public adapter and mixture theorems establish the
+conditional server-output security transfer; joint client observations remain.
 `EntropyPublic`, `ClientStartupAuxiliary`, and `ServerHelloAuxiliary` separate
 the public failure decisions and auxiliary samples from both selected X25519
 seeds. `HandshakeAuxiliary.equivalent` moves the entire normalized auxiliary
@@ -2134,9 +2134,7 @@ width/success information. Zero-byte representatives are used solely to
 construct these public histories, never as replacements for executed DH
 seeds. Unreached refresh/signing samples are latent variables: normalization
 proves they do not condition away failures or add events to the actual trace.
-This supplies seed-independent auxiliary inputs for the pending SSProve
-driver construction; it does not yet prove that driver's public or
-replacement-key correspondence.
+This supplies seed-independent auxiliary inputs for the SSProve driver below.
 `HandshakePublicInputs` reconstructs receive/selection gates and the exact
 hello view from public X25519 shares and seed-independent auxiliaries.
 `HandshakePublicOutput` uses that view to select either the exact stopped
@@ -2145,8 +2143,35 @@ traffic key and recomputes the protected records, Finished, and adaptive
 partial-write results; it never reuses a real execution's ciphertext or
 key-dependent transcript. `correspondence` proves its real-key interpretation
 equals the staged physical-server observation across all branches.
-Connecting this public adapter to SSProve's key-output queries and proving
-the resulting game/bound transfer are still pending.
+`PublicHandshakeAdversary` generates the two public shares and either returns
+the stopped public observation or invokes the handshake-only branch of the
+checked key-schedule game. It proves a 16-query bound and exact independent-seed
+semantics. The reused adaptive-flight callback observes the server handshake
+key; choosing its handshake-only branch is not an assertion that the physical
+flight's signing operation failed. `PublicHandshakeFrontend` constructs this
+adversary from the public adapter, proves parser compatibility, and identifies
+its real-game bit with the physical-output test. Its closure contains public
+shares and seed-independent auxiliaries, not the selected private seeds.
+`PublicHandshakeMixture.security` averages the per-auxiliary SSProve bound using
+the normalized auxiliary law. `HandshakeOutputDistribution.equivalent` derives
+the exact staged-output/real-adversary-mixture equality rather than requiring it.
+`PeerHandshakeSecurity.security` composes those results with the actual receipt
+distribution theorem. For any admissible sequential endpoint entropy tree and
+any bit test of its physical server output, the probability gap to the mixed
+`TLS.OutputSimulator` game is bounded by the D-pattern cost, real-hybrid chain
+cost, and endpoint hash/early/output costs. The theorem retains total mass one.
+Its cryptographic premises are the existing per-adversary reduction assumptions,
+uniformly over the independent auxiliary samples, plus the explicit per-call
+RNG law and concrete crypto/parser/serializer/signing adapters.
+
+**This is a conditional server-output crypto theorem, not the final actual
+paired-endpoint theorem.** It still requires a sequential entropy tree whose
+leaves satisfy the actual endpoint contracts, causal transport/write policies,
+fixed public configuration and exact entropy provenance. Constructing that
+tree from the Pulse execution and deriving its per-leaf admissibility remain.
+The observation covered here is the complete or partial server handshake wire
+output, including failure and exhaustion; it does not yet include joint client
+observations or claim application-data security.
 `PeerTransportInitial.causal` now derives the entire `Public.causal` premise
 from an admissible interleaving and the actual fresh public executions. It
 cuts the schedule at the server's first receive. The earlier server startup
