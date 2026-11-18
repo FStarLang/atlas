@@ -106,3 +106,31 @@ let extract (capacity:nat) (before:CS.connection_state{pending before capacity})
        )
      | _ -> false_elim ())
   | [] -> false_elim ()
+
+let unanswered (capacity:nat) (before:CS.connection_state{pending before capacity})
+  (after:CS.connection_state) (history final_history:RT.trace)
+  (send:HT.step) (rest:list HT.step) (received:B.bytes) (fuel:pos) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires HT.follows before after history final_history (send::rest) /\
+        HT.reads_from received (send::rest) /\ HT.output_capacity capacity (send::rest) /\
+        Workflow.replay_status fuel after (send::rest) == Some last /\
+        (match send.action with
+         | HT.Local result _ _ -> result.ready_local_resp.status == CT.StepOk
+         | _ -> False) /\
+        History.bytes_exact_prefix (HT.received received (send::rest)) before.cs_wire_log.raw_received)
+      (ensures after == send.after /\ final_history == history /\ send.final_history == history /\
+        (if HT.write_complete send.action then last == DS.DriverWorkflowExhausted
+         else rest == [] /\ last == DS.DriverWorkflowStepFailed))
+  =
+  let remaining : nat = fuel-1 in
+  extract capacity before after history final_history (send::rest) fuel last;
+  let start = Some?.v before.cs_model.model_handshake.hs_start in
+  Production.state before send.after start;
+  if HT.write_complete send.action then
+    match rest with
+    | drained::tail ->
+      assert (HT.received received (drained::tail) == HT.received received tail);
+      assert (HT.follows send.after after history final_history tail /\ HT.reads_from received tail);
+      Receive.empty_stream send.after after history final_history received tail remaining last
+    | [] -> false_elim ()
+  else assert (rest == [])

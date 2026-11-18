@@ -1858,8 +1858,15 @@ receipt, including attempted draws, while deriving empty physical output from
 both endpoints and zero server entropy. `ServerInitialPrefix.public_empty`
 derives the exact server pre-accept failure or exhaustion state from an empty
 causal stream; it does not invent a dummy ClientHello or assume a successful
-read. Remaining aggregation must also cover server termination before its
-ClientHello receive round and assemble the complete case partition.
+read.
+`public_early_server` now covers that pre-receive server termination:
+listen/transport failure or zero/one outer iteration. Even when the client
+has produced ClientHello, the server has no reads, writes or entropy; the
+client either exhausts after a full write or reports its partial-write
+failure. `ClientHelloPrefix.unanswered` supplies the common client-side
+argument for this case and receive-stop cases. The remaining endpoint
+composition work is the complete case partition, followed by the joint
+probabilistic execution law and cryptographic observation transfer.
 `rejected_network` classifies response-level rejection in this scope as exact
 DecodeError or IllegalTransition failure; the following drain stutters.
 It does not confuse that rejection with a rejected pending probe after

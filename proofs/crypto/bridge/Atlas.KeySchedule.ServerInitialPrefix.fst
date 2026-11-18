@@ -129,3 +129,31 @@ let public_empty (config:CS.connection_config{config.config_role == CS.ServerEnd
       assert (first.after.cs_wire_log.raw_sent == B.empty /\ first.after.cs_wire_log.raw_received == B.empty);
       Hello.empty_stream identity secret first.after after rest B.empty remaining inner
     | [] -> false_elim ()
+
+let public_early (config:CS.connection_config{config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes) (after:CS.connection_state) (steps:list HT.step) (draws:RT.trace)
+  (fuel:nat) (status:Accept.accept_status) (last:option Workflow.handshake_status)
+  : Lemma
+      (requires Accept.execution (CS.initial config) after identity secret fuel status last steps draws /\
+        (last == None \/ fuel <= 1))
+      (ensures draws == [] /\ HT.sent B.empty steps == B.empty /\
+        HT.received B.empty steps == B.empty /\
+        (match last with
+         | None -> steps == [] /\ after == CS.initial config /\
+             (status == Accept.BufferedAcceptListenFailed \/ status == Accept.BufferedAcceptTransportFailed)
+         | Some inner -> inner == Workflow.HandshakeExhausted /\ status == Accept.BufferedAcceptExhausted /\
+             (if fuel = 0 then steps == [] /\ after == CS.initial config
+              else after == CM.started_server_state (CS.initial config))))
+  =
+  (match last with
+   | None -> ()
+   | Some inner ->
+     if fuel = 0 then assert (steps == [])
+     else match steps with
+     | first::rest ->
+       assert (first.action == HT.StartServer);
+       assert (rest == [])
+     | [] -> false_elim ());
+  assert (HT.reads_from B.empty steps /\ HT.received B.empty steps == B.empty);
+  Seq.lemma_eq_intro B.empty (Seq.slice B.empty 0 0);
+  public_empty config identity secret after steps draws fuel status last

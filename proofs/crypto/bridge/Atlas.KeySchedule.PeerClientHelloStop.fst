@@ -20,7 +20,6 @@ module Hello = Atlas.KeySchedule.ClientHelloPrefix
 module Production = Atlas.KeySchedule.ClientHelloProduction
 module Server = Atlas.KeySchedule.ServerInitialPrefix
 module ReadPrefix = Atlas.KeySchedule.ServerClientHelloPrefix
-module Wait = Atlas.KeySchedule.ClientServerHelloPrefix
 module Frames = Atlas.KeySchedule.PeerInitialPrefix
 module Clear = Atlas.KeySchedule.CleartextWire
 module Transport = Atlas.KeySchedule.ClientFlightTransport
@@ -109,7 +108,6 @@ let public_stopped
          else client_tail == [] /\ client_last == DS.DriverWorkflowStepFailed /\ client_status == DS.DriverWorkflowStepFailed)))
   =
   let remaining : pos = client_fuel-1 in
-  let suffix_fuel : nat = client_fuel-2 in
   let server_remaining : pos = server_fuel-1 in
   assert (server_draws == HT.draws (server_start::probe::receive::server_tail));
   assert_norm (SZ.v DS.driver_network_out_capacity == 20000);
@@ -154,15 +152,7 @@ let public_stopped
   assert (HT.sent B.empty (server_start::probe::receive::server_tail) == B.empty);
   Frames.client_read_frame B.empty client_start (client_started::send::client_tail);
   Frames.client_read_frame B.empty client_started (send::client_tail);
-  Frames.client_read_frame B.empty send client_tail;
-  assert (History.bytes_exact_prefix (CH.received B.empty client_tail) B.empty);
-  (if CH.write_complete send.action then
-     match client_tail with
-     | drained::rest ->
-       Frames.client_read_frame B.empty drained rest;
-       Wait.empty_stream send.after client_after send.history final_history B.empty rest suffix_fuel client_last
-     | [] -> false_elim ()
-   else assert (client_tail == []));
+  Hello.unanswered 20000 send.before client_after send.history final_history send client_tail B.empty remaining client_last;
   draws,start
 
 let public_no_hello
@@ -198,3 +188,62 @@ let public_no_hello
   =
   Client.public_no_hello client_config client_after history final_history client_steps client_fuel client_status client_last;
   Server.public_empty server_config identity secret server_after server_steps server_draws server_fuel server_status server_last
+
+let public_early_server
+  (client_config:CS.connection_config{client_config.config_role == CS.ClientEndpoint})
+  (server_config:CS.connection_config{server_config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes)
+  (client_start client_started send:CH.step) (client_tail:list CH.step)
+  (client_after:CS.connection_state) (history final_history:RT.trace)
+  (client_fuel:nat{2 <= client_fuel}) (client_status client_last:DS.driver_workflow_status)
+  (server_after:CS.connection_state) (server_steps:list HT.step) (server_draws:RT.trace)
+  (server_fuel:nat) (server_status:Accept.accept_status) (server_last:option Workflow.handshake_status)
+  : Ghost RT.trace
+      (requires
+        CH.follows (CS.initial client_config) client_after history final_history
+          (client_start::client_started::send::client_tail) /\
+        CH.reads_from B.empty (client_start::client_started::send::client_tail) /\
+        Connect.completion (CS.initial client_config) client_after history final_history
+          client_fuel client_status (Some client_last) (client_start::client_started::send::client_tail) /\
+        (match client_start.action, send.action with
+         | CH.Local first _ _, CH.Local hello _ _ ->
+           first.ready_local_resp.status == CT.StepOk /\ hello.ready_local_resp.status == CT.StepOk
+         | _, _ -> False) /\
+        Accept.execution (CS.initial server_config) server_after identity secret
+          server_fuel server_status server_last server_steps server_draws /\
+        (server_last == None \/ server_fuel <= 1) /\
+        History.bytes_exact_prefix (CH.received B.empty (client_start::client_started::send::client_tail))
+          (HT.sent B.empty server_steps))
+      (ensures (fun draws ->
+        Startup.selected (CS.initial client_config) send.before draws /\
+        send.history == L.append history draws /\ final_history == send.history /\ client_after == send.after /\
+        (if CH.write_complete send.action then
+           client_last == DS.DriverWorkflowExhausted /\ client_status == DS.DriverWorkflowExhausted
+         else client_tail == [] /\ client_last == DS.DriverWorkflowStepFailed /\ client_status == DS.DriverWorkflowStepFailed) /\
+        server_draws == [] /\ HT.sent B.empty server_steps == B.empty /\ HT.received B.empty server_steps == B.empty /\
+        (match server_last with
+         | None -> server_steps == [] /\ server_after == CS.initial server_config /\
+             (server_status == Accept.BufferedAcceptListenFailed \/ server_status == Accept.BufferedAcceptTransportFailed)
+         | Some inner -> inner == Workflow.HandshakeExhausted /\ server_status == Accept.BufferedAcceptExhausted /\
+             (if server_fuel = 0 then server_steps == [] /\ server_after == CS.initial server_config
+              else server_after == CM.started_server_state (CS.initial server_config)))))
+  =
+  let remaining : pos = client_fuel-1 in
+  Server.public_early server_config identity secret server_after server_steps server_draws server_fuel server_status server_last;
+  assert_norm (SZ.v DS.driver_network_out_capacity == 20000);
+  Frames.client_capacity 20000 client_start (client_started::send::client_tail);
+  Frames.client_capacity 20000 client_started (send::client_tail);
+  Client.public_initial client_config client_after history final_history
+    (client_start::client_started::send::client_tail) client_fuel client_status (Some client_last);
+  let draws = ID.indefinite_description_ghost RT.trace
+    (Startup.outcome (CS.initial client_config) client_after history final_history
+      client_start (client_started::send::client_tail) client_fuel client_last) in
+  assert (Startup.selected (CS.initial client_config) send.before draws);
+  Client.initial client_config;
+  Client.selected_pending (CS.initial client_config) send.before draws 20000;
+  Startup.selected_frame (CS.initial client_config) send.before draws;
+  assert (send.before.cs_wire_log.raw_received == B.empty);
+  Frames.client_read_frame B.empty client_start (client_started::send::client_tail);
+  Frames.client_read_frame B.empty client_started (send::client_tail);
+  Hello.unanswered 20000 send.before client_after send.history final_history send client_tail B.empty remaining client_last;
+  draws
