@@ -443,13 +443,6 @@ fn chains_from_leaf
 
 (** {2 Validation} *)
 
-let accepted (hostname:B.bytes) (t:nat) (anchors:B.bytes) (chain:list B.bytes) : prop =
-  Cons? chain /\
-  XS.validate_chain hostname ({ XS.seconds_since_epoch = t }) ({ XS.anchors = anchors }) chain ==
-  Some ({ XS.validated_hostname = hostname;
-          XS.leaf_public_key = L.hd chain;
-          XS.permitted_signature_schemes = [] })
-
 let validate_chain_intro (hostname:B.bytes) (t:nat) (a:B.bytes) (chain:list B.bytes)
   (d:B.bytes) (l:SZ.t)
   : Lemma (requires Cons? chain /\ X.anchors_wf a 0 /\ cb d l == L.hd chain /\
