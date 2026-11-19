@@ -179,6 +179,37 @@ let honest_actual fuel input_limit transcript_limit alg hostname anchors time ca
       write write_index initial (derived before) client server next after middle history final_history tail last
   | _ -> false_elim ()
 
+let honest_stream_actual flight fuel alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before client server origin x start hello own peer shared
+  after history final_history steps last =
+  Derive.extract origin after history final_history steps fuel last;
+  E.bytes_inverse origin.CS.cs_wire_log.raw_sent;
+  if fuel = 0 then ()
+  else match steps with
+  | first::rest ->
+    let value = Derive.honest x first start hello own peer in
+    assert (value == shared);
+    let drained, tail = match rest with | [] -> false_elim () | drained::tail -> drained,tail in
+    derived_actual origin shared before;
+    let next = CM.derived_shared_secret_state origin shared in
+    assert (L.append [first;drained] tail == first::drained::tail)
+      by (FStar.Tactics.trefl ());
+    assert (Prefix.local_only [first;drained])
+      by (FStar.Tactics.norm [delta_only [`%Prefix.local_only]; iota; zeta]; FStar.Tactics.smt ());
+    Prefix.reads_unchanged (E.to_bytes before.Run.received) [first;drained];
+    HT.reads_append (E.to_bytes before.received) [first;drained] tail;
+    HT.single first;
+    HT.single drained;
+    HT.append origin next next history history history [first] [drained];
+    HT.sent_complete origin next history history [first;drained];
+    HT.sent_append origin.cs_wire_log.raw_sent [first;drained] tail;
+    Prefix.split_pair 2 first drained tail;
+    pending_stream_actual flight (fuel-1) alg hostname anchors time capacity certificate
+      key_limit signature_input_limit signature_limit signature more read decoders finished build output
+      write write_index initial (derived before) client server next after history final_history tail last
+  | _ -> false_elim ()
+
 let hello_actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
   key_limit signature_input_limit signature_limit signature more read decoders finished build output
   write write_index initial before packet fragment seen suites client server origin x start hello own peer shared
@@ -207,5 +238,41 @@ let hello_actual fuel input_limit transcript_limit alg hostname anchors time cap
         key_limit signature_input_limit signature_limit signature more read decoders finished build output
         write write_index initial reception.next client server network.after x start hello own peer shared
         after middle history final_history rest last
+    )
+  | _ -> false_elim ()
+
+let hello_stream_actual flight fuel alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before packet fragment seen suites client server origin x start hello own peer shared
+  after history final_history steps last =
+  let tail = Stream.wire_prefix flight alg server 4 in
+  HelloPrefix.extract hello origin after history final_history (E.to_bytes before.Run.received)
+    steps fuel last tail;
+  E.bytes_inverse origin.CS.cs_wire_log.raw_sent;
+  if fuel = 0 then ()
+  else match steps with
+  | first::network::rest ->
+    Hello.head fuel more read packet fragment hello seen suites before origin after
+      history final_history first network rest last tail;
+    let reception = Hello.run fuel more read packet fragment seen suites before in
+    assert (L.append [first;network] rest == first::network::rest)
+      by (FStar.Tactics.trefl ());
+    assert (HT.sent origin.cs_wire_log.raw_sent [first;network] == origin.cs_wire_log.raw_sent)
+      by (FStar.Tactics.norm [delta_only [`%HT.sent]; iota; zeta]; FStar.Tactics.smt ());
+    HT.sent_append origin.cs_wire_log.raw_sent [first;network] rest;
+    HT.reads_single (E.to_bytes before.received) network;
+    if reception.outcome = Run.Proceed then (
+      HelloNative.derivation_entry hello origin network.after (HelloWire.packet hello);
+      Seq.lemma_eq_intro (B.append origin.cs_wire_log.raw_sent B.empty) origin.cs_wire_log.raw_sent;
+      Seq.lemma_eq_elim (B.append origin.cs_wire_log.raw_sent B.empty) origin.cs_wire_log.raw_sent;
+      Seq.append_assoc origin.cs_wire_log.raw_received (HelloWire.packet hello) tail;
+      let wire_initial = B.append origin.cs_wire_log.raw_received (HelloWire.packet hello) in
+      Stream.journal_causal flight alg server wire_initial (E.to_bytes before.received) steps;
+      Stream.causal_suffix flight alg server wire_initial 8 steps;
+      Prefix.split_pair 3 first network rest;
+      honest_stream_actual flight (fuel-1) alg hostname anchors time capacity certificate
+        key_limit signature_input_limit signature_limit signature more read decoders finished build output
+        write write_index initial reception.next client server network.after x start hello own peer shared
+        after history final_history rest last
     )
   | _ -> false_elim ()

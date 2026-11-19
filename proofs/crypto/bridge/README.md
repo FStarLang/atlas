@@ -2570,6 +2570,13 @@ either installation. It derives the initial receiving stream state from the
 honest hello transcript and preserves authentication provenance through the
 installation steps, rather than requiring a receiving-prefix witness or
 per-step numeric/signature scopes from its caller.
+`honest_stream_actual` propagates this result through X25519 derivation.
+`hello_stream_actual` starts before ServerHello reception and derives all
+protected-flight read-causality obligations from a single physical-input
+prefix of the honest ServerHello and protected flight. It preserves rejection,
+exhaustion and incomplete physical input; it does not assume that the full
+flight arrived. `ClientFlightStream.journal_causal` and `causal_suffix` justify
+the per-step and sliced-journal obligations from that physical prefix.
 `ClientReceiveJournal.scope_networks` now derives whole-message checks on the
 receiving prefix from decoder scope and the native prefix receipt. The frame
 and completion proofs need only that prefix, so all `ClientHandshakeReplay`

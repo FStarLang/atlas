@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ClientFlightStream
 
+module L = FStar.List.Tot
+
 module B = TLS13.Bytes
 module C = TLS13.Crypto.Spec
 module CS = TLS13.Spec.StateMachine
@@ -298,6 +300,38 @@ let rec causal_reads (flight:Flight.server_flight) (alg:C.aead_alg) (traffic:C.s
   | step::rest ->
     (F.receiving_control step.before ==> causal_step flight alg traffic initial step) /\
     causal_reads flight alg traffic initial rest
+
+let rec journal_causal (flight:Flight.server_flight) (alg:C.aead_alg) (traffic:C.secret)
+  (initial physical:B.bytes) (steps:list HT.step)
+  : Lemma
+      (requires HT.reads_from physical steps /\
+        History.bytes_exact_prefix (HT.received physical steps)
+          (B.append initial (wire_prefix flight alg traffic 4)))
+      (ensures causal_reads flight alg traffic initial steps)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | first::rest ->
+    let next = HT.step_received physical first.action in
+    Transport.journal_extends next rest;
+    Transport.prefix_transitive next (HT.received next rest)
+      (B.append initial (wire_prefix flight alg traffic 4));
+    (match first.action with | HT.Network _ _ _ _ _ -> () | _ -> ());
+    journal_causal flight alg traffic initial next rest
+
+let rec causal_suffix (flight:Flight.server_flight) (alg:C.aead_alg) (traffic:C.secret)
+  (initial:B.bytes) (count:nat) (steps:list HT.step)
+  : Lemma
+      (requires causal_reads flight alg traffic initial steps)
+      (ensures causal_reads flight alg traffic initial (snd (L.splitAt count steps)))
+      (decreases count)
+  =
+  if count = 0 then (
+    assert (L.splitAt 0 steps == ([],steps)) by (FStar.Tactics.trefl ())
+  ) else match steps with
+  | [] -> ()
+  | _::rest -> causal_suffix flight alg traffic initial (count-1) rest
 
 let receiving_state (flight:Flight.server_flight) (alg:C.aead_alg) (traffic:C.secret)
   (initial:B.bytes) (st:CS.connection_state) : GTot prop =

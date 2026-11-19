@@ -435,6 +435,64 @@ val honest_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
         E.to_bytes result.receiving.final_state.received == HT.received (E.to_bytes before.received) steps /\
         final_history == history))
 
+val honest_stream_actual (flight:BufferedFlight.server_flight) (fuel:nat) (alg:C.aead_alg)
+  (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
+  (certificate:Certificate.verifier{
+    Certificate.realizes Certificate.wire_bound Certificate.wire_bound
+      hostname anchors time capacity certificate})
+  (key_limit signature_input_limit signature_limit:nat)
+  (signature:Signature.verifier{Signature.realizes key_limit signature_input_limit signature_limit signature})
+  (more:Read.classifier{Read.realizes more}) (read:Read.reader)
+  (decoders:Receive.decoder_family{Receive.realizes_family ReceiveBounds.input_limit alg decoders})
+  (finished:Finished.builder{Finished.realizes ReceiveBounds.transcript_limit finished})
+  (build:Auth.builder{Auth.realizes ReceiveBounds.transcript_limit build})
+  (output:Output.builder{Output.realizes ReceiveBounds.transcript_limit alg 0 output})
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (client server:C.secret) (origin:CS.connection_state{Derive.pending origin})
+  (x:DH.functions{DH.realizes x}) (start:CS.handshake_start) (hello:SH.serverHello)
+  (own peer:C.x25519_private) (shared:C.secret)
+  (after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Round.matches before origin /\ Auth.certificate_consistent before.authentication /\
+        initial == E.from_bytes origin.cs_wire_log.raw_sent /\
+        origin.cs_model.model_handshake.hs_start == Some start /\
+        origin.cs_model.model_handshake.hs_server_hello == Some hello /\
+        origin.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        start.start_client_key_share_private == Some own /\
+        CS.server_hello_kex hello == Some (| C.KexX25519, x.public peer |) /\
+        x.shared own (x.public peer) == Some shared /\
+        origin.cs_model.model_handshake.hs_client_finished == None /\
+        origin.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        CS.protected_handshake_buffer_empty origin.cs_model /\
+        CS.negotiated_aead_alg origin.cs_model.model_handshake == alg /\
+        origin.cs_model.model_config.config_server_name == hostname /\
+        origin.cs_model.model_config.config_trust_store.X.anchors == anchors /\
+        origin.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
+        origin.cs_model.model_handshake.hs_transcript == flight.hello /\
+        FlightAuthentication.matches flight origin /\
+        B.length flight.certificate_chain <= key_limit /\ 130 <= signature_input_limit /\ 72 <= signature_limit /\
+        C.credential_signature_scheme flight.certificate_chain == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        HT.reads_from (E.to_bytes before.received) steps /\
+        HT.follows origin after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        (let next = CM.derived_shared_secret_state origin shared in
+         (Prefix.handshake_install next CS.TrafficRead).install_material.traffic_secret == server /\
+         (Prefix.handshake_install next CS.TrafficWrite).install_material.traffic_secret == client /\
+         (3 <= fuel ==>
+           (let rest = snd (L.splitAt 6 steps) in
+            Stream.causal_reads flight alg server origin.cs_wire_log.raw_received rest /\
+            Journal.policy read before.read_index before.received rest /\
+            Flight.network_room rest /\ HT.certificate_checks capacity rest /\
+            Output.completion_policy write write_index (snd (Flight.receiving_split rest))))))
+      (ensures (
+        let result = from_honest_hello fuel hostname certificate signature more read decoders finished build output
+          write write_index initial before (E.encode client) (E.encode server) in
+        result.output.status == last /\
+        E.to_bytes result.output.sent == HT.sent origin.cs_wire_log.raw_sent steps /\
+        E.to_bytes result.receiving.final_state.received == HT.received (E.to_bytes before.received) steps /\
+        final_history == history))
+
 val hello_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
   (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
   (certificate:Certificate.verifier{
@@ -500,6 +558,80 @@ val hello_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
              (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
                B.length middle.cs_model.model_handshake.hs_transcript <= transcript_limit /\
                B.length middle.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len) /\
+             Output.completion_policy write write_index (snd (Flight.receiving_split rest))))))
+      (ensures (
+        let result = receive_hello fuel hostname certificate signature more read decoders finished build output
+          write write_index initial before packet fragment seen suites (E.encode client) (E.encode server) in
+        result.output.status == last /\
+        E.to_bytes result.output.sent == HT.sent origin.cs_wire_log.raw_sent steps /\
+        E.to_bytes result.receiving.final_state.received == HT.received (E.to_bytes before.received) steps /\
+        final_history == history))
+
+val hello_stream_actual (flight:BufferedFlight.server_flight) (fuel:nat) (alg:C.aead_alg)
+  (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
+  (certificate:Certificate.verifier{
+    Certificate.realizes Certificate.wire_bound Certificate.wire_bound
+      hostname anchors time capacity certificate})
+  (key_limit signature_input_limit signature_limit:nat)
+  (signature:Signature.verifier{Signature.realizes key_limit signature_input_limit signature_limit signature})
+  (more:Read.classifier{Read.realizes more}) (read:Read.reader)
+  (decoders:Receive.decoder_family{Receive.realizes_family ReceiveBounds.input_limit alg decoders})
+  (finished:Finished.builder{Finished.realizes ReceiveBounds.transcript_limit finished})
+  (build:Auth.builder{Auth.realizes ReceiveBounds.transcript_limit build})
+  (output:Output.builder{Output.realizes ReceiveBounds.transcript_limit alg 0 output})
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (packet fragment:TLS.Types.bytes) (seen:bool) (suites:option (list TLS13.Types.cipher_suite))
+  (client server:C.secret) (origin:CS.connection_state{HelloPrefix.pending origin})
+  (x:DH.functions{DH.realizes x}) (start:CS.handshake_start)
+  (hello:SH.serverHello{HelloWire.profile hello}) (own peer:C.x25519_private) (shared:C.secret)
+  (after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Round.matches before origin /\ Auth.certificate_consistent before.authentication /\
+        initial == E.from_bytes origin.cs_wire_log.raw_sent /\
+        packet == E.from_bytes (HelloWire.packet hello) /\
+        fragment == E.from_bytes (W.serialize_handshake (M.ServerHello hello)) /\
+        seen == Some? origin.cs_model.model_handshake.hs_server_hello /\
+        suites == Some start.start_cipher_suites /\
+        origin.cs_model.model_handshake.hs_start == Some start /\
+        origin.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        start.start_client_key_share_private == Some own /\
+        CS.server_hello_kex hello == Some (| C.KexX25519, x.public peer |) /\
+        x.shared own (x.public peer) == Some shared /\
+        origin.cs_model.model_handshake.hs_client_finished == None /\
+        origin.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        origin.cs_model.model_config.config_server_name == hostname /\
+        origin.cs_model.model_config.config_trust_store.X.anchors == anchors /\
+        origin.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
+        B.append origin.cs_model.model_handshake.hs_transcript
+          (W.serialize_handshake (M.ServerHello hello)) == flight.hello /\
+        FlightAuthentication.matches flight origin /\
+        B.length flight.certificate_chain <= key_limit /\ 130 <= signature_input_limit /\ 72 <= signature_limit /\
+        C.credential_signature_scheme flight.certificate_chain == TLS13.Types.Ecdsa_secp256r1_sha256 /\
+        HT.reads_from (E.to_bytes before.received) steps /\
+        HT.follows origin after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        History.bytes_exact_prefix (HT.received (E.to_bytes before.received) steps)
+          (B.append origin.cs_wire_log.raw_received
+            (B.append (HelloWire.packet hello) (Stream.wire_prefix flight alg server 4))) /\
+        (match steps with
+         | _::network::_ ->
+           (match network.action with
+            | HT.Network _ _ _ _ execution ->
+              Read.policy read before.read_index before.received before.pending
+                (Ghost.reveal execution.completed_drive_read_chunks)
+            | _ -> True)
+         | _ -> True) /\
+        (let accepted = CM.received_server_hello_state origin hello (HelloWire.packet hello) in
+         let next = CM.derived_shared_secret_state accepted shared in
+         CS.negotiated_aead_alg accepted.cs_model.model_handshake == alg /\
+         (Prefix.handshake_install next CS.TrafficRead).install_material.traffic_secret == server /\
+         (Prefix.handshake_install next CS.TrafficWrite).install_material.traffic_secret == client /\
+         (let reception = Hello.run fuel more read packet fragment seen suites before in
+          4 <= fuel /\ reception.outcome == Run.Proceed ==>
+            (let rest = snd (L.splitAt 8 steps) in
+             Journal.policy read reception.next.read_index reception.next.received rest /\
+             Flight.network_room rest /\ HT.certificate_checks capacity rest /\
              Output.completion_policy write write_index (snd (Flight.receiving_split rest))))))
       (ensures (
         let result = receive_hello fuel hostname certificate signature more read decoders finished build output
