@@ -2566,6 +2566,13 @@ The profile concerns the leaf key and CertificateVerify, not issuer algorithms.
 receiving prefix from decoder scope and the native prefix receipt. The frame
 and completion proofs need only that prefix, so all `ClientHandshakeReplay`
 correspondence theorems have dropped the redundant whole-journal premise.
+`ClientHelloSendReplay` derives the public startup/ClientHello prefix from the
+native initial workflow. It retains all startup entropy calls, fuel exhaustion,
+invalid public metadata and partial physical ClientHello writes. A complete
+write yields the exact remaining fuel, fresh public receiving entry and native
+continuation after the silent drain; removing startup preserves both physical
+byte logs. Its current interface takes a matching serialized ClientHello and
+a local write policy, rather than assuming a whole-execution correspondence.
 Certificate-check capacity and transport policies remain premises; this does
 not construct the actual endpoint entropy tree or discharge the final paired
 endpoint distribution theorem.

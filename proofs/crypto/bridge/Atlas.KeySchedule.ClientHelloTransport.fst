@@ -57,7 +57,7 @@ let receive (serialize:Serialize.client_serializer) (scheme:TLS13.Types.signatur
   Selection.receive scheme (fun client key ->
     client_fuel >= 2 && server_entered && server_fuel >= 3 && (run serialize client key net).accepted)
 
-private let prefix_written (wire network:B.bytes) (requested written:SZ.t)
+let prefix_written (wire network:B.bytes) (requested written:SZ.t)
   : Lemma
       (requires SZ.v written <= SZ.v requested /\ SZ.v requested <= B.length network /\
         CPI.output_prefix network requested == wire)
