@@ -59,7 +59,7 @@ let rec prefix_frames (alg:C.aead_alg) (traffic:C.secret) (steps:list HT.step) :
 val prefix (alg:C.aead_alg) (traffic:C.secret) (before after middle:CS.connection_state)
   (history final_history:RT.trace) (steps:list HT.step)
   : Lemma
-      (requires frame alg traffic before /\ Flight.whole_networks steps /\
+      (requires frame alg traffic before /\ Flight.whole_networks (fst (Finished.receiving_split steps)) /\
         HT.follows before after history final_history steps /\
         Finished.receiving_prefix_receipt before after history final_history steps middle)
       (ensures frame alg traffic middle /\ prefix_frames alg traffic steps /\

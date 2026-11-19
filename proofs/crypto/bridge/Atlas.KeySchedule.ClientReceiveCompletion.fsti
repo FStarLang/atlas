@@ -38,7 +38,7 @@ val actual (limit:nat) (alg:C.aead_alg) (sequence:nat)
         before.cs_model.model_config.config_role == CS.ClientEndpoint /\
         before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
         Output.writing before alg sequence client_traffic /\
-        BufferedFlight.whole_networks steps /\ Flight.network_room steps /\
+        BufferedFlight.whole_networks (fst (Flight.receiving_split steps)) /\ Flight.network_room steps /\
         HT.follows before after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last /\
         Flight.receiving_prefix_receipt before after history final_history steps middle /\

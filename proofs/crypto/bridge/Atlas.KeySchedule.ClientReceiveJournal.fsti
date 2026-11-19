@@ -22,6 +22,7 @@ module Certificate = Atlas.KeySchedule.ClientCertificate
 module Signature = Atlas.KeySchedule.ClientSignature
 module Finished = Atlas.KeySchedule.Finished
 module Flight = Atlas.KeySchedule.ClientFinished
+module BufferedFlight = Atlas.KeySchedule.ClientFlight
 module Read = Atlas.KeySchedule.ReadReplay
 
 let rec scope (input_limit transcript_limit key_limit signature_input_limit signature_limit:nat)
@@ -58,6 +59,14 @@ let rec policy (read:Read.reader) (index:nat) (received:TLS.Types.bytes)
             (Ghost.reveal execution.completed_drive_read_chunks))) rest
       | _ -> policy read index received rest
     else True
+
+val scope_networks (input_limit transcript_limit key_limit signature_input_limit signature_limit:nat)
+  (steps:list HT.step)
+  : Lemma
+      (requires scope input_limit transcript_limit key_limit signature_input_limit signature_limit steps /\
+        Flight.receiving (fst (Flight.receiving_split steps)))
+      (ensures BufferedFlight.whole_networks (fst (Flight.receiving_split steps)))
+      (decreases steps)
 
 let stopped (middle:CS.connection_state) (last:DS.driver_workflow_status) : Run.stop =
   if middle.cs_model.model_control = CS.ControlHandshaking CS.HsServerFinishedVerified

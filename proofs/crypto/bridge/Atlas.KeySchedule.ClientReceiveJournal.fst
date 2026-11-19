@@ -17,6 +17,20 @@ module Head = Atlas.KeySchedule.ClientReceiveWorkflow
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
+let rec scope_networks input_limit transcript_limit key_limit signature_input_limit signature_limit steps =
+  match steps with
+  | [] -> ()
+  | first::rest ->
+    if Flight.receiving_control first.HT.before then (
+      scope_networks input_limit transcript_limit key_limit signature_input_limit signature_limit rest;
+      match first.action with
+      | HT.Network _ _ _ _ execution ->
+        (match execution.completed_drive_outcome with
+         | BS.DriveYield _ _ _ _ | BS.DriveReject _ _ _ | BS.DriveExhausted -> ()
+         | _ -> false_elim ())
+      | _ -> ()
+    )
+
 private let peel (alg:C.aead_alg) (traffic:C.secret) (first:HT.step) (rest:list HT.step)
   (after middle:CS.connection_state) (final_history:RT.trace)
   : Lemma

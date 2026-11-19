@@ -2562,9 +2562,13 @@ signed-input and 72-byte signature bounds. Certificate rejection and signature
 failure are not assumed away. `stream_actual` now composes this provenance
 proof instead of requiring a signature-scope premise for every local step.
 The profile concerns the leaf key and CertificateVerify, not issuer algorithms.
-Certificate-check capacity, whole-network checks and transport policies remain
-premises; this does not construct the actual endpoint entropy tree or discharge
-the final paired endpoint distribution theorem.
+`ClientReceiveJournal.scope_networks` now derives whole-message checks on the
+receiving prefix from decoder scope and the native prefix receipt. The frame
+and completion proofs need only that prefix, so all `ClientHandshakeReplay`
+correspondence theorems have dropped the redundant whole-journal premise.
+Certificate-check capacity and transport policies remain premises; this does
+not construct the actual endpoint entropy tree or discharge the final paired
+endpoint distribution theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

@@ -212,7 +212,7 @@ val actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
         st0.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
         Journal.scope input_limit transcript_limit key_limit signature_input_limit signature_limit steps /\
         Journal.policy read before.read_index before.received steps /\
-        BufferedFlight.whole_networks steps /\ Flight.network_room steps /\
+        Flight.network_room steps /\
         HT.certificate_checks capacity steps /\ HT.reads_from (E.to_bytes before.received) steps /\
         HT.follows st0 after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last /\
@@ -262,7 +262,7 @@ val stream_actual (flight:BufferedFlight.server_flight) (wire_initial:B.bytes)
         B.length flight.certificate_chain <= key_limit /\ 130 <= signature_input_limit /\ 72 <= signature_limit /\
         C.credential_signature_scheme flight.certificate_chain == TLS13.Types.Ecdsa_secp256r1_sha256 /\
         Journal.policy read before.read_index before.received steps /\
-        BufferedFlight.whole_networks steps /\ Flight.network_room steps /\
+        Flight.network_room steps /\
         HT.certificate_checks capacity steps /\ HT.reads_from (E.to_bytes before.received) steps /\
         HT.follows st0 after history final_history steps /\
         Workflow.replay_status fuel after steps == Some last /\
@@ -312,7 +312,7 @@ val pending_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg
           (let rest = snd (L.splitAt 4 steps) in
            Journal.scope input_limit transcript_limit key_limit signature_input_limit signature_limit rest /\
            Journal.policy read before.read_index before.received rest /\
-           BufferedFlight.whole_networks rest /\ Flight.network_room rest /\
+           Flight.network_room rest /\
            HT.certificate_checks capacity rest /\
            Flight.receiving_prefix_receipt (Prefix.state origin 2) after history final_history rest middle /\
            (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
@@ -371,7 +371,7 @@ val honest_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
            (let rest = snd (L.splitAt 6 steps) in
             Journal.scope input_limit transcript_limit key_limit signature_input_limit signature_limit rest /\
             Journal.policy read before.read_index before.received rest /\
-            BufferedFlight.whole_networks rest /\ Flight.network_room rest /\
+            Flight.network_room rest /\
             HT.certificate_checks capacity rest /\
             Flight.receiving_prefix_receipt (Prefix.state next 2) after history final_history rest middle /\
             (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
@@ -445,7 +445,7 @@ val hello_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
             (let rest = snd (L.splitAt 8 steps) in
              Journal.scope input_limit transcript_limit key_limit signature_input_limit signature_limit rest /\
              Journal.policy read reception.next.read_index reception.next.received rest /\
-             BufferedFlight.whole_networks rest /\ Flight.network_room rest /\
+             Flight.network_room rest /\
              HT.certificate_checks capacity rest /\
              Flight.receiving_prefix_receipt (Prefix.state next 2) after history final_history rest middle /\
              (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
