@@ -26,6 +26,7 @@ module Signature = Atlas.KeySchedule.ClientSignature
 module Input = Atlas.KeySchedule.ClientInput
 module Seq = FStar.Seq
 module ID = FStar.IndefiniteDescription
+module ReceiveBounds = Atlas.KeySchedule.ClientReceiveBounds
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -148,3 +149,17 @@ let rec journal flight alg traffic initial before after history final_history st
       journal flight alg traffic initial first.after after history final_history rest
         key_limit input_limit signature_limit
     )
+
+let completion flight alg traffic initial before after history final_history steps fuel last
+  key_limit input_limit signature_limit =
+  journal flight alg traffic initial before after history final_history steps key_limit input_limit signature_limit;
+  ReceiveBounds.journal flight alg traffic initial before after history final_history steps
+    key_limit input_limit signature_limit;
+  Stream.receive_workflow flight alg traffic initial before after history final_history steps fuel last;
+  let middle = ID.indefinite_description_ghost CS.connection_state
+    (fun middle ->
+      Flight.completion_receipt flight before after history final_history steps fuel last middle /\
+      Stream.read_alignment alg traffic middle /\ Stream.wire_alignment flight alg traffic initial middle) in
+  if middle.cs_model.model_control = CS.ControlHandshaking CS.HsServerFinishedVerified then
+    Flight.finished_room flight middle;
+  middle

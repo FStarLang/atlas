@@ -66,3 +66,24 @@ val journal (flight:Flight.server_flight) (alg:C.aead_alg) (traffic:C.secret) (i
         Stream.causal_reads flight alg traffic initial steps /\ HT.follows before after history final_history steps)
       (ensures ReceiveBounds.signatures key_limit input_limit signature_limit steps)
       (decreases steps)
+
+val completion (flight:Flight.server_flight) (alg:C.aead_alg) (traffic:C.secret) (initial:B.bytes)
+  (before after:CS.connection_state) (history final_history:RT.trace) (steps:list HT.step)
+  (fuel:nat) (last:TLS13.Impl.Client.Driver.State.driver_workflow_status)
+  (key_limit input_limit signature_limit:nat)
+  : Ghost CS.connection_state
+      (requires Stream.receiving_state flight alg traffic initial before /\ matches flight before /\
+        Finished.receiving_control before /\ before.cs_model.model_config.config_role == CS.ClientEndpoint /\
+        before.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        Finished.network_room steps /\
+        B.length flight.certificate_chain <= key_limit /\ 130 <= input_limit /\ 72 <= signature_limit /\
+        C.credential_signature_scheme flight.certificate_chain == T.Ecdsa_secp256r1_sha256 /\
+        Stream.causal_reads flight alg traffic initial steps /\ HT.follows before after history final_history steps /\
+        TLS13.Impl.Client.HandshakeTrace.Workflow.replay_status fuel after steps == Some last)
+      (ensures (fun middle ->
+        Atlas.KeySchedule.ClientReceiveJournal.scope ReceiveBounds.input_limit ReceiveBounds.transcript_limit
+          key_limit input_limit signature_limit steps /\
+        Finished.receiving_prefix_receipt before after history final_history steps middle /\
+        (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
+          B.length middle.cs_model.model_handshake.hs_transcript <= ReceiveBounds.transcript_limit /\
+          B.length middle.cs_model.model_handshake.hs_transcript + 36 <= TLS13.Impl.ConnectionState.Bounds.max_transcript_len)))

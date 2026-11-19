@@ -2562,6 +2562,14 @@ signed-input and 72-byte signature bounds. Certificate rejection and signature
 failure are not assumed away. `stream_actual` now composes this provenance
 proof instead of requiring a signature-scope premise for every local step.
 The profile concerns the leaf key and CertificateVerify, not issuer algorithms.
+`ClientFlightAuthentication.completion` packages the derived scope, native
+receiving-prefix witness and Finished transcript room. The
+`ClientHandshakeReplay.pending_stream_actual` entry now composes these facts
+through both handshake-key installations, including fuel exhaustion before
+either installation. It derives the initial receiving stream state from the
+honest hello transcript and preserves authentication provenance through the
+installation steps, rather than requiring a receiving-prefix witness or
+per-step numeric/signature scopes from its caller.
 `ClientReceiveJournal.scope_networks` now derives whole-message checks on the
 receiving prefix from decoder scope and the native prefix receipt. The frame
 and completion proofs need only that prefix, so all `ClientHandshakeReplay`

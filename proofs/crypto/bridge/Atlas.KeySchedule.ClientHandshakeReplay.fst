@@ -84,17 +84,8 @@ let actual fuel input_limit transcript_limit alg hostname anchors time capacity 
 let stream_actual flight wire_initial fuel alg hostname anchors time capacity certificate
   key_limit signature_input_limit signature_limit signature more read decoders finished build output
   write write_index initial before client server st0 after history final_history steps last =
-  FlightAuthentication.journal flight alg server wire_initial st0 after history final_history steps
-    key_limit signature_input_limit signature_limit;
-  ReceiveBounds.journal flight alg server wire_initial st0 after history final_history steps
-    key_limit signature_input_limit signature_limit;
-  Stream.receive_workflow flight alg server wire_initial st0 after history final_history steps fuel last;
-  let middle = FStar.IndefiniteDescription.indefinite_description_ghost CS.connection_state
-    (fun middle ->
-      BufferedFlight.completion_receipt flight st0 after history final_history steps fuel last middle /\
-      Stream.read_alignment alg server middle /\ Stream.wire_alignment flight alg server wire_initial middle) in
-  if middle.cs_model.model_control = CS.ControlHandshaking CS.HsServerFinishedVerified then
-    BufferedFlight.finished_room flight middle;
+  let middle = FlightAuthentication.completion flight alg server wire_initial st0 after history final_history steps
+    fuel last key_limit signature_input_limit signature_limit in
   actual fuel ReceiveBounds.input_limit ReceiveBounds.transcript_limit alg hostname anchors time capacity certificate
     key_limit signature_input_limit signature_limit signature more read decoders finished build output
     write write_index initial before client server st0 after middle history final_history steps last
@@ -134,6 +125,28 @@ let pending_actual fuel input_limit transcript_limit alg hostname anchors time c
       write write_index initial entry client server (Prefix.state origin 2) after middle
       history final_history rest last
   )
+
+let pending_stream_actual flight fuel alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before client server origin after history final_history steps last =
+  let middle =
+    if fuel < 2 then after
+    else (
+      Prefix.extract origin fuel last after history final_history steps;
+      assert (Prefix.rounds 0 fuel == 2);
+      complete_cut (Prefix.rounds 0 fuel) steps;
+      let rest = snd (L.splitAt 4 steps) in
+      Stream.installed_state flight origin;
+      Prefix.state_frame origin 2;
+      reveal_opaque (`%Prefix.state) Prefix.state;
+      assert (FlightAuthentication.matches flight (Prefix.state origin 2));
+      FlightAuthentication.completion flight alg server origin.CS.cs_wire_log.raw_received
+        (Prefix.state origin 2) after history final_history rest (fuel-2) last
+        key_limit signature_input_limit signature_limit
+    ) in
+  pending_actual fuel ReceiveBounds.input_limit ReceiveBounds.transcript_limit alg hostname anchors time capacity certificate
+    key_limit signature_input_limit signature_limit signature more read decoders finished build output
+    write write_index initial before client server origin after middle history final_history steps last
 
 let honest_actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
   key_limit signature_input_limit signature_limit signature more read decoders finished build output
