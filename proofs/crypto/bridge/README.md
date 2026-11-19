@@ -2702,6 +2702,16 @@ client startup sample uniquely. The server/peer receipts also expose their
 honest-flight input-prefix proof, and the sampled ServerHello receipt exposes
 the native public view and transcript, for the remaining protected-stage
 composition.
+Its `protected` theorem now completes that stage: native server production
+and honest-peer receipts derive the flight input prefix, public hello
+transcript and both client traffic keys from the recorded startup sample.
+`actual` combines all branches and returns a chronological result executing
+the constructed paired program on exactly the native startup and server
+entropy history. Under `local_policy` for that result, the observation equals
+both physical journals and the client workflow status. That predicate contains
+only callback-realization and per-operation transport contracts, not an
+assumed whole-execution observation or probability equality. Outer connection
+success, application data and server final status remain outside this result.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

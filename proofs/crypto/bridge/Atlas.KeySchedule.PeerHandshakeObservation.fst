@@ -155,6 +155,18 @@ let receipt (control:Handshake.controller) (r:Public.execution)
      E.to_bytes flight.output.sent == HT.sent B.empty r.server_steps
    | _ -> True)
 
+let flight_receipt (identity secret:B.bytes) (r:Public.execution) (result:Handshake.outcome) : GTot prop =
+  match result with
+  | Handshake.ServerFlight start hello _ ->
+    Public.receipt identity secret r (Public.ClientHelloAccepted start.draws) /\
+    (match r.server_steps with
+     | _::_::_::first::_ ->
+       (match first.HT.action with
+        | HT.Flight BH.ServerFlightOk material _ -> hello.draw.value == Some material
+        | _ -> False)
+     | _ -> False)
+  | _ -> True
+
 let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes x})
   (p256:Client.p256_public_function{Client.realizes_p256 p256})
   (identity secret:B.bytes) (r:Public.execution{not KEX.client_offers_hybrid})
@@ -177,6 +189,7 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
         Prepare.prepared p x p256 r serialize packet family write index initial refresh /\
         receipt (controller p x p256 r client_packet serialize packet
           TLS13.Types.Ecdsa_secp256r1_sha256 net family write index) r initial refresh result /\
+        flight_receipt identity secret r result /\
         sent x p256 r.client_config packet write index result == Some (E.from_bytes (HT.sent B.empty r.server_steps))))
   =
   let scheme = TLS13.Types.Ecdsa_secp256r1_sha256 in
@@ -237,6 +250,13 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
                  r.server_draws == hello.draw::flight.draws) in
              let flight = Server.observed chain signer f (r.server_fuel-3) write (index+1) first.after sample in
              let result = Handshake.ServerFlight start hello flight in
+             let selected = PeerStartup.selected identity secret r draws initial.kind in
+             (match r.client_steps with
+              | client_first::_ ->
+                FStar.List.Tot.Properties.append_injective r.history r.history start.draws selected.draws
+              | [] -> false_elim ());
+             assert (flight_receipt identity secret r result)
+               by (FStar.Tactics.norm [delta_only [`%flight_receipt]; iota; zeta]; FStar.Tactics.smt ());
              assert (result == observed control initial.startup refresh sample);
              assert (receipt control r initial refresh result)
                by (FStar.Tactics.norm [delta_only [`%receipt; `%startup_draws; `%Handshake.draws];
