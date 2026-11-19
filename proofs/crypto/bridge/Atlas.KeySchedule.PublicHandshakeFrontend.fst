@@ -20,7 +20,6 @@ module Signing = Atlas.KeySchedule.Signing
 module Write = Atlas.KeySchedule.WriteReplay
 module Check = TLS.Check
 module Hello = Atlas.KeySchedule.Hellos
-module Material = Atlas.KeySchedule.Derivations
 module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
@@ -62,21 +61,6 @@ let compatible parse exchange serialize select signing test =
       Seq.append_empty_r (Hello.raw input left right) in
   FStar.Classical.forall_intro (fun client -> FStar.Classical.forall_intro (one client))
 
-private let observed_key (p:P.primitives) (exchange:X.functions)
-  (selected:Adversary.protected) (client server:C.x25519_private)
-  : Lemma (
-      fst (Run.pair_result p exchange (Adversary.adapter selected) client server) ==
-      selected.observe
-        (Material.no_psk p (DH.shared exchange (DH.encode client) (DH.encode (exchange.public server)))
-          selected.hello []).server_handshake)
-  =
-  assert (fst (Run.pair_result p exchange (Adversary.adapter selected) client server) ==
-      selected.observe
-        (Material.no_psk p (DH.shared exchange (DH.encode client) (DH.encode (exchange.public server)))
-          selected.hello []).server_handshake)
-    by (FStar.Tactics.norm [delta_only [`%Run.pair_result; `%Run.evaluate; `%Run.finished;
-      `%Run.layout_transcript; `%Adversary.adapter; `%Material.no_psk]; iota; zeta]; FStar.Tactics.smt ())
-
 let correspondence p exchange serialize select signing test client server =
   DH.roundtrip (exchange.public client);
   DH.roundtrip (exchange.public server);
@@ -87,4 +71,4 @@ let correspondence p exchange serialize select signing test client server =
       fst (Run.pair_result p exchange (Adversary.adapter (protected serialize signing test view plan)) client server))
       by (FStar.Tactics.norm [delta_only [`%Adversary.public_result; `%Adversary.evaluate; `%driver]; iota; zeta];
         FStar.Tactics.smt ());
-    observed_key p exchange (protected serialize signing test view plan) client server
+    Adversary.protected_result p exchange (protected serialize signing test view plan) client server

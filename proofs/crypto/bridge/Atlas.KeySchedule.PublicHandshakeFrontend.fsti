@@ -31,7 +31,7 @@ let protected (serialize:Serialize.serializer) (signing:option Signing.nonce)
   (test:TLS.Types.bytes -> bool) (view:Atlas.KeySchedule.HelloSampling.public_view)
   (plan:Controller.flight_plan) : Adversary.protected = {
   Adversary.hello=serialize view;
-  Adversary.observe=(fun traffic -> test (Output.output serialize signing (Output.Protected view plan) traffic))
+  Adversary.observe=(fun _ traffic -> test (Output.output serialize signing (Output.Protected view plan) traffic))
 }
 
 let driver (serialize:Serialize.serializer) (select:selection)

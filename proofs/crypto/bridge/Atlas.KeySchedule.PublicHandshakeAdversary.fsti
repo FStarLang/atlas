@@ -18,10 +18,11 @@ module D = SSProve.Distribution
 module E = SSProve.Stopped
 module Q = SSProve.QueryBound
 module Entropy = Atlas.KeySchedule.Entropy
+module Material = Atlas.KeySchedule.Derivations
 
 noeq type protected = {
   hello: TLS.Types.bytes;
-  observe: TLS.Secrets.secret -> bool
+  observe: TLS.Secrets.secret -> TLS.Secrets.secret -> bool
 }
 
 noeq type selection =
@@ -34,7 +35,7 @@ let adapter (selected:protected) : A.driver = {
   A.hello=(fun _ _ -> selected.hello);
   A.flight=(fun _ -> None);
   A.finish=(fun hello _ -> hello);
-  A.failed=(fun _ _ _ _ server -> selected.observe server);
+  A.failed=(fun _ _ _ client server -> selected.observe client server);
   A.observe=(fun _ _ _ _ _ _ _ _ -> false)
 }
 
@@ -70,6 +71,14 @@ let public_result (p:P.primitives) (exchange:X.functions) (d:driver)
 
 let model (p:P.primitives) (exchange:X.functions) (d:driver) : D.dist bool =
   D.map (public_result p exchange d) (Entropy.independent 32 32)
+
+val protected_result (p:P.primitives) (exchange:X.functions)
+  (selected:protected) (client server:C.x25519_private)
+  : Lemma (
+      fst (Run.pair_result p exchange (adapter selected) client server) ==
+        (let keys = Material.no_psk p
+          (DH.shared exchange (DH.encode client) (DH.encode (exchange.public server))) selected.hello [] in
+         selected.observe keys.client_handshake keys.server_handshake))
 
 val bounded (d:driver) : Lemma (Q.bounded (program d) 16)
 

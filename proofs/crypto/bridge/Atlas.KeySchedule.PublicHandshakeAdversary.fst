@@ -21,8 +21,17 @@ module E = SSProve.Stopped
 module Q = SSProve.QueryBound
 module Entropy = Atlas.KeySchedule.Entropy
 module H = TLS.Handles
+module Material = Atlas.KeySchedule.Derivations
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let protected_result p exchange selected client server =
+  assert (fst (Run.pair_result p exchange (adapter selected) client server) ==
+    (let keys = Material.no_psk p
+      (DH.shared exchange (DH.encode client) (DH.encode (exchange.public server))) selected.hello [] in
+     selected.observe keys.client_handshake keys.server_handshake))
+    by (FStar.Tactics.norm [delta_only [`%Run.pair_result; `%Run.evaluate; `%Run.finished;
+      `%Run.layout_transcript; `%adapter; `%Material.no_psk]; iota; zeta]; FStar.Tactics.smt ())
 
 let bounded d =
   let client (x:nat) : Lemma (Q.bounded (server_generation d x) 15) =

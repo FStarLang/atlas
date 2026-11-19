@@ -2146,9 +2146,13 @@ equals the staged physical-server observation across all branches.
 `PublicHandshakeAdversary` generates the two public shares and either returns
 the stopped public observation or invokes the handshake-only branch of the
 checked key-schedule game. It proves a 16-query bound and exact independent-seed
-semantics. The reused adaptive-flight callback observes the server handshake
-key; choosing its handshake-only branch is not an assertion that the physical
-flight's signing operation failed. `PublicHandshakeFrontend` constructs this
+semantics. The reused adaptive-flight callback now accepts both current-game
+handshake keys, client first and server second; `protected_result` identifies
+their real-key interpretation together. The existing server-output frontend
+ignores the client key, preserving its previous observation and bound. This
+supports a joint endpoint observer but does not yet construct its endpoint
+execution distribution. Choosing the handshake-only branch is not an assertion
+that the physical flight's signing operation failed. `PublicHandshakeFrontend` constructs this
 adversary from the public adapter, proves parser compatibility, and identifies
 its real-game bit with the physical-output test. Its closure contains public
 shares and seed-independent auxiliaries, not the selected private seeds.
