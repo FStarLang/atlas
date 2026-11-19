@@ -2681,6 +2681,18 @@ protected stages it derives the common view and transcript. A fallback view
 is used only when no ServerHello was produced. The constructed observer
 satisfies paired-game compatibility, and its real output agrees with the
 sampled full client replay under the local causal-reader contract.
+`PairedHandshakeProgram` constructs a chronological paired entropy program:
+startup, optional server refresh and signing, followed by the public client
+continuation using the same two handshake keys as the server. Its distribution
+equals the paired observation mixture under the per-call RNG law, has mass one,
+and satisfies the paired cryptographic bound. Inconsistent synthetic outcomes
+are represented explicitly by `None`; their probability is proved zero, not
+discarded by conditioning. `EntropyObservation` supplies the generic
+observation map preserving sequentiality, exact entropy traces and expectations.
+The program executes on the canonical handshake receipt's exact draws.
+Identifying both endpoint observations with the native paired journals still
+requires the local transport and honest-flight correspondence; the program
+bound alone is not yet that native endpoint theorem.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after
