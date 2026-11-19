@@ -1,0 +1,83 @@
+module Atlas.KeySchedule.ClientHandshakeReplay
+
+module B = TLS13.Bytes
+module C = TLS13.Crypto.Spec
+module CS = TLS13.Spec.StateMachine
+module HT = TLS13.Impl.Client.HandshakeTrace
+module DS = TLS13.Impl.Client.Driver.State
+module Workflow = TLS13.Impl.Client.HandshakeTrace.Workflow
+module RT = TLS13.Crypto.RandomTrace
+module Bounds = TLS13.Impl.ConnectionState.Bounds
+module X = TLS13.X509.Spec
+module E = Atlas.KeySchedule.Encoding
+module Run = Atlas.KeySchedule.ClientReceiveController
+module Round = Atlas.KeySchedule.ClientReceiveRound
+module Frame = Atlas.KeySchedule.ClientReceiveFrame
+module Journal = Atlas.KeySchedule.ClientReceiveJournal
+module Receive = Atlas.KeySchedule.ClientReceive
+module Auth = Atlas.KeySchedule.ClientAuthenticationInput
+module Certificate = Atlas.KeySchedule.ClientCertificate
+module Signature = Atlas.KeySchedule.ClientSignature
+module Finished = Atlas.KeySchedule.Finished
+module Flight = Atlas.KeySchedule.ClientFinished
+module BufferedFlight = Atlas.KeySchedule.ClientFlight
+module Output = Atlas.KeySchedule.ClientFinishedOutput
+module Completion = Atlas.KeySchedule.ClientReceiveCompletion
+module Read = Atlas.KeySchedule.ReadReplay
+module Write = Atlas.KeySchedule.WriteReplay
+
+type result = { receiving:Run.result; output:Output.result }
+
+let run (fuel:nat) (hostname:B.bytes)
+  (certificate:Certificate.verifier) (signature:Signature.verifier)
+  (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
+  (finished:Finished.builder) (build:Auth.builder) (output:Output.builder)
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (client server:TLS.Secrets.secret) : result =
+  let receiving = Run.run fuel hostname certificate signature more read decoders finished build server before in
+  {receiving; output=Completion.run receiving output write write_index initial client}
+
+val actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
+  (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
+  (certificate:Certificate.verifier{
+    Certificate.realizes Certificate.wire_bound Certificate.wire_bound
+      hostname anchors time capacity certificate})
+  (key_limit signature_input_limit signature_limit:nat)
+  (signature:Signature.verifier{Signature.realizes key_limit signature_input_limit signature_limit signature})
+  (more:Read.classifier{Read.realizes more}) (read:Read.reader)
+  (decoders:Receive.decoder_family{Receive.realizes_family input_limit alg decoders})
+  (finished:Finished.builder{Finished.realizes transcript_limit finished})
+  (build:Auth.builder{Auth.realizes transcript_limit build})
+  (output:Output.builder{Output.realizes transcript_limit alg 0 output})
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (client server:C.secret) (st0 after middle:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Round.matches before st0 /\ Frame.frame alg server st0 /\ Flight.receiving_control st0 /\
+        Output.writing st0 alg 0 client /\ Auth.certificate_consistent before.authentication /\
+        initial == E.from_bytes st0.cs_wire_log.raw_sent /\
+        st0.cs_model.model_config.config_role == CS.ClientEndpoint /\
+        st0.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        st0.cs_model.model_config.config_server_name == hostname /\
+        st0.cs_model.model_config.config_trust_store.X.anchors == anchors /\
+        st0.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
+        Journal.scope input_limit transcript_limit key_limit signature_input_limit signature_limit steps /\
+        Journal.policy read before.read_index before.received steps /\
+        BufferedFlight.whole_networks steps /\ Flight.network_room steps /\
+        HT.certificate_checks capacity steps /\ HT.reads_from (E.to_bytes before.received) steps /\
+        HT.follows st0 after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        Flight.receiving_prefix_receipt st0 after history final_history steps middle /\
+        (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
+          B.length middle.cs_model.model_handshake.hs_transcript <= transcript_limit /\
+          B.length middle.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len) /\
+        Output.completion_policy write write_index (snd (Flight.receiving_split steps)))
+      (ensures (
+        let result = run fuel hostname certificate signature more read decoders finished build output
+          write write_index initial before (E.encode client) (E.encode server) in
+        result.output.status == last /\
+        E.to_bytes result.output.sent == HT.sent st0.cs_wire_log.raw_sent steps /\
+        E.to_bytes result.receiving.final_state.received == HT.received (E.to_bytes before.received) steps /\
+        result.receiving.final_state.read_index == before.read_index + Journal.reads (fst (Flight.receiving_split steps)) /\
+        result.output.attempted == (if result.receiving.stopped = Run.FlightReceived && result.receiving.remaining > 1 then 1 else 0) /\
+        final_history == history))

@@ -2478,6 +2478,13 @@ Per-step authentication/input scopes, completion transcript room, and public
 read/write policies remain explicit. Deriving them for the final paired endpoint
 execution and constructing its joint probabilistic observation remain
 outstanding; this deterministic composition is not yet the final crypto theorem.
+`ClientHandshakeReplay.run` packages receiving and completion as one total
+two-key public computation. Its `actual` theorem invokes the two correspondence
+proofs, rather than assuming their conclusions, and identifies the full native
+journal's status, physical sent/received bytes, read cursor, write-attempt count,
+and unchanged entropy. Its entry point is after handshake-key installation;
+public reconstruction of that entry and derivation of the remaining scoped
+premises are still required for the endpoint theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
