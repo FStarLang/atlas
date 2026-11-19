@@ -16,6 +16,8 @@ module Entropy = Atlas.KeySchedule.Entropy
 module D = SSProve.Distribution
 module L = FStar.List.Tot
 module ID = FStar.IndefiniteDescription
+module Program = Atlas.KeySchedule.EntropyProgram
+module O = SSProve.Oracle
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -270,3 +272,98 @@ let actual (step:CH.step)
     (if local.ready_local_resp.status = CT.StepOk then selected_widths step.before step.after draws);
     observed draws
   | _ -> false_elim ()
+
+private let rec batch_program (#a:Type0) (sizes:list nat) (observe:samples sizes -> Tot a)
+  : Tot (Program.code a) (decreases sizes) =
+  match sizes with
+  | [] -> O.Ret (observe [])
+  | size::rest -> O.Call #nat #Program.response #a size (fun value ->
+      batch_program rest (fun tail -> observe (prepend size value rest tail)))
+
+private let batch_next (#a:Type0) (size:nat) (rest:list nat)
+  (observe:samples (size::rest) -> Tot a) (value:Program.response size) : Program.code a =
+  batch_program rest (fun tail -> observe (prepend size value rest tail))
+
+private let batch_program_step (#a:Type0) (size:nat) (rest:list nat)
+  (observe:samples (size::rest) -> Tot a)
+  : Lemma (batch_program (size::rest) observe == O.Call #nat #Program.response #a size (batch_next size rest observe))
+  = assert (batch_program (size::rest) observe ==
+      O.Call #nat #Program.response #a size (batch_next size rest observe))
+      by (FStar.Tactics.trefl ())
+
+private let rec batch_sequential (#a:Type0) (sizes:list nat) (observe:samples sizes -> Tot a)
+  : Lemma (ensures Program.sequential (batch_program sizes observe)) (decreases sizes) =
+  match sizes with
+  | [] -> ()
+  | size::rest ->
+    let one (value:Program.response size)
+      : Lemma (Program.sequential
+          (batch_program rest (fun tail -> observe (prepend size value rest tail)))) =
+      batch_sequential rest (fun tail -> observe (prepend size value rest tail)) in
+    FStar.Classical.forall_intro one;
+    Program.call_sequential size (batch_next size rest observe);
+    batch_program_step size rest observe
+
+private let rec batch_trace (#a:Type0) (sizes:list nat) (observe:samples sizes -> Tot a)
+  (draws:samples sizes)
+  : Lemma (ensures Program.executes (batch_program sizes observe) draws (observe draws))
+      (decreases sizes) =
+  match sizes,draws with
+  | [],[] -> ()
+  | size::rest,event::tail ->
+    batch_trace rest (fun tail -> observe (prepend size event.RT.value rest tail)) tail;
+    assert (draws == prepend size event.value rest tail);
+    batch_program_step size rest observe;
+    assert (batch_next size rest observe event.value ==
+      batch_program rest (fun tail -> observe (prepend size event.value rest tail)))
+      by (FStar.Tactics.trefl ());
+    Program.call_trace size (batch_next size rest observe) event.value tail (observe draws)
+  | _,_ -> false_elim ()
+
+private let rec batch_program_expectation (#a:Type0) (sizes:list nat)
+  (observe:samples sizes -> Tot a) (rng:Random.source) (history:RT.trace) (test:a -> Tot real)
+  : Lemma (ensures D.expect (Program.run (batch_program sizes observe) rng history) test ==
+      D.expect (batch sizes rng history) (fun draws -> test (observe draws)))
+      (decreases sizes) =
+  match sizes with
+  | [] -> ()
+  | size::rest ->
+    let next = batch_next size rest observe in
+    batch_program_step size rest observe;
+    Program.call rng history size next test;
+    batch_expectation size rest rng history (fun draws -> test (observe draws));
+    D.expect_ext (batch sizes rng history)
+      (fun (draws:samples sizes) -> test (observe draws))
+      (fun (draws:samples (size::rest)) -> test (observe draws));
+    let one (value:Program.response size)
+      : Lemma (D.expect (Program.run (next value) rng
+            (L.append history [{RT.width=size; RT.value=value}])) test ==
+          D.expect (batch rest rng (L.append history [{RT.width=size; RT.value=value}]))
+            (fun tail -> test (observe (prepend size value rest tail)))) =
+      batch_program_expectation rest (fun tail -> observe (prepend size value rest tail)) rng
+        (L.append history [{RT.width=size; RT.value=value}]) test in
+    FStar.Classical.forall_intro one;
+    D.expect_ext (rng history size)
+      (fun value -> D.expect (Program.run (next value) rng
+        (L.append history [{RT.width=size; RT.value=value}])) test)
+      (fun value -> D.expect (batch rest rng (L.append history [{RT.width=size; RT.value=value}]))
+        (fun tail -> test (observe (prepend size value rest tail))))
+
+let with_samples (#a:Type0) (observe:outcome -> Tot a) : Program.code a =
+  batch_program widths (fun draws -> observe (observed draws))
+
+let with_samples_sequential (#a:Type0) (observe:outcome -> Tot a)
+  : Lemma (Program.sequential (with_samples observe))
+  = batch_sequential widths (fun draws -> observe (observed draws))
+
+let with_samples_trace (#a:Type0) (observe:outcome -> Tot a) (startup:outcome)
+  : Lemma (Program.executes (with_samples observe) startup.draws (observe startup))
+  = batch_trace widths (fun draws -> observe (observed draws)) startup.draws
+
+let with_samples_expectation (#a:Type0) (observe:outcome -> Tot a)
+  (rng:Random.source) (history:RT.trace) (test:a -> Tot real)
+  : Lemma (D.expect (Program.run (with_samples observe) rng history) test ==
+      D.expect (run rng history) (fun startup -> test (observe startup)))
+  =
+  batch_program_expectation widths (fun draws -> observe (observed draws)) rng history test;
+  D.expect_map (batch widths rng history) observed (fun startup -> test (observe startup))

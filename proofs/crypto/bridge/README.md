@@ -2573,6 +2573,16 @@ write yields the exact remaining fuel, fresh public receiving entry and native
 continuation after the silent drain; removing startup preserves both physical
 byte logs. Its current interface takes a matching serialized ClientHello and
 a local write policy, rather than assuming a whole-execution correspondence.
+`ClientInitialReplay` now derives that serialized packet from the actual
+startup draws and the public serializer, eliminating the packet-matching
+premise. Its explicit entropy program performs every startup call even after
+an earlier failure, performs none at zero fuel, and then executes the exact
+ClientHello prefix controller. The actual native prefix executes this program
+on its recorded startup entropy. The program's distribution equals the sampled
+prefix distribution, has mass one, and refines the ideal source under the
+per-call randomness law. `ClientStartupSampling.with_samples` supplies the
+generic sequential startup program and its trace/expectation proofs. These
+are prefix results, not a reconstruction of the entire paired endpoint tree.
 Certificate-check capacity and transport policies remain premises; this does
 not construct the actual endpoint entropy tree or discharge the final paired
 endpoint distribution theorem.
