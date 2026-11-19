@@ -2597,6 +2597,13 @@ and resumes complete ClientHello output with that public entry, the exact
 remaining fuel and the next write index. `prefix_entry` connects the resumed
 plan to the actual post-send continuation. This does not yet discharge the
 whole native continuation's policy and honest-peer premises.
+`ClientEmptyServerReplay` handles the no-server-bytes branch: the public
+observer exhausts its read fuel without changing either physical byte log,
+independently of both traffic keys. The native theorem derives the empty-read
+policy from the actual physical journal and proves the same exhaustion,
+output silence and unchanged entropy. Its ServerHello profile argument is
+only a proof witness for prefix classification; no ServerHello arrival,
+server secret or successful DH exchange is assumed.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after
