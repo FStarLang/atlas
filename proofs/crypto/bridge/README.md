@@ -2583,7 +2583,13 @@ prefix distribution, has mass one, and refines the ideal source under the
 per-call randomness law. `ClientStartupSampling.with_samples` supplies the
 generic sequential startup program and its trace/expectation proofs. These
 are prefix results, not a reconstruction of the entire paired endpoint tree.
-Certificate-check capacity and transport policies remain premises; this does
+`ClientConnectReplay` lifts this prefix to the actual connection-entry
+contract, including connection failure with no entropy or physical bytes.
+It derives the 20000-byte output and 16384-byte certificate-check capacities
+from the native driver contract and preserves them under journal slicing.
+Stopped prefixes agree with the outer connection status; a completed
+ClientHello still returns a continuation, not a successful TLS connection.
+Transport policies remain premises; this does
 not construct the actual endpoint entropy tree or discharge the final paired
 endpoint distribution theorem.
 This does not yet identify the network input as an honest client's Finished
