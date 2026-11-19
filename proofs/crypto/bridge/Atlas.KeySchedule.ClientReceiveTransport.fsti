@@ -42,3 +42,12 @@ val actual (input_limit transcript_limit:nat) (alg:C.aead_alg) (sequence:nat)
           more read index decode finished (Receive.project before) (E.encode traffic) received buffered in
         B.append after.cs_wire_log.raw_received (E.to_bytes (pending result)) ==
           E.to_bytes result.receive.Input.input.Read.received))
+
+val input_matches (before:CS.connection_state) (received buffered:TLS.Types.bytes)
+  (execution:BN.completed_drive)
+  : Lemma
+      (requires CT.connection_control_not_failed before /\
+        BN.completed_drive_received_input before execution /\
+        Ghost.reveal execution.completed_drive_read_start == E.to_bytes received /\
+        E.to_bytes received == B.append before.cs_wire_log.raw_received (E.to_bytes buffered))
+      (ensures BN.completed_drive_input (E.to_bytes buffered) execution)

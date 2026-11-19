@@ -1,0 +1,81 @@
+module Atlas.KeySchedule.ClientReceiveController
+
+module Auth = Atlas.KeySchedule.ClientAuthenticationInput
+module Local = Atlas.KeySchedule.ClientAuthenticationLocal
+module Receive = Atlas.KeySchedule.ClientReceive
+module Input = Atlas.KeySchedule.ClientInput
+module Read = Atlas.KeySchedule.ReadReplay
+module CS = TLS13.Spec.StateMachine
+module M = TLS13.Messages
+module B = TLS13.Bytes
+module Certificate = Atlas.KeySchedule.ClientCertificate
+module Signature = Atlas.KeySchedule.ClientSignature
+module Finished = Atlas.KeySchedule.Finished
+
+#set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let round_consistent fuel hostname certificate signature more read decoders finished build traffic before =
+  let local = Local.run hostname certificate signature before.public before.authentication in
+  if local.Local.selected then
+    Local.consistent hostname certificate signature before.public before.authentication
+  else
+    match position before.public.Receive.metadata.Input.control with
+    | None -> ()
+    | Some sequence ->
+      let result = Receive.run fuel more read before.read_index (decoders sequence) finished
+        before.public traffic before.received before.pending in
+      Auth.consistent_advance (decoders sequence) finished build before.public before.authentication traffic
+        result.receive.Input.input.Read.pending
+
+private let local_supported (hostname:B.bytes) (certificate:Certificate.verifier)
+  (signature:Signature.verifier) (public:Receive.state) (auth:Auth.state)
+  : Lemma
+      (requires supported_control public.metadata.control)
+      (ensures supported_control (Local.run hostname certificate signature public auth).public.metadata.control)
+  =
+  if Local.certificate_ready public.metadata then ()
+  else if Signature.ready public.metadata auth.signature_verified then ()
+
+private let accepted_supported (public:Receive.state) (msg:M.handshake_msg) (wire:TLS.Types.bytes)
+  : Lemma
+      (requires supported_control public.metadata.control)
+      (ensures supported_control (Receive.accepted public msg wire).metadata.control)
+  =
+  match msg with
+  | M.EncryptedExtensions _ | M.Certificate _ | M.CertificateVerify _ | M.Finished _ -> ()
+  | _ -> ()
+
+private let advance_supported (decode:Receive.decoder) (finished:Finished.builder)
+  (public:Receive.state) (traffic:TLS.Secrets.secret) (input:TLS.Types.bytes)
+  : Lemma
+      (requires supported_control public.metadata.control)
+      (ensures supported_control (Receive.advance decode finished public traffic input).metadata.control)
+  =
+  match decode input traffic with
+  | None -> ()
+  | Some (_,_,msg,wire) -> accepted_supported public msg wire
+
+let round_supported fuel hostname certificate signature more read decoders finished build traffic before =
+  let local = Local.run hostname certificate signature before.public before.authentication in
+  if local.Local.selected then
+    local_supported hostname certificate signature before.public before.authentication
+  else
+    match position before.public.Receive.metadata.Input.control with
+    | None -> false_elim ()
+    | Some sequence ->
+      let result = Receive.run fuel more read before.read_index (decoders sequence) finished
+        before.public traffic before.received before.pending in
+      advance_supported (decoders sequence) finished before.public traffic result.receive.Input.input.Read.pending
+
+let rec invariant fuel hostname certificate signature more read decoders finished build traffic before =
+  if flight_received before || failed before || fuel = 0 then ()
+  else (
+    round_consistent fuel hostname certificate signature more read decoders finished build traffic before;
+    (if supported before then
+      round_supported fuel hostname certificate signature more read decoders finished build traffic before);
+    let result = round fuel hostname certificate signature more read decoders finished build traffic before in
+    match result.outcome with
+    | Proceed ->
+      invariant (fuel-1) hostname certificate signature more read decoders finished build traffic result.next
+    | _ -> ()
+  )

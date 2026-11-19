@@ -2417,6 +2417,17 @@ committed receive log followed by that suffix is exactly the public physical-rea
 history. Successful receives, rejected records, and read exhaustion all retain
 this equality. It uses the actual consumed length and does not discard buffered
 bytes when authentication or decoding fails.
+Its `input_matches` lemma identifies the public pending suffix with the actual
+read journal's existential input, using cancellation of the already committed
+prefix rather than assuming a second input correspondence.
+`ClientReceiveController` composes the total local dispatcher, four-position
+decoders, buffered reads, current-transcript signature input, and pending-suffix
+reconstruction into a bounded public loop. Its invariants preserve certificate/leaf
+consistency and the supported control phases, bound remaining outer fuel, and
+identify the server-Finished boundary; unsupported-control exits are unreachable
+from supported control states. This is a public controller with local component
+correspondence, not yet a whole-journal correspondence theorem or the final
+paired-endpoint cryptographic result.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

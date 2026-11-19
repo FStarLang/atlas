@@ -120,3 +120,29 @@ let actual input_limit transcript_limit alg sequence more read index decode fini
     Seq.lemma_eq_intro (BT.take input 0) B.empty;
     Seq.append_empty_r before.cs_wire_log.raw_received
   | _ -> false_elim ()
+
+private let append_cancel (prefix left right:B.bytes)
+  : Lemma
+      (requires B.append prefix left == B.append prefix right)
+      (ensures left == right)
+  =
+  Seq.lemma_len_append prefix left;
+  Seq.lemma_len_append prefix right;
+  assert (B.length left == B.length right);
+  let point (i:nat{i < B.length left})
+    : Lemma (Seq.index left i == Seq.index right i) =
+    assert (Seq.index (B.append prefix left) (B.length prefix + i) == Seq.index left i);
+    assert (Seq.index (B.append prefix right) (B.length prefix + i) == Seq.index right i) in
+  FStar.Classical.forall_intro point;
+  Seq.lemma_eq_intro left right;
+  Seq.lemma_eq_elim left right
+
+let input_matches before received buffered execution =
+  let actual = ID.indefinite_description_ghost B.bytes
+    (fun actual ->
+      Seq.equal (Ghost.reveal execution.BN.completed_drive_read_start)
+        (B.append before.cs_wire_log.raw_received actual) /\
+      BN.completed_drive_input actual execution) in
+  Seq.lemma_eq_elim (Ghost.reveal execution.completed_drive_read_start)
+    (B.append before.cs_wire_log.raw_received actual);
+  append_cancel before.cs_wire_log.raw_received actual (E.to_bytes buffered)
