@@ -2673,6 +2673,14 @@ client's public-byte transcript from the two serializer contracts, rather than
 assuming that equality. Unprotected stages use the established key-independent
 replay. This is pointwise sample correspondence; it does not yet identify a
 joint native endpoint entropy distribution with the paired mixture.
+`PairedHandshakePlans` constructs the public-share-indexed client plans and
+paired observer. Expected ServerHello packets and fragments come from the
+realizing public serializer. For stopped server stages it derives the
+unprotected-prefix condition, including partial ServerHello writes; for
+protected stages it derives the common view and transcript. A fallback view
+is used only when no ServerHello was produced. The constructed observer
+satisfies paired-game compatibility, and its real output agrees with the
+sampled full client replay under the local causal-reader contract.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after
