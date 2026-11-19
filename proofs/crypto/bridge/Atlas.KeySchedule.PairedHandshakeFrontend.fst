@@ -9,6 +9,9 @@ module Run = Atlas.KeySchedule.AdaptiveFlightExecution
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
+let prefix_entry plan sent remaining after history final_history steps last =
+  Atlas.KeySchedule.Encoding.bytes_roundtrip sent
+
 let compatible parse exchange serialize select signing test =
   Frontend.compatible parse exchange serialize (fun client server -> erase (select client server))
     signing (fun _ -> false);

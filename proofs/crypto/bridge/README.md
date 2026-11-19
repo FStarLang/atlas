@@ -2592,6 +2592,11 @@ a local write policy, rather than assuming a whole-execution correspondence.
 completed public ClientHello record bytes. The send receipt exposes that
 equality and the corresponding public receiving entry directly; no native
 transcript witness or private startup field is needed to construct the entry.
+`PairedHandshakeFrontend.observe_prefix` retains stopped prefixes verbatim
+and resumes complete ClientHello output with that public entry, the exact
+remaining fuel and the next write index. `prefix_entry` connects the resumed
+plan to the actual post-send continuation. This does not yet discharge the
+whole native continuation's policy and honest-peer premises.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

@@ -26,6 +26,14 @@ module Finished = Atlas.KeySchedule.Finished
 module ClientOutput = Atlas.KeySchedule.ClientFinishedOutput
 module Read = Atlas.KeySchedule.ReadReplay
 module Write = Atlas.KeySchedule.WriteReplay
+module ClientPrefix = Atlas.KeySchedule.ClientHelloSendReplay
+module ClientTranscript = Atlas.KeySchedule.ClientHelloTranscript
+module CS = TLS13.Spec.StateMachine
+module HT = TLS13.Impl.Client.HandshakeTrace
+module RT = TLS13.Crypto.RandomTrace
+module Round = Atlas.KeySchedule.ClientReceiveRound
+module E = Atlas.KeySchedule.Encoding
+module Workflow = TLS13.Impl.Client.HandshakeTrace.Workflow
 
 noeq type client_plan = {
   fuel: nat;
@@ -66,6 +74,34 @@ let observe (plan:client_plan) (sent:TLS.Types.bytes)
   let result = client plan sent client_key server_key in
   {server_sent=sent; client_sent=result.output.sent;
    client_received=result.receiving.final_state.received; client_status=result.output.status}
+
+let after_client_hello (plan:client_plan) (sent:TLS.Types.bytes) (remaining:nat) : client_plan =
+  {plan with fuel=remaining; initial=sent;
+    before=Client.initial (ClientTranscript.payload sent); seen=false; write_index=plan.write_index+1}
+
+let observe_prefix (plan:client_plan) (server_sent:TLS.Types.bytes) (prefix:ClientPrefix.result)
+  (client_key server_key:TLS.Secrets.secret) : observation =
+  match prefix with
+  | ClientPrefix.Stopped sent status ->
+    {server_sent; client_sent=sent; client_received=[]; client_status=status}
+  | ClientPrefix.Sent sent remaining ->
+    observe (after_client_hello plan sent remaining) server_sent client_key server_key
+
+val prefix_entry (plan:client_plan) (sent:TLS.Types.bytes) (remaining:nat)
+  (after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires ClientPrefix.receipt (ClientPrefix.Sent sent remaining) after history final_history steps last)
+      (ensures (
+        let next = after_client_hello plan sent remaining in
+        match steps with
+        | send::drained::tail ->
+          Round.matches next.before send.HT.after /\
+          Auth.certificate_consistent next.before.authentication /\
+          next.initial == E.from_bytes send.HT.after.cs_wire_log.raw_sent /\
+          HT.follows send.HT.after after history final_history tail /\
+          Workflow.replay_status next.fuel after tail == Some last
+        | _ -> False))
 
 noeq type stage =
   | Stopped: observation -> stage
