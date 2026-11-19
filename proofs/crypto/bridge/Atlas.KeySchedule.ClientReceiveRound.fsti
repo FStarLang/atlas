@@ -96,6 +96,7 @@ val local (fuel:pos) (hostname anchors:B.bytes) (time:nat)
          | _ -> False))
       (ensures (
         let result = Run.round fuel hostname certificate signature more read decoders finished build traffic before in
+        (Local.run hostname certificate signature before.public before.authentication).selected /\
         matches result.next step.after /\
         result.next.received == before.received /\ result.next.pending == before.pending /\
         result.next.read_index == before.read_index /\

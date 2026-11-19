@@ -100,6 +100,32 @@ let round_progress fuel hostname certificate signature more read decoders finish
         before.public traffic before.received before.pending in
       advance_progress (decoders sequence) finished before.public traffic result.receive.Input.input.Read.pending
 
+let round_continued fuel hostname certificate signature more read decoders finished build traffic before = ()
+
+private let advance_rejected (decode:Receive.decoder) (finished:Finished.builder)
+  (public:Receive.state) (traffic:TLS.Secrets.secret) (input:TLS.Types.bytes)
+  : Lemma
+      (requires fst (Input.dispatch (Receive.messages decode) finished public.metadata public.sequence
+          public.transcript traffic input) <> CT.StepOk)
+      (ensures CS.ControlFailed? (Receive.advance decode finished public traffic input).metadata.control)
+  = match decode input traffic with | None -> () | Some _ -> ()
+
+let round_stopped fuel hostname certificate signature more read decoders finished build traffic before =
+  round_supported fuel hostname certificate signature more read decoders finished build traffic before;
+  let local = Local.run hostname certificate signature before.public before.authentication in
+  if local.Local.selected then ()
+  else
+    match position before.public.Receive.metadata.Input.control with
+    | None -> false_elim ()
+    | Some sequence ->
+      let result = Receive.run fuel more read before.read_index (decoders sequence) finished
+        before.public traffic before.received before.pending in
+      match result.receive.Input.response with
+      | None -> ()
+      | Some (CT.StepOk,_) -> false_elim ()
+      | Some _ ->
+        advance_rejected (decoders sequence) finished before.public traffic result.receive.Input.input.Read.pending
+
 let rec invariant fuel hostname certificate signature more read decoders finished build traffic before =
   if flight_received before || failed before || fuel = 0 then ()
   else (

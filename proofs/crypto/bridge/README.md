@@ -2425,16 +2425,15 @@ decoders, buffered reads, current-transcript signature input, and pending-suffix
 reconstruction into a bounded public loop. Its invariants preserve certificate/leaf
 consistency and the supported control phases, bound remaining outer fuel, and
 identify the server-Finished boundary; unsupported-control exits are unreachable
-from supported control states. This is a public controller with local component
-correspondence, not yet a whole-journal correspondence theorem or the final
-paired-endpoint cryptographic result.
+from supported control states. This is a receiving-prefix public controller,
+not the final paired-endpoint cryptographic result.
 `ClientReceiveRound` now composes the checked local and network components with
 that public controller. Its local theorem preserves rejected authentication,
 complete silent writes, and the unchanged transport cursor. Its network theorem
 derives the actual pending input, reconstructs both public state projections and
 the transport cursor, and distinguishes successful input, rejection, and read
-exhaustion. The whole-journal induction, including silent drains and outer-fuel
-accounting, remains to be composed with client Finished output.
+exhaustion. These round lemmas feed the whole-journal induction below, including
+silent drains and outer-fuel accounting.
 `ClientReceiveFrame` derives the receive invariant from actual handshake-key
 installation, preserves it across native receiving steps and the complete
 receiving prefix, and derives the public decoder position and record sequence
@@ -2442,8 +2441,7 @@ from the installed server traffic key. This avoids assuming per-step
 key/sequence alignment. No-action local probes and empty-buffer drains are
 proved to stutter the actual state and entropy; the public round relation is
 preserved through those drains. Authentication scope, transcript/input bounds,
-transport policy, and whole-controller fuel correspondence still require
-composition.
+and transport policy remain explicit obligations.
 `ClientReceiveWorkflow.head` extracts each actual receiving-loop iteration
 directly from the checked workflow journal: accepted local authentication is
 followed by a drain, rejected authentication stops, and an idle probe is followed
@@ -2452,6 +2450,19 @@ recurse with one less outer iteration; rejection and read exhaustion keep their
 distinct native outcomes. The public controller also proves that a `Proceed`
 round cannot enter a failed control state. These are induction ingredients, not
 an assumption of whole-execution replay equivalence.
+`ClientReceiveJournal.actual` proves the whole receiving-prefix correspondence
+by induction on the actual workflow journal. It preserves the receive and
+authentication projections, physical input and pending suffix, exact read cursor,
+remaining outer fuel, and distinct authentication/input rejection versus
+exhaustion. It stops at server-Finished verification without spending the fuel
+reserved for subsequent client Finished output. Native no-action probes and
+silent drains are included, not omitted from the journal.
+This theorem takes the existing native receiving-prefix receipt, exact
+certificate journal, explicit per-step input/transcript/signature bounds, and
+public read-policy relation. It derives replay from those local obligations;
+it does not assume whole-execution replay equivalence. Deriving these scopes
+for the final paired endpoint execution, composing client Finished output, and
+constructing the joint probabilistic observation remain outstanding.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

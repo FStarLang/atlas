@@ -129,6 +129,31 @@ val round_progress (fuel:pos) (hostname:B.bytes)
       (ensures not (failed
         (round fuel hostname certificate signature more read decoders finished build traffic before).next))
 
+val round_continued (fuel:pos) (hostname:B.bytes)
+  (certificate:Certificate.verifier) (signature:Signature.verifier)
+  (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
+  (finished:Finished.builder) (build:Auth.builder) (traffic:TLS.Secrets.secret) (before:state)
+  : Lemma
+      (requires Some? (position before.public.metadata.control) /\
+        (round fuel hostname certificate signature more read decoders finished build traffic before).outcome == Proceed)
+      (ensures run fuel hostname certificate signature more read decoders finished build traffic before ==
+        run (fuel-1) hostname certificate signature more read decoders finished build traffic
+          (round fuel hostname certificate signature more read decoders finished build traffic before).next)
+
+val round_stopped (fuel:pos) (hostname:B.bytes)
+  (certificate:Certificate.verifier) (signature:Signature.verifier)
+  (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
+  (finished:Finished.builder) (build:Auth.builder) (traffic:TLS.Secrets.secret) (before:state)
+  : Lemma
+      (requires Some? (position before.public.metadata.control) /\
+        (round fuel hostname certificate signature more read decoders finished build traffic before).outcome <> Proceed)
+      (ensures (
+        let result = round fuel hostname certificate signature more read decoders finished build traffic before in
+        not (flight_received result.next) /\
+        run fuel hostname certificate signature more read decoders finished build traffic before ==
+          {final_state=result.next; remaining=fuel-1;
+           stopped=(if result.outcome = InputExhausted then Exhausted else AuthenticationOrInputRejected)}))
+
 val invariant (fuel:nat) (hostname:B.bytes)
   (certificate:Certificate.verifier) (signature:Signature.verifier)
   (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
