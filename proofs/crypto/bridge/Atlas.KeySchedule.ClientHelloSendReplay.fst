@@ -86,6 +86,8 @@ let actual config before after draws history final_history capacity fuel steps l
         E.bytes_inverse (Seq.slice (E.to_bytes wire) 0 (write index [] wire));
         assert (output.complete == HT.write_complete send.action);
         if HT.write_complete send.action then (
+          assert (output.sent == wire);
+          assert (run fuel (Metadata.metadata_ready config) wire write index == Sent wire (fuel-1));
           sent_configuration config before send.after draws start;
           Replay.sent_actual config draws send capacity;
           Transcript.sent config draws send capacity;
@@ -94,7 +96,11 @@ let actual config before after draws history final_history capacity fuel steps l
             assert (HT.sent B.empty [send;drained] == HT.step_sent B.empty send.action)
               by (FStar.Tactics.norm [delta_only [`%HT.sent]; iota; zeta]; FStar.Tactics.smt ());
             assert (L.append [send;drained] tail == send::drained::tail) by (FStar.Tactics.trefl ());
-            HT.sent_append B.empty [send;drained] tail
+            HT.sent_append B.empty [send;drained] tail;
+            assert (Output.read_free [send;drained])
+              by (FStar.Tactics.norm [delta_only [`%Output.read_free]; iota; zeta]; FStar.Tactics.smt ());
+            Output.read_free_history B.empty [send;drained];
+            HT.reads_append B.empty [send;drained] tail
           | [] -> false_elim ()
         ) else (
           assert (rest == []);

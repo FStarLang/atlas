@@ -187,6 +187,8 @@ let actual (x:X.functions{X.realizes x})
           after (Replay.startup_history history sample) final_history (Replay.startup_tail sample steps) last /\
         Replay.configuration config (observe x p256 config serialize fuel write index sample)
           (Replay.startup_tail sample steps) /\
+        Replay.source config (entropy sample) (observe x p256 config serialize fuel write index sample)
+          (Replay.startup_tail sample steps) /\
         (HT.reads_from B.empty steps ==> HT.reads_from B.empty (Replay.startup_tail sample steps)) /\
         HT.sent B.empty steps == HT.sent B.empty (Replay.startup_tail sample steps) /\
         HT.received B.empty steps == HT.received B.empty (Replay.startup_tail sample steps) /\

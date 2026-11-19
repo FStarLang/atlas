@@ -2643,6 +2643,16 @@ recovers the original server stage, preserving its transcript compatibility
 and the existing paired cryptographic bound. These are public construction
 and compatibility results; native full-flight and joint-distribution
 correspondence still need to be discharged.
+`ClientStartupReceiving` now connects a completed native ClientHello send to
+the full ServerHello/protected-flight/Finished replay. Startup provenance
+identifies the private X25519 exponent with the actual recorded entropy;
+honest peer agreement and primitive correspondence derive both installed
+handshake traffic secrets from that exponent and the public hello transcript.
+No independent traffic-key equations are assumed. The result preserves the
+native workflow status, physical sent/received bytes and unchanged suffix
+entropy, including rejection, exhaustion and partial flight input. It still
+requires the honest-flight profile and local read/write policies; it is not
+yet the initial-connection or paired-endpoint distribution theorem.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

@@ -144,6 +144,23 @@ let actual (before after:CS.connection_state) (draws:Sampling.samples Sampling.w
   assert (inputs before.cs_model.model_config random p256 ==
     {Hello.of_start start with hybrid_public=CS.start_hybrid_absent})
 
+let seeds_match (before after:CS.connection_state)
+  (draws:Sampling.samples Sampling.widths{not KEX.client_offers_hybrid /\ CLH.successful_draws draws})
+  (start:CS.handshake_start)
+  : Lemma
+      (requires Startup.selected before after draws /\ after.cs_model.model_handshake.hs_start == Some start)
+      (ensures (
+        let random,own,auxiliary = seeds draws in
+        start.start_client_random == random /\
+        start.start_client_key_share_private == Some own /\
+        start.start_client_p256_private == Some auxiliary))
+  =
+  reveal_opaque (`%Startup.selected) Startup.selected;
+  assert (draws == CLH.start_draws start);
+  start_draws start;
+  let _,_,_ = seeds draws in
+  ()
+
 type p256_public_function = C.p256_private -> C.p256_public
 
 let realizes_p256 (public:p256_public_function) : prop =

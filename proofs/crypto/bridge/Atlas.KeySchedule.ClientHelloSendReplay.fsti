@@ -75,9 +75,22 @@ let configuration (config:CS.connection_config) (outcome:result) (steps:list HT.
      | send::_ ->
        send.after.cs_model.model_config == config /\
        send.after.cs_model.model_handshake.hs_server_hello == None /\
+       send.after.cs_model.model_handshake.hs_client_finished == None /\
+       send.after.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+       send.after.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
        (match send.after.cs_model.model_handshake.hs_start with
         | Some start -> start.start_cipher_suites == config.config_cipher_suites
         | None -> False)
+     | _ -> False)
+
+let source (config:CS.connection_config) (draws:RT.trace) (outcome:result) (steps:list HT.step) : prop =
+  match outcome with
+  | Stopped _ _ -> True
+  | Sent _ _ ->
+    (match steps with
+     | send::_ ->
+       Startup.selected (CS.initial config) send.before draws /\
+       send.after.cs_model.model_handshake.hs_start == send.before.cs_model.model_handshake.hs_start
      | _ -> False)
 
 val ready (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
@@ -97,7 +110,8 @@ val actual (config:CS.connection_config{config.config_role == CS.ClientEndpoint}
         Workflow.replay_status fuel after steps == Some last /\ policy write index steps)
       (ensures receipt (run fuel (Metadata.metadata_ready config) wire write index)
         after history final_history steps last /\
-        configuration config (run fuel (Metadata.metadata_ready config) wire write index) steps)
+        configuration config (run fuel (Metadata.metadata_ready config) wire write index) steps /\
+        source config draws (run fuel (Metadata.metadata_ready config) wire write index) steps)
 
 let from_initial (fuel:nat) (sample:option Sampling.outcome) (ready:bool)
   (wire:TLS.Types.bytes) (write:Write.writer) (index:nat) : result =
@@ -141,6 +155,8 @@ val initial_actual (config:CS.connection_config{config.config_role == CS.ClientE
           after (startup_history history sample) final_history (startup_tail sample steps) last /\
         configuration config (from_initial fuel sample (Metadata.metadata_ready config) wire write index)
           (startup_tail sample steps) /\
+        source config (match sample with | None -> [] | Some startup -> startup.draws)
+          (from_initial fuel sample (Metadata.metadata_ready config) wire write index) (startup_tail sample steps) /\
         (HT.reads_from B.empty steps ==> HT.reads_from B.empty (startup_tail sample steps)) /\
         HT.sent B.empty steps == HT.sent B.empty (startup_tail sample steps) /\
         HT.received B.empty steps == HT.received B.empty (startup_tail sample steps) /\
