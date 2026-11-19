@@ -5,8 +5,16 @@ module E = Atlas.KeySchedule.Encoding
 module Run = Atlas.KeySchedule.ClientReceiveController
 module Journal = Atlas.KeySchedule.ClientReceiveJournal
 module Completion = Atlas.KeySchedule.ClientReceiveCompletion
+module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
+module Frame = Atlas.KeySchedule.ClientReceiveFrame
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let installed_actual origin public authentication received pending read_index =
+  Prefix.completed_keys origin;
+  Prefix.state_frame origin 2;
+  Frame.installed origin;
+  reveal_opaque (`%Prefix.state) Prefix.state
 
 let actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
   key_limit signature_input_limit signature_limit signature more read decoders finished build output

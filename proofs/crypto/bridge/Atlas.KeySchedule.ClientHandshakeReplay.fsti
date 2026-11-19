@@ -15,6 +15,7 @@ module Round = Atlas.KeySchedule.ClientReceiveRound
 module Frame = Atlas.KeySchedule.ClientReceiveFrame
 module Journal = Atlas.KeySchedule.ClientReceiveJournal
 module Receive = Atlas.KeySchedule.ClientReceive
+module Input = Atlas.KeySchedule.ClientInput
 module Auth = Atlas.KeySchedule.ClientAuthenticationInput
 module Certificate = Atlas.KeySchedule.ClientCertificate
 module Signature = Atlas.KeySchedule.ClientSignature
@@ -25,8 +26,15 @@ module Output = Atlas.KeySchedule.ClientFinishedOutput
 module Completion = Atlas.KeySchedule.ClientReceiveCompletion
 module Read = Atlas.KeySchedule.ReadReplay
 module Write = Atlas.KeySchedule.WriteReplay
+module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
 
 type result = { receiving:Run.result; output:Output.result }
+
+let installed (public:Receive.state) (authentication:Auth.state)
+  (received pending:TLS.Types.bytes) (read_index:nat) : Run.state =
+  {Run.public={public with Receive.sequence=0;
+     Receive.metadata={public.metadata with Input.traffic_present=true}};
+   Run.authentication=authentication; Run.received=received; Run.pending=pending; Run.read_index=read_index}
 
 let run (fuel:nat) (hostname:B.bytes)
   (certificate:Certificate.verifier) (signature:Signature.verifier)
@@ -36,6 +44,22 @@ let run (fuel:nat) (hostname:B.bytes)
   (client server:TLS.Secrets.secret) : result =
   let receiving = Run.run fuel hostname certificate signature more read decoders finished build server before in
   {receiving; output=Completion.run receiving output write write_index initial client}
+
+val installed_actual (origin:CS.connection_state{Prefix.pending origin})
+  (public:Receive.state) (authentication:Auth.state)
+  (received pending:TLS.Types.bytes) (read_index:nat)
+  : Lemma
+      (requires public == Receive.project origin /\ authentication == Auth.project origin /\
+        E.to_bytes received == B.append origin.cs_wire_log.raw_received (E.to_bytes pending) /\
+        origin.cs_model.model_handshake.hs_client_finished == None /\
+        CS.protected_handshake_buffer_empty origin.cs_model)
+      (ensures (
+        let entry = installed public authentication received pending read_index in
+        let after = Prefix.state origin 2 in
+        let alg = CS.negotiated_aead_alg origin.cs_model.model_handshake in
+        Round.matches entry after /\ not (Run.failed entry) /\
+        Frame.frame alg (Prefix.handshake_install origin CS.TrafficRead).install_material.traffic_secret after /\
+        Output.writing after alg 0 (Prefix.handshake_install origin CS.TrafficWrite).install_material.traffic_secret))
 
 val actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
   (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})

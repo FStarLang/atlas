@@ -2485,6 +2485,11 @@ journal's status, physical sent/received bytes, read cursor, write-attempt count
 and unchanged entropy. Its entry point is after handshake-key installation;
 public reconstruction of that entry and derivation of the remaining scoped
 premises are still required for the endpoint theorem.
+Its `installed` constructor now reconstructs the receiving entry from pre-installation
+public projections without taking either secret key. `installed_actual` proves
+that it matches both actual handshake-key installations and derives the native
+read/write key frames. Connecting the earlier ServerHello receive and the
+installation rounds' fuel to this constructor remains required.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
