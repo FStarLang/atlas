@@ -2159,6 +2159,20 @@ shares and seed-independent auxiliaries, not the selected private seeds.
 `PublicHandshakeMixture.security` averages the per-auxiliary SSProve bound using
 the normalized auxiliary law. `HandshakeOutputDistribution.equivalent` derives
 the exact staged-output/real-adversary-mixture equality rather than requiring it.
+`PairedHandshakeFrontend` now constructs a joint public observation: server
+wire output, client wire output and physical input, and the client's terminal
+status. Its protected branch runs `ClientHandshakeReplay.receive_hello` with
+both current-game keys. The client's reader is instantiated from the current
+server wire output, so coalesced protected input is recomputed in each game.
+It proves parser compatibility and the exact joint real-key interpretation
+without exposing either selected private DH seed to the selector.
+`PairedHandshakeMixture.observation_security` gives this public observation's
+advantage bound and mass one, including stopped branches and auxiliary entropy
+failures. Its proof reuses the generalized `PublicHandshakeMixture.family_security`;
+the earlier server-only API and theorem are preserved. This establishes security
+of the specified paired public computation, not yet of the actual endpoint
+execution distribution: the native stage/plan construction, stopped-case
+classification and actual entropy-tree correspondence still need composition.
 `PeerHandshakeSecurity.security` composes those results with the actual receipt
 distribution theorem. For any admissible sequential endpoint entropy tree and
 any bit test of its physical server output, the probability gap to the mixed
