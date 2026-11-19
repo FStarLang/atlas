@@ -9,8 +9,13 @@ module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
 module Frame = Atlas.KeySchedule.ClientReceiveFrame
 module L = FStar.List.Tot
 module CS = TLS13.Spec.StateMachine
+module Derive = Atlas.KeySchedule.ClientDerivationPrefix
+module CM = TLS13.Impl.ConnectionState.Model
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+let derived_actual origin shared before =
+  Derive.derived origin shared
 
 let installed_actual origin public authentication received pending read_index =
   Prefix.completed_keys origin;
@@ -64,3 +69,34 @@ let pending_actual fuel input_limit transcript_limit alg hostname anchors time c
       write write_index initial entry client server (Prefix.state origin 2) after middle
       history final_history rest last
   )
+
+let honest_actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before client server origin x start hello own peer shared
+  after middle history final_history steps last =
+  Derive.extract origin after history final_history steps fuel last;
+  E.bytes_inverse origin.CS.cs_wire_log.raw_sent;
+  if fuel = 0 then ()
+  else match steps with
+  | first::rest ->
+    let value = Derive.honest x first start hello own peer in
+    assert (value == shared);
+    let drained, tail = match rest with | [] -> false_elim () | drained::tail -> drained,tail in
+    derived_actual origin shared before;
+    let next = CM.derived_shared_secret_state origin shared in
+    assert (L.append [first;drained] tail == first::drained::tail)
+      by (FStar.Tactics.trefl ());
+    assert (Prefix.local_only [first;drained])
+      by (FStar.Tactics.norm [delta_only [`%Prefix.local_only]; iota; zeta]; FStar.Tactics.smt ());
+    Prefix.reads_unchanged (E.to_bytes before.Run.received) [first;drained];
+    HT.reads_append (E.to_bytes before.received) [first;drained] tail;
+    HT.single first;
+    HT.single drained;
+    HT.append origin next next history history history [first] [drained];
+    HT.sent_complete origin next history history [first;drained];
+    HT.sent_append origin.cs_wire_log.raw_sent [first;drained] tail;
+    Prefix.split_pair 2 first drained tail;
+    pending_actual (fuel-1) input_limit transcript_limit alg hostname anchors time capacity certificate
+      key_limit signature_input_limit signature_limit signature more read decoders finished build output
+      write write_index initial (derived before) client server next after middle history final_history tail last
+  | _ -> false_elim ()

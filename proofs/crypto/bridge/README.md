@@ -2491,9 +2491,16 @@ zero/one-round fuel stops without installing fictitious public receive metadata,
 and sufficient fuel continues the public replay with exactly two fewer rounds.
 `pending_actual` extracts the native installation prefix and composes its
 read/write silence with the remaining replay, preserving full physical input,
-output, terminal status, and entropy. The earlier ServerHello reception and
-handshake derivation, and derivation of the remaining scoped premises, are
-still required for the endpoint theorem.
+output, terminal status, and entropy.
+`from_honest_hello` also accounts for the preceding DH-derivation round.
+`honest_actual` proves that this round succeeds for matched honest X25519 shares,
+rather than assuming local success, and composes its exact journal and fuel with
+installation and replay. The public `derived` projection records master-secret
+presence without exposing the secret. Zero-fuel exhaustion is preserved, and no
+extra entropy or network traffic is introduced. This theorem starts after an
+accepted honest ServerHello; it does not discard failures while receiving that
+hello. Its reception and derivation of the remaining scoped premises are still
+required for the endpoint theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

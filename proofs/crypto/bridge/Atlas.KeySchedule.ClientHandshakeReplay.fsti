@@ -28,8 +28,15 @@ module Read = Atlas.KeySchedule.ReadReplay
 module Write = Atlas.KeySchedule.WriteReplay
 module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
 module L = FStar.List.Tot
+module Derive = Atlas.KeySchedule.ClientDerivationPrefix
+module CM = TLS13.Impl.ConnectionState.Model
+module DH = Atlas.KeySchedule.X25519
+module SH = TLS13.Wire.Generated.ServerHello
 
 type result = { receiving:Run.result; output:Output.result }
+
+let derived (before:Run.state) : Run.state =
+  {before with Run.public={before.public with Receive.metadata={before.public.metadata with Input.master_present=true}}}
 
 let installed (public:Receive.state) (authentication:Auth.state)
   (received pending:TLS.Types.bytes) (read_index:nat) : Run.state =
@@ -58,6 +65,29 @@ let from_pending (fuel:nat) (hostname:B.bytes)
   else
     run (fuel-2) hostname certificate signature more read decoders finished build output write write_index initial
       (installed before.public before.authentication before.received before.pending before.read_index) client server
+
+let from_honest_hello (fuel:nat) (hostname:B.bytes)
+  (certificate:Certificate.verifier) (signature:Signature.verifier)
+  (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
+  (finished:Finished.builder) (build:Auth.builder) (output:Output.builder)
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (client server:TLS.Secrets.secret) : result =
+  if fuel = 0 then
+    {receiving={Run.final_state=before; Run.remaining=0; Run.stopped=Run.Exhausted};
+     output={Output.sent=initial; Output.attempted=0; Output.status=DS.DriverWorkflowExhausted}}
+  else from_pending (fuel-1) hostname certificate signature more read decoders finished build output
+    write write_index initial (derived before) client server
+
+val derived_actual (origin:CS.connection_state{Derive.pending origin})
+  (shared:C.kex_shared_secret_any) (before:Run.state)
+  : Lemma
+      (requires Round.matches before origin)
+      (ensures (
+        let next = CM.derived_shared_secret_state origin shared in
+        Prefix.pending next /\ Round.matches (derived before) next /\
+        Derive.frame origin next /\
+        CS.negotiated_aead_alg next.cs_model.model_handshake ==
+          CS.negotiated_aead_alg origin.cs_model.model_handshake))
 
 val installed_actual (origin:CS.connection_state{Prefix.pending origin})
   (public:Receive.state) (authentication:Auth.state)
@@ -164,6 +194,65 @@ val pending_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg
            Output.completion_policy write write_index (snd (Flight.receiving_split rest)))))
       (ensures (
         let result = from_pending fuel hostname certificate signature more read decoders finished build output
+          write write_index initial before (E.encode client) (E.encode server) in
+        result.output.status == last /\
+        E.to_bytes result.output.sent == HT.sent origin.cs_wire_log.raw_sent steps /\
+        E.to_bytes result.receiving.final_state.received == HT.received (E.to_bytes before.received) steps /\
+        final_history == history))
+
+val honest_actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
+  (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
+  (certificate:Certificate.verifier{
+    Certificate.realizes Certificate.wire_bound Certificate.wire_bound
+      hostname anchors time capacity certificate})
+  (key_limit signature_input_limit signature_limit:nat)
+  (signature:Signature.verifier{Signature.realizes key_limit signature_input_limit signature_limit signature})
+  (more:Read.classifier{Read.realizes more}) (read:Read.reader)
+  (decoders:Receive.decoder_family{Receive.realizes_family input_limit alg decoders})
+  (finished:Finished.builder{Finished.realizes transcript_limit finished})
+  (build:Auth.builder{Auth.realizes transcript_limit build})
+  (output:Output.builder{Output.realizes transcript_limit alg 0 output})
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (client server:C.secret) (origin:CS.connection_state{Derive.pending origin})
+  (x:DH.functions{DH.realizes x}) (start:CS.handshake_start) (hello:SH.serverHello)
+  (own peer:C.x25519_private) (shared:C.secret)
+  (after middle:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Round.matches before origin /\ Auth.certificate_consistent before.authentication /\
+        initial == E.from_bytes origin.cs_wire_log.raw_sent /\
+        origin.cs_model.model_handshake.hs_start == Some start /\
+        origin.cs_model.model_handshake.hs_server_hello == Some hello /\
+        origin.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        start.start_client_key_share_private == Some own /\
+        CS.server_hello_kex hello == Some (| C.KexX25519, x.public peer |) /\
+        x.shared own (x.public peer) == Some shared /\
+        origin.cs_model.model_handshake.hs_client_finished == None /\
+        origin.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        CS.protected_handshake_buffer_empty origin.cs_model /\
+        CS.negotiated_aead_alg origin.cs_model.model_handshake == alg /\
+        origin.cs_model.model_config.config_server_name == hostname /\
+        origin.cs_model.model_config.config_trust_store.X.anchors == anchors /\
+        origin.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
+        HT.reads_from (E.to_bytes before.received) steps /\
+        HT.follows origin after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        (let next = CM.derived_shared_secret_state origin shared in
+         (Prefix.handshake_install next CS.TrafficRead).install_material.traffic_secret == server /\
+         (Prefix.handshake_install next CS.TrafficWrite).install_material.traffic_secret == client /\
+         (3 <= fuel ==>
+           (let rest = snd (L.splitAt 6 steps) in
+            Journal.scope input_limit transcript_limit key_limit signature_input_limit signature_limit rest /\
+            Journal.policy read before.read_index before.received rest /\
+            BufferedFlight.whole_networks rest /\ Flight.network_room rest /\
+            HT.certificate_checks capacity rest /\
+            Flight.receiving_prefix_receipt (Prefix.state next 2) after history final_history rest middle /\
+            (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
+              B.length middle.cs_model.model_handshake.hs_transcript <= transcript_limit /\
+              B.length middle.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len) /\
+            Output.completion_policy write write_index (snd (Flight.receiving_split rest))))))
+      (ensures (
+        let result = from_honest_hello fuel hostname certificate signature more read decoders finished build output
           write write_index initial before (E.encode client) (E.encode server) in
         result.output.status == last /\
         E.to_bytes result.output.sent == HT.sent origin.cs_wire_log.raw_sent steps /\
