@@ -107,6 +107,19 @@ let network_read (alg:C.aead_alg) (traffic:C.secret) (before after:CS.connection
   Flight.direct_empty before middle response input;
   Flight.empty_drain middle after
 
+private let authentication_read (alg:C.aead_alg) (traffic:C.secret)
+  (before after:CS.connection_state) (kind:CT.local_event_kind)
+  : Lemma
+      (requires read_alignment alg traffic before /\
+        after.cs_model.model_record.record_read == before.cs_model.model_record.record_read /\
+        F.authentication_control before after kind)
+      (ensures read_alignment alg traffic after)
+  =
+  match kind with
+  | CT.LocalValidateCertificate -> ()
+  | CT.LocalVerifyCertificateSignature -> ()
+  | _ -> false_elim ()
+
 let step_read (alg:C.aead_alg) (traffic:C.secret) (step:HT.step)
   : Lemma
       (requires HT.valid step /\ F.receiving_step step /\ Flight.whole_network step /\
@@ -116,7 +129,11 @@ let step_read (alg:C.aead_alg) (traffic:C.secret) (step:HT.step)
   =
   match step.action with
   | HT.Local result _ _ ->
-    if result.ready_local_processed then F.authentication_frame step
+    if result.ready_local_processed then (
+      F.authentication_frame step;
+      if result.ready_local_resp.status = CT.StepOk then
+        authentication_read alg traffic step.before step.after result.ready_local_action.next_local_kind
+    )
   | HT.Drained -> Flight.empty_drain step.before step.after
   | HT.Network old_network network old_app app result ->
     (match result.completed_drive_outcome with
