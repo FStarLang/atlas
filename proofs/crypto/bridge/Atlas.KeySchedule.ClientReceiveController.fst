@@ -11,6 +11,7 @@ module B = TLS13.Bytes
 module Certificate = Atlas.KeySchedule.ClientCertificate
 module Signature = Atlas.KeySchedule.ClientSignature
 module Finished = Atlas.KeySchedule.Finished
+module CT = TLS13.Impl.Client.Types
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -66,6 +67,38 @@ let round_supported fuel hostname certificate signature more read decoders finis
       let result = Receive.run fuel more read before.read_index (decoders sequence) finished
         before.public traffic before.received before.pending in
       advance_supported (decoders sequence) finished before.public traffic result.receive.Input.input.Read.pending
+
+private let accepted_progress (public:Receive.state) (msg:M.handshake_msg) (wire:TLS.Types.bytes)
+  : Lemma
+      (requires not (CS.ControlFailed? public.metadata.control))
+      (ensures not (CS.ControlFailed? (Receive.accepted public msg wire).metadata.control))
+  =
+  match msg with
+  | M.EncryptedExtensions _ | M.Certificate _ | M.CertificateVerify _ | M.Finished _ -> ()
+  | _ -> ()
+
+private let advance_progress (decode:Receive.decoder) (finished:Finished.builder)
+  (public:Receive.state) (traffic:TLS.Secrets.secret) (input:TLS.Types.bytes)
+  : Lemma
+      (requires not (CS.ControlFailed? public.metadata.control) /\
+        fst (Input.dispatch (Receive.messages decode) finished public.metadata public.sequence
+          public.transcript traffic input) == CT.StepOk)
+      (ensures not (CS.ControlFailed? (Receive.advance decode finished public traffic input).metadata.control))
+  =
+  match decode input traffic with
+  | None -> false_elim ()
+  | Some (_,_,msg,wire) -> accepted_progress public msg wire
+
+let round_progress fuel hostname certificate signature more read decoders finished build traffic before =
+  let local = Local.run hostname certificate signature before.public before.authentication in
+  if local.Local.selected then ()
+  else
+    match position before.public.Receive.metadata.Input.control with
+    | None -> false_elim ()
+    | Some sequence ->
+      let result = Receive.run fuel more read before.read_index (decoders sequence) finished
+        before.public traffic before.received before.pending in
+      advance_progress (decoders sequence) finished before.public traffic result.receive.Input.input.Read.pending
 
 let rec invariant fuel hostname certificate signature more read decoders finished build traffic before =
   if flight_received before || failed before || fuel = 0 then ()

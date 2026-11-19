@@ -50,6 +50,11 @@ let receiving (before:CS.connection_state) : prop =
   Some? before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
   Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic
 
+val complete (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ HT.Local? step.action /\ receiving step.before)
+      (ensures HT.write_complete step.action)
+
 val idle (hostname:B.bytes) (certificate:Certificate.verifier) (signature:Signature.verifier)
   (step:HT.step)
   : Lemma

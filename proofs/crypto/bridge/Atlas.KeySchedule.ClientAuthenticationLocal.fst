@@ -56,11 +56,7 @@ private let zero_write (written requested:SZ.t)
       (ensures written == 0sz)
   = assert_norm (SZ.v 0sz == 0)
 
-private let complete (step:HT.step)
-  : Lemma
-      (requires HT.valid step /\ HT.Local? step.action /\ receiving step.before)
-      (ensures HT.write_complete step.action)
-  =
+let complete step =
   Flight.receiving_local step;
   match step.action with
   | HT.Local local _ _ ->

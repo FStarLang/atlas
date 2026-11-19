@@ -2444,6 +2444,14 @@ proved to stutter the actual state and entropy; the public round relation is
 preserved through those drains. Authentication scope, transcript/input bounds,
 transport policy, and whole-controller fuel correspondence still require
 composition.
+`ClientReceiveWorkflow.head` extracts each actual receiving-loop iteration
+directly from the checked workflow journal: accepted local authentication is
+followed by a drain, rejected authentication stops, and an idle probe is followed
+by buffered input using exactly the current outer fuel. Only successful rounds
+recurse with one less outer iteration; rejection and read exhaustion keep their
+distinct native outcomes. The public controller also proves that a `Proceed`
+round cannot enter a failed control state. These are induction ingredients, not
+an assumption of whole-execution replay equivalence.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

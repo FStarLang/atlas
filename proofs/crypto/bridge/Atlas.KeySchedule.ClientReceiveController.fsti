@@ -119,6 +119,16 @@ val round_supported (fuel:pos) (hostname:B.bytes)
         let result = round fuel hostname certificate signature more read decoders finished build traffic before in
         supported result.next /\ result.outcome <> OutsideProfile))
 
+val round_progress (fuel:pos) (hostname:B.bytes)
+  (certificate:Certificate.verifier) (signature:Signature.verifier)
+  (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
+  (finished:Finished.builder) (build:Auth.builder) (traffic:TLS.Secrets.secret) (before:state)
+  : Lemma
+      (requires not (failed before) /\
+        (round fuel hostname certificate signature more read decoders finished build traffic before).outcome == Proceed)
+      (ensures not (failed
+        (round fuel hostname certificate signature more read decoders finished build traffic before).next))
+
 val invariant (fuel:nat) (hostname:B.bytes)
   (certificate:Certificate.verifier) (signature:Signature.verifier)
   (more:Read.classifier) (read:Read.reader) (decoders:Receive.decoder_family)
