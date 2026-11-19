@@ -2610,6 +2610,24 @@ output and a completed send followed by exhausted reads. It identifies the
 outer connection status, both physical byte logs and the complete final RNG
 history with the computed terminal prefix. `empty_suffix` derives empty-input
 alignment after removing startup and send/drain steps.
+`ClientServerHelloStopReplay` extends this to nonempty partial ServerHello
+output. A causal public reader cannot finish a strict prefix of the expected
+record, so reception exhausts without using either traffic key. Its general
+`actual` theorem also covers public ServerHello rejection, without a successful
+DH premise. `initial_actual` composes the strict-prefix case from connection
+entry and preserves the exact outer status, physical logs and startup entropy,
+using local ClientHello-write and ServerHello-read policies. Startup receipts
+now expose the native configuration, offered suites, absent ServerHello and
+read alignment needed for this composition.
+
+The module constructs a sequential entropy program for startup followed by
+the public client observer. Native executions in the strict-prefix case execute
+that program on precisely their recorded startup draws; no whole-tree
+admissibility premise or selected native witness is used. Its distribution has
+mass one and refines the ideal source under the local per-call randomness law.
+The distribution construction is total for arbitrary supplied server bytes,
+but native correspondence is established here only for strict ServerHello
+prefixes. It is not yet a joint client/server endpoint distribution theorem.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

@@ -90,6 +90,9 @@ let actual (x:X.functions{X.realizes x})
         Replay.receipt (observe x p256 config serialize fuel write index (Some? last) sample)
           after (Replay.startup_history history sample) final_history (Replay.startup_tail sample steps)
           (match last with | None -> status | Some inner -> inner) /\
+        Replay.configuration config (observe x p256 config serialize fuel write index (Some? last) sample)
+          (Replay.startup_tail sample steps) /\
+        (HT.reads_from B.empty steps ==> HT.reads_from B.empty (Replay.startup_tail sample steps)) /\
         HT.sent B.empty steps == HT.sent B.empty (Replay.startup_tail sample steps) /\
         HT.received B.empty steps == HT.received B.empty (Replay.startup_tail sample steps) /\
         HT.output_capacity 20000 steps /\ HT.certificate_checks 16384 steps /\

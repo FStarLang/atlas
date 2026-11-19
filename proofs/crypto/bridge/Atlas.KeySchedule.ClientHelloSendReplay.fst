@@ -44,6 +44,22 @@ private let empty_append (bytes:B.bytes)
   Seq.lemma_eq_intro (B.append B.empty bytes) bytes;
   Seq.lemma_eq_elim (B.append B.empty bytes) bytes
 
+private let sent_configuration (config:CS.connection_config) (before after:CS.connection_state)
+  (draws:TLS13.Crypto.RandomTrace.trace) (start:CS.handshake_start{CM.valid_start start})
+  : Lemma
+      (requires Startup.selected (CS.initial config) before draws /\
+        before.cs_model.model_handshake.hs_start == Some start /\
+        after == CM.sent_client_hello_state before (CM.client_hello_of_start start) (Production.packet start))
+      (ensures after.cs_model.model_config == config /\
+        after.cs_model.model_handshake.hs_server_hello == None /\
+        after.cs_model.model_handshake.hs_start == Some start /\
+        start.start_cipher_suites == config.config_cipher_suites)
+  =
+  reveal_opaque (`%Startup.selected) Startup.selected;
+  assert (CM.can_start_handshake (CS.initial config) start);
+  assert (before == CM.started_handshake_state (CS.initial config) start);
+  Production.state before after start
+
 let actual config before after draws history final_history capacity fuel steps last wire write index =
   Initial.initial config;
   Initial.selected_pending (CS.initial config) before draws capacity;
@@ -70,6 +86,7 @@ let actual config before after draws history final_history capacity fuel steps l
         E.bytes_inverse (Seq.slice (E.to_bytes wire) 0 (write index [] wire));
         assert (output.complete == HT.write_complete send.action);
         if HT.write_complete send.action then (
+          sent_configuration config before send.after draws start;
           Replay.sent_actual config draws send capacity;
           Transcript.sent config draws send capacity;
           match rest with
