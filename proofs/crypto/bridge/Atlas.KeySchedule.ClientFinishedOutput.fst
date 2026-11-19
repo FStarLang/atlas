@@ -79,11 +79,16 @@ let correspondence limit alg sequence build traffic step =
 private let drained_tail (initial:B.bytes) (tail:list HT.step)
   : Lemma
       (requires tail == [] \/ (exists (step:HT.step). tail == [step] /\ HT.Drained? step.action))
-      (ensures HT.sent initial tail == initial)
+      (ensures HT.sent initial tail == initial /\ read_free tail)
   =
   match tail with
   | [] -> ()
   | _::rest -> (match rest with | [] -> () | _::_ -> false_elim ())
+
+let rec read_free_history initial steps =
+  match steps with
+  | [] -> ()
+  | first::rest -> read_free_history initial rest
 
 let actual limit alg sequence build traffic write index fuel first after final_history tail last =
   Finished.workflow fuel first after final_history tail last;
@@ -106,6 +111,12 @@ private let rec successful_complete (steps:list HT.step)
   : Lemma (requires HT.successful steps) (ensures HT.complete steps) (decreases steps) =
   match steps with | [] -> () | _::rest -> successful_complete rest
 
+private let local_drained_read_free (first second:HT.step) (tail:list HT.step)
+  : Lemma
+      (requires HT.Local? first.action /\ HT.Drained? second.action /\ read_free tail)
+      (ensures read_free (first::second::tail))
+  = ()
+
 let completed limit alg sequence build traffic write index fuel origin after history final_history steps last =
   Finished.application_workflow origin fuel last after history final_history steps;
   Prefix.application_extract origin fuel last after history final_history steps;
@@ -114,6 +125,9 @@ let completed limit alg sequence build traffic write index fuel origin after his
   if fuel = 0 then ()
   else match steps with
   | install::drained::remaining ->
+    Finished.replay_local fuel after install (drained::remaining) last;
+    Prefix.application_selected origin install;
+    assert (HT.Drained? drained.action);
     Prefix.split_pair 0 install drained remaining;
     assert (L.splitAt 0 remaining == ([],remaining)) by (FStar.Tactics.trefl ());
     assert (L.splitAt 2 steps == ([install;drained],remaining));
@@ -126,11 +140,17 @@ let completed limit alg sequence build traffic write index fuel origin after his
       assert (L.length (install::drained::remaining) == 1 + (1 + L.length remaining))
         by (FStar.Tactics.trefl ());
       assert (remaining == []);
+      local_drained_read_free install drained remaining;
+      assert (last == DS.DriverWorkflowExhausted);
+      assert ((completion 1 build write index (E.from_bytes origin.cs_wire_log.raw_sent)
+        (E.from_bytes origin.cs_model.model_handshake.hs_transcript) (E.encode traffic)).status ==
+          DS.DriverWorkflowExhausted) by (FStar.Tactics.trefl ());
       assert (HT.sent origin.cs_wire_log.raw_sent steps == origin.cs_wire_log.raw_sent)
     ) else (
       positive_tail fuel;
       match remaining with
       | [] -> false_elim ()
       | first::tail ->
-        actual limit alg sequence build traffic write index (fuel-1) first after final_history tail last)
+        actual limit alg sequence build traffic write index (fuel-1) first after final_history tail last;
+        local_drained_read_free install drained remaining)
   | _ -> false_elim ()

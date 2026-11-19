@@ -78,6 +78,17 @@ let policy (write:Write.writer) (index:nat) (step:HT.step) : prop =
         FStar.SizeT.v result.ready_local_written
   | _ -> False
 
+let rec read_free (steps:list HT.step) : prop =
+  match steps with
+  | [] -> True
+  | first::rest -> not (HT.Network? first.action) /\ read_free rest
+
+val read_free_history (initial:B.bytes) (steps:list HT.step)
+  : Lemma
+      (requires read_free steps)
+      (ensures HT.received initial steps == initial /\ HT.reads_from initial steps)
+      (decreases steps)
+
 val actual (limit:nat) (alg:C.aead_alg) (sequence:nat)
   (build:builder{realizes limit alg sequence build}) (traffic:C.secret)
   (write:Write.writer) (index:nat) (fuel:pos)
@@ -94,7 +105,8 @@ val actual (limit:nat) (alg:C.aead_alg) (sequence:nat)
           (E.from_bytes first.before.cs_model.model_handshake.hs_transcript) (E.encode traffic) in
          result.status == last /\ result.attempted == 1 /\
          final_history == first.history /\
-         E.to_bytes result.sent == HT.sent first.before.cs_wire_log.raw_sent (first::tail)))
+         E.to_bytes result.sent == HT.sent first.before.cs_wire_log.raw_sent (first::tail) /\
+         read_free (first::tail)))
 
 let completion (fuel:nat) (build:builder) (write:Write.writer) (index:nat)
   (initial transcript:TLS.Types.bytes) (traffic:TLS.Secrets.secret) : result =
@@ -122,4 +134,4 @@ val completed (limit:nat) (alg:C.aead_alg) (sequence:nat)
           (E.from_bytes origin.cs_model.model_handshake.hs_transcript) (E.encode traffic) in
          result.status == last /\ result.attempted == (if fuel <= 1 then 0 else 1) /\
          final_history == history /\
-         E.to_bytes result.sent == HT.sent origin.cs_wire_log.raw_sent steps))
+         E.to_bytes result.sent == HT.sent origin.cs_wire_log.raw_sent steps /\ read_free steps))

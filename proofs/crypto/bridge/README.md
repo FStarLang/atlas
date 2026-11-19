@@ -2460,9 +2460,20 @@ silent drains are included, not omitted from the journal.
 This theorem takes the existing native receiving-prefix receipt, exact
 certificate journal, explicit per-step input/transcript/signature bounds, and
 public read-policy relation. It derives replay from those local obligations;
-it does not assume whole-execution replay equivalence. Deriving these scopes
-for the final paired endpoint execution, composing client Finished output, and
-constructing the joint probabilistic observation remain outstanding.
+it does not assume whole-execution replay equivalence.
+`ClientReceiveCompletion` now composes this receipt with client Finished output
+under the current client handshake key. The native receiving prefix is proved
+physically silent, and its reconstructed remaining fuel is proved to be the
+actual suffix's outer fuel. The composition retains zero/one-fuel exhaustion,
+authentication and input failure, partial Finished writes, exact physical output,
+and final workflow status. Application preparation and Finished output perform
+no further reads, so the receiving prefix also determines the whole journal's
+physical input. The native workflow's possible status range is derived rather
+than assumed.
+Per-step authentication/input scopes, completion transcript room, and public
+read/write policies remain explicit. Deriving them for the final paired endpoint
+execution and constructing its joint probabilistic observation remain
+outstanding; this deterministic composition is not yet the final crypto theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

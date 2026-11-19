@@ -12,6 +12,7 @@ module Certificate = Atlas.KeySchedule.ClientCertificate
 module Signature = Atlas.KeySchedule.ClientSignature
 module Flight = Atlas.KeySchedule.ClientFinished
 module SZ = FStar.SizeT
+module Seq = FStar.Seq
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -62,7 +63,9 @@ let complete step =
   | HT.Local local _ _ ->
     if local.ready_local_processed then (
       assert (local.ready_local_resp.network_out_len == 0sz);
-      zero_write local.ready_local_written local.ready_local_resp.network_out_len
+      zero_write local.ready_local_written local.ready_local_resp.network_out_len;
+      Seq.append_empty_r step.before.cs_wire_log.raw_sent;
+      Seq.lemma_eq_elim (B.append step.before.cs_wire_log.raw_sent B.empty) step.before.cs_wire_log.raw_sent
     )
   | _ -> false_elim ()
 

@@ -35,7 +35,9 @@ val step (alg:C.aead_alg) (traffic:C.secret) (step:HT.step)
         HT.valid step /\ Flight.whole_network step)
       (ensures frame alg traffic step.after /\
         step.after.cs_model.model_config == step.before.cs_model.model_config /\
-        step.final_history == step.history)
+        step.final_history == step.history /\ HT.write_complete step.action /\
+        HT.step_sent step.before.cs_wire_log.raw_sent step.action == step.before.cs_wire_log.raw_sent /\
+        step.after.cs_wire_log.raw_sent == step.before.cs_wire_log.raw_sent)
 
 val projection (alg:C.aead_alg) (traffic:C.secret) (st:CS.connection_state)
   : Lemma
@@ -61,5 +63,8 @@ val prefix (alg:C.aead_alg) (traffic:C.secret) (before after middle:CS.connectio
         HT.follows before after history final_history steps /\
         Finished.receiving_prefix_receipt before after history final_history steps middle)
       (ensures frame alg traffic middle /\ prefix_frames alg traffic steps /\
-        middle.cs_model.model_config == before.cs_model.model_config)
+        middle.cs_model.model_config == before.cs_model.model_config /\
+        HT.complete (fst (Finished.receiving_split steps)) /\
+        HT.sent before.cs_wire_log.raw_sent (fst (Finished.receiving_split steps)) == before.cs_wire_log.raw_sent /\
+        middle.cs_wire_log.raw_sent == before.cs_wire_log.raw_sent)
       (decreases steps)

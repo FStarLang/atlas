@@ -45,3 +45,9 @@ val head (fuel:pos) (after:CS.connection_state) (first:HT.step) (rest:list HT.st
              else rest == [] /\ last == DS.DriverWorkflowStepFailed
            else not action.ready_local_processed /\ network_tail fuel after rest last
          | _ -> False))
+
+val status (fuel:nat) (after:CS.connection_state) (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Workflow.replay_status fuel after steps == Some last)
+      (ensures last == DS.DriverWorkflowOk \/ last == DS.DriverWorkflowStepFailed \/ last == DS.DriverWorkflowExhausted)
+      (decreases steps)

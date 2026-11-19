@@ -53,7 +53,8 @@ let receiving (before:CS.connection_state) : prop =
 val complete (step:HT.step)
   : Lemma
       (requires HT.valid step /\ HT.Local? step.action /\ receiving step.before)
-      (ensures HT.write_complete step.action)
+      (ensures HT.write_complete step.action /\
+        HT.step_sent step.before.cs_wire_log.raw_sent step.action == step.before.cs_wire_log.raw_sent)
 
 val idle (hostname:B.bytes) (certificate:Certificate.verifier) (signature:Signature.verifier)
   (step:HT.step)

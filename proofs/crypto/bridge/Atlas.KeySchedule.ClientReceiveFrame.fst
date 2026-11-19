@@ -6,6 +6,7 @@ module Flight = Atlas.KeySchedule.ClientFlight
 module Finished = Atlas.KeySchedule.ClientFinished
 module Stream = Atlas.KeySchedule.ClientFlightStream
 module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
+module Local = Atlas.KeySchedule.ClientAuthenticationLocal
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -18,12 +19,15 @@ let installed origin =
 
 let step alg traffic step =
   (match step.HT.action with
-   | HT.Local _ _ _ -> Finished.receiving_local step
+   | HT.Local _ _ _ ->
+     Finished.receiving_local step;
+     Local.complete step
    | _ -> ());
   assert (Finished.receiving_step step);
   Finished.receiving_step_frame step;
   Flight.step_empty step;
-  Stream.step_read alg traffic step
+  Stream.step_read alg traffic step;
+  HT.step_sent_complete step
 
 let projection alg traffic st =
   match st.CS.cs_model.CS.model_control with

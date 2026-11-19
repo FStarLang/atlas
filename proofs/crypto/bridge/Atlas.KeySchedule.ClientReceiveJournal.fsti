@@ -113,5 +113,20 @@ val actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
         result.final_state.read_index == before.read_index + reads (fst (Flight.receiving_split steps)) /\
         rounds (fst (Flight.receiving_split steps)) <= fuel /\
         result.remaining == fuel - rounds (fst (Flight.receiving_split steps)) /\
-        result.stopped == stopped middle last))
+        result.stopped == stopped middle last /\
+        (result.stopped <> Run.FlightReceived ==>
+          snd (Flight.receiving_split steps) == [] /\ last <> DS.DriverWorkflowOk)))
       (decreases steps)
+
+val finished_tail (fuel:nat) (alg:C.aead_alg) (traffic:C.secret)
+  (before after middle:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Frame.frame alg traffic before /\
+        HT.follows before after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
+        Flight.receiving_prefix_receipt before after history final_history steps middle /\
+        middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified)
+      (ensures rounds (fst (Flight.receiving_split steps)) <= fuel /\
+        Workflow.replay_status (fuel - rounds (fst (Flight.receiving_split steps)))
+          after (snd (Flight.receiving_split steps)) == Some last)

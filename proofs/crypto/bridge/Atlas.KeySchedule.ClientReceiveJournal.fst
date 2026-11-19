@@ -127,6 +127,7 @@ let rec actual fuel input_limit transcript_limit alg hostname anchors time capac
               (Run.run fuel hostname certificate signature more read decoders finished build
                 (E.encode traffic) before).final_state (fst (Flight.receiving_split steps))
           )
+
         ) else (
           Local.idle hostname certificate signature first;
           match rest with
@@ -188,3 +189,23 @@ let rec actual fuel input_limit transcript_limit alg hostname anchors time capac
         )
       | _ -> false_elim ()
   )
+
+private let rec rounds_length (steps:list HT.step) (count:nat)
+  : Lemma
+      (requires FStar.List.Tot.length steps == 2*count)
+      (ensures rounds steps == count)
+      (decreases steps)
+  =
+  match steps with
+  | [] -> ()
+  | [_] -> false_elim ()
+  | first::second::rest ->
+    assert (FStar.List.Tot.length (first::second::rest) == 1 + (1 + FStar.List.Tot.length rest))
+      by (FStar.Tactics.trefl ());
+    rounds_length rest (count-1)
+
+let finished_tail fuel alg traffic before after middle history final_history steps last =
+  Flight.receiving_finished_fuel before after middle history final_history steps fuel last;
+  let count = FStar.IndefiniteDescription.indefinite_description_ghost nat
+    (Flight.receiving_fuel_receipt fuel after steps last) in
+  rounds_length (fst (Flight.receiving_split steps)) count
