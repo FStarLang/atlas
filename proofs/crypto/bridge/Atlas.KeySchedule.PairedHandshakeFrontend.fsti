@@ -106,6 +106,7 @@ val prefix_entry (plan:client_plan) (sent:TLS.Types.bytes) (remaining:nat)
 noeq type stage =
   | Stopped: observation -> stage
   | Protected: Sample.public_view -> Controller.flight_plan -> client_plan -> stage
+  | ProtectedPrefix: Sample.public_view -> Controller.flight_plan -> client_plan -> ClientPrefix.result -> stage
 
 type selection = C.x25519_public -> C.x25519_public -> stage
 
@@ -113,6 +114,7 @@ let erase (selected:stage) : Output.stage =
   match selected with
   | Stopped result -> Output.Stopped result.server_sent
   | Protected view server _ -> Output.Protected view server
+  | ProtectedPrefix view server _ _ -> Output.Protected view server
 
 let valid (serialize:Serialize.serializer) (select:selection) : prop =
   Frontend.valid serialize (fun client server -> erase (select client server))
@@ -123,6 +125,9 @@ let output (serialize:Serialize.serializer) (signing:option Signing.nonce)
   | Stopped result -> result
   | Protected view server client ->
     observe client (Output.output serialize signing (Output.Protected view server) server_key) client_key server_key
+  | ProtectedPrefix view server client prefix ->
+    observe_prefix client (Output.output serialize signing (Output.Protected view server) server_key)
+      prefix client_key server_key
 
 let protected (serialize:Serialize.serializer) (signing:option Signing.nonce)
   (test:observation -> Tot bool) (view:Sample.public_view) (server:Controller.flight_plan)
@@ -131,18 +136,28 @@ let protected (serialize:Serialize.serializer) (signing:option Signing.nonce)
   Adversary.observe=(fun left right -> test (output serialize signing (Protected view server client) left right))
 }
 
+let protected_prefix (serialize:Serialize.serializer) (signing:option Signing.nonce)
+  (test:observation -> Tot bool) (view:Sample.public_view) (server:Controller.flight_plan)
+  (client:client_plan) (prefix:ClientPrefix.result) : Adversary.protected = {
+  Adversary.hello=serialize view;
+  Adversary.observe=(fun left right ->
+    test (output serialize signing (ProtectedPrefix view server client prefix) left right))
+}
+
 let driver (serialize:Serialize.serializer) (select:selection)
   (signing:option Signing.nonce) (test:observation -> Tot bool) : Adversary.driver =
   fun client server ->
     match select (DH.decode client) (DH.decode server) with
     | Stopped result -> Adversary.Stopped (test result)
     | Protected view server client -> Adversary.Protected (protected serialize signing test view server client)
+    | ProtectedPrefix view server client prefix ->
+      Adversary.Protected (protected_prefix serialize signing test view server client prefix)
 
 let real_output (p:P.primitives) (x:X.functions) (serialize:Serialize.serializer)
   (signing:option Signing.nonce) (selected:stage) (client server:C.x25519_private) : observation =
   match selected with
   | Stopped result -> result
-  | Protected view _ _ ->
+  | Protected view _ _ | ProtectedPrefix view _ _ _ ->
     let shared = DH.shared x (DH.encode client) (DH.encode (x.public server)) in
     let keys = Material.no_psk p shared (serialize view) [] in
     output serialize signing selected keys.client_handshake keys.server_handshake

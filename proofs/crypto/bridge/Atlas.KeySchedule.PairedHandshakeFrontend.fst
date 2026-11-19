@@ -25,7 +25,7 @@ let compatible parse exchange serialize select signing test =
       (DH.encode (exchange.public client)) (DH.encode (exchange.public server)));
     match select (exchange.public client) (exchange.public server) with
     | Stopped _ -> ()
-    | Protected _ _ _ -> () in
+    | Protected _ _ _ | ProtectedPrefix _ _ _ _ -> () in
   FStar.Classical.forall_intro (fun client -> FStar.Classical.forall_intro (one client))
 
 let correspondence p exchange serialize select signing test client server =
@@ -40,3 +40,11 @@ let correspondence p exchange serialize select signing test client server =
       by (FStar.Tactics.norm [delta_only [`%Adversary.public_result; `%Adversary.evaluate; `%driver]; iota; zeta];
         FStar.Tactics.smt ());
     Adversary.protected_result p exchange (protected serialize signing test view server_plan client_plan) client server
+  | ProtectedPrefix view server_plan client_plan prefix ->
+    assert (Adversary.public_result p exchange (driver serialize select signing test) (client,server) ==
+      fst (Run.pair_result p exchange
+        (Adversary.adapter (protected_prefix serialize signing test view server_plan client_plan prefix)) client server))
+      by (FStar.Tactics.norm [delta_only [`%Adversary.public_result; `%Adversary.evaluate; `%driver]; iota; zeta];
+        FStar.Tactics.smt ());
+    Adversary.protected_result p exchange
+      (protected_prefix serialize signing test view server_plan client_plan prefix) client server

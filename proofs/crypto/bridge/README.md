@@ -2628,6 +2628,21 @@ mass one and refines the ideal source under the local per-call randomness law.
 The distribution construction is total for arbitrary supplied server bytes,
 but native correspondence is established here only for strict ServerHello
 prefixes. It is not yet a joint client/server endpoint distribution theorem.
+`ClientHelloOnlyReplay` proves key independence when the server sends exactly
+ServerHello and no protected flight, including exhaustion during derivation
+or installation. Together with strict-prefix exhaustion, it constructs a
+stopped paired stage for every unprotected ServerHello prefix.
+`ClientPublicPrefix` computes the client startup/ClientHello result from the
+public X25519 share and auxiliary samples, with no private exponent input,
+and proves agreement with the sampled connection prefix.
+`PairedHandshakePreparation` combines that prefix with a server stage and
+public-share-indexed client plans. The new `ProtectedPrefix` stage retains
+stopped client prefixes while still observing protected server output; complete
+client sends resume the public continuation. Erasing client observations
+recovers the original server stage, preserving its transcript compatibility
+and the existing paired cryptographic bound. These are public construction
+and compatibility results; native full-flight and joint-distribution
+correspondence still need to be discharged.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after
