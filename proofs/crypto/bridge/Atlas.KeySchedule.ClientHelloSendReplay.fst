@@ -16,6 +16,7 @@ module Hello = Atlas.KeySchedule.ClientHelloPrefix
 module Production = Atlas.KeySchedule.ClientHelloProduction
 module Transport = Atlas.KeySchedule.ClientHelloTransport
 module Replay = Atlas.KeySchedule.ClientHandshakeReplay
+module Transcript = Atlas.KeySchedule.ClientHelloTranscript
 module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
 module Output = Atlas.KeySchedule.ClientFinishedOutput
 module Records = Atlas.KeySchedule.Records
@@ -70,6 +71,7 @@ let actual config before after draws history final_history capacity fuel steps l
         assert (output.complete == HT.write_complete send.action);
         if HT.write_complete send.action then (
           Replay.sent_actual config draws send capacity;
+          Transcript.sent config draws send capacity;
           match rest with
           | drained::tail ->
             assert (HT.sent B.empty [send;drained] == HT.step_sent B.empty send.action)

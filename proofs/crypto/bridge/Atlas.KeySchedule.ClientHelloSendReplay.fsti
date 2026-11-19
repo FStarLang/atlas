@@ -12,6 +12,7 @@ module Sampling = Atlas.KeySchedule.ClientStartupSampling
 module Metadata = Atlas.KeySchedule.ClientHelloSampling
 module Production = Atlas.KeySchedule.ClientHelloProduction
 module Replay = Atlas.KeySchedule.ClientHandshakeReplay
+module Transcript = Atlas.KeySchedule.ClientHelloTranscript
 module Round = Atlas.KeySchedule.ClientReceiveRound
 module Write = Atlas.KeySchedule.WriteReplay
 module Records = Atlas.KeySchedule.Records
@@ -57,7 +58,8 @@ let receipt (outcome:result) (after:CS.connection_state) (history final_history:
        HT.valid send /\ HT.write_complete send.action /\ HT.Drained? drained.action /\
        send.final_history == history /\ drained.final_history == history /\
        E.to_bytes sent == send.after.cs_wire_log.raw_sent /\
-       Round.matches (Replay.initial (E.from_bytes send.after.cs_model.model_handshake.hs_transcript)) send.after /\
+       Transcript.payload sent == E.from_bytes send.after.cs_model.model_handshake.hs_transcript /\
+       Round.matches (Replay.initial (Transcript.payload sent)) send.after /\
        HT.follows send.after after history final_history tail /\
        Workflow.replay_status remaining after tail == Some last /\
        HT.sent B.empty steps == HT.sent (E.to_bytes sent) tail /\

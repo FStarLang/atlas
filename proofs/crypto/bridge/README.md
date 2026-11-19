@@ -2588,6 +2588,10 @@ write yields the exact remaining fuel, fresh public receiving entry and native
 continuation after the silent drain; removing startup preserves both physical
 byte logs. Its current interface takes a matching serialized ClientHello and
 a local write policy, rather than assuming a whole-execution correspondence.
+`ClientHelloTranscript` computes the initial receiving transcript from the
+completed public ClientHello record bytes. The send receipt exposes that
+equality and the corresponding public receiving entry directly; no native
+transcript witness or private startup field is needed to construct the entry.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after
