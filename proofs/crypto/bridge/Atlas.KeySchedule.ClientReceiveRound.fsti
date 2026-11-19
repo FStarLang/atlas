@@ -28,6 +28,13 @@ let matches (public:Run.state) (actual:CS.connection_state) : prop =
   public.authentication == Auth.project actual /\
   E.to_bytes public.received == B.append actual.cs_wire_log.raw_received (E.to_bytes public.pending)
 
+val drained (before:Run.state) (step:HT.step)
+  : Lemma
+      (requires matches before step.before /\ HT.valid step /\ HT.Drained? step.action /\
+        CS.protected_handshake_buffer_empty step.before.cs_model)
+      (ensures matches before step.after /\ step.after == step.before /\
+        step.final_history == step.history)
+
 val network (fuel:pos) (input_limit transcript_limit:nat) (alg:C.aead_alg)
   (sequence:nat{sequence < 4}) (hostname:B.bytes)
   (certificate:Certificate.verifier) (signature:Signature.verifier)

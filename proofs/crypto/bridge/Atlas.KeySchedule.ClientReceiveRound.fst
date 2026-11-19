@@ -10,6 +10,7 @@ module Input = Atlas.KeySchedule.ClientInput
 module Auth = Atlas.KeySchedule.ClientAuthenticationInput
 module Local = Atlas.KeySchedule.ClientAuthenticationLocal
 module Flight = Atlas.KeySchedule.ClientFinished
+module BufferedFlight = Atlas.KeySchedule.ClientFlight
 module Transport = Atlas.KeySchedule.ClientReceiveTransport
 module BN = TLS13.Impl.Client.Driver.BufferedNetwork
 module BS = Common.BufferedStream
@@ -21,6 +22,9 @@ private let rec encoded_count (chunks:list B.bytes)
   : Lemma (L.length (L.map E.from_bytes chunks) == L.length chunks)
       (decreases chunks)
   = match chunks with | [] -> () | _::rest -> encoded_count rest
+
+let drained before step =
+  BufferedFlight.empty_drain step.HT.before step.HT.after
 
 let network fuel input_limit transcript_limit alg sequence hostname certificate signature more read
   decoders finished build traffic before st0 st1 old_network network old_app app execution =

@@ -50,6 +50,18 @@ let receiving (before:CS.connection_state) : prop =
   Some? before.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic /\
   Some? before.cs_model.model_handshake.hs_keys.ks_server_handshake_traffic
 
+val idle (hostname:B.bytes) (certificate:Certificate.verifier) (signature:Signature.verifier)
+  (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ receiving step.before /\
+        (match step.action with
+         | HT.Local local _ _ -> not local.ready_local_action.next_local_ready
+         | _ -> False))
+      (ensures step.after == step.before /\ step.final_history == step.history /\
+        HT.write_complete step.action /\ HT.continuing step.action /\
+        not (run hostname certificate signature (Receive.project step.before)
+          (Auth.project step.before)).selected)
+
 val actual (hostname anchors:B.bytes) (time:nat)
   (capacity:nat{capacity <= Bounds.max_public_key_len})
   (certificate:Certificate.verifier{

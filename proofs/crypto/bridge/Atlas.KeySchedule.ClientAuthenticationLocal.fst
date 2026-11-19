@@ -70,6 +70,13 @@ private let complete (step:HT.step)
     )
   | _ -> false_elim ()
 
+let idle hostname certificate signature step =
+  selection step;
+  complete step;
+  match step.HT.action with
+  | HT.Local local _ _ -> assert (not local.ready_local_processed)
+  | _ -> false_elim ()
+
 let actual hostname anchors time capacity certificate key_limit input_limit signature_limit signature step =
   selection step;
   complete step;

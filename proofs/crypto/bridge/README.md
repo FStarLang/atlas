@@ -2435,6 +2435,15 @@ derives the actual pending input, reconstructs both public state projections and
 the transport cursor, and distinguishes successful input, rejection, and read
 exhaustion. The whole-journal induction, including silent drains and outer-fuel
 accounting, remains to be composed with client Finished output.
+`ClientReceiveFrame` derives the receive invariant from actual handshake-key
+installation, preserves it across native receiving steps and the complete
+receiving prefix, and derives the public decoder position and record sequence
+from the installed server traffic key. This avoids assuming per-step
+key/sequence alignment. No-action local probes and empty-buffer drains are
+proved to stutter the actual state and entropy; the public round relation is
+preserved through those drains. Authentication scope, transcript/input bounds,
+transport policy, and whole-controller fuel correspondence still require
+composition.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
