@@ -20,6 +20,9 @@ module B = TLS13.Bytes
 module Startup = Atlas.KeySchedule.ClientStartup
 module Production = Atlas.KeySchedule.ClientHelloProduction
 module Initial = Atlas.KeySchedule.ClientInitialPrefix
+module Stream = Atlas.KeySchedule.ClientFlightStream
+module ReceiveBounds = Atlas.KeySchedule.ClientReceiveBounds
+module BufferedFlight = Atlas.KeySchedule.ClientFlight
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -75,6 +78,22 @@ let actual fuel input_limit transcript_limit alg hostname anchors time capacity 
   Completion.actual transcript_limit alg 0 output client server write write_index fuel receiving
     st0 after middle history final_history steps last;
   E.bytes_inverse (HT.received (E.to_bytes before.Run.received) steps)
+
+let stream_actual flight wire_initial fuel alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before client server st0 after history final_history steps last =
+  ReceiveBounds.journal flight alg server wire_initial st0 after history final_history steps
+    key_limit signature_input_limit signature_limit;
+  Stream.receive_workflow flight alg server wire_initial st0 after history final_history steps fuel last;
+  let middle = FStar.IndefiniteDescription.indefinite_description_ghost CS.connection_state
+    (fun middle ->
+      BufferedFlight.completion_receipt flight st0 after history final_history steps fuel last middle /\
+      Stream.read_alignment alg server middle /\ Stream.wire_alignment flight alg server wire_initial middle) in
+  if middle.cs_model.model_control = CS.ControlHandshaking CS.HsServerFinishedVerified then
+    BufferedFlight.finished_room flight middle;
+  actual fuel ReceiveBounds.input_limit ReceiveBounds.transcript_limit alg hostname anchors time capacity certificate
+    key_limit signature_input_limit signature_limit signature more read decoders finished build output
+    write write_index initial before client server st0 after middle history final_history steps last
 
 private let rec successful_complete (steps:list HT.step)
   : Lemma (requires HT.successful steps) (ensures HT.complete steps) (decreases steps)

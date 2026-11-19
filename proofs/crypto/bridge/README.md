@@ -2543,6 +2543,20 @@ production. `sent_actual` derives that relation from an actual completed
 ClientHello send, including fresh key slots, the native transcript bound and
 the exact physical output. It does not retain the selected private seed in
 the public entry or assume that a partial ClientHello write completed.
+`ClientReceiveBounds` derives receiving-input and transcript limits from the
+typed honest flight and causal physical stream. Every remaining protected
+wire suffix is bounded by the number of records left times 16645 bytes;
+buffered input is a prefix of that suffix, even when reads coalesce records.
+The receiving transcript is bounded by 33507 bytes. Its journal induction
+derives the decoder/transcript part of `ClientReceiveJournal.scope`, leaving
+the signature-profile obligations explicit.
+`ClientHandshakeReplay.stream_actual` composes those bounds with the stream's
+receiving-prefix receipt and Finished transcript room, so callers no longer
+supply those three facts independently. It preserves actual status, physical
+bytes, read cursor, write attempts and entropy. Signature and certificate
+scope, whole-network checks and transport policies remain premises; this
+does not construct the actual endpoint entropy tree or discharge the final
+paired endpoint distribution theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

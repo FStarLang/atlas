@@ -40,6 +40,8 @@ module M = TLS13.Messages
 module History = Common.TCP.History
 module Startup = Atlas.KeySchedule.ClientStartup
 module Production = Atlas.KeySchedule.ClientHelloProduction
+module Stream = Atlas.KeySchedule.ClientFlightStream
+module ReceiveBounds = Atlas.KeySchedule.ClientReceiveBounds
 
 type result = { receiving:Run.result; output:Output.result }
 
@@ -217,6 +219,50 @@ val actual (fuel:nat) (input_limit transcript_limit:nat) (alg:C.aead_alg)
         (middle.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified ==>
           B.length middle.cs_model.model_handshake.hs_transcript <= transcript_limit /\
           B.length middle.cs_model.model_handshake.hs_transcript + 36 <= Bounds.max_transcript_len) /\
+        Output.completion_policy write write_index (snd (Flight.receiving_split steps)))
+      (ensures (
+        let result = run fuel hostname certificate signature more read decoders finished build output
+          write write_index initial before (E.encode client) (E.encode server) in
+        result.output.status == last /\
+        E.to_bytes result.output.sent == HT.sent st0.cs_wire_log.raw_sent steps /\
+        E.to_bytes result.receiving.final_state.received == HT.received (E.to_bytes before.received) steps /\
+        result.receiving.final_state.read_index == before.read_index + Journal.reads (fst (Flight.receiving_split steps)) /\
+        result.output.attempted == (if result.receiving.stopped = Run.FlightReceived && result.receiving.remaining > 1 then 1 else 0) /\
+        final_history == history))
+
+val stream_actual (flight:BufferedFlight.server_flight) (wire_initial:B.bytes)
+  (fuel:nat) (alg:C.aead_alg)
+  (hostname anchors:B.bytes) (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
+  (certificate:Certificate.verifier{
+    Certificate.realizes Certificate.wire_bound Certificate.wire_bound
+      hostname anchors time capacity certificate})
+  (key_limit signature_input_limit signature_limit:nat)
+  (signature:Signature.verifier{Signature.realizes key_limit signature_input_limit signature_limit signature})
+  (more:Read.classifier{Read.realizes more}) (read:Read.reader)
+  (decoders:Receive.decoder_family{Receive.realizes_family ReceiveBounds.input_limit alg decoders})
+  (finished:Finished.builder{Finished.realizes ReceiveBounds.transcript_limit finished})
+  (build:Auth.builder{Auth.realizes ReceiveBounds.transcript_limit build})
+  (output:Output.builder{Output.realizes ReceiveBounds.transcript_limit alg 0 output})
+  (write:Write.writer) (write_index:nat) (initial:TLS.Types.bytes) (before:Run.state)
+  (client server:C.secret) (st0 after:CS.connection_state) (history final_history:RT.trace)
+  (steps:list HT.step) (last:DS.driver_workflow_status)
+  : Lemma
+      (requires Round.matches before st0 /\ Frame.frame alg server st0 /\ Flight.receiving_control st0 /\
+        Output.writing st0 alg 0 client /\ Auth.certificate_consistent before.authentication /\
+        initial == E.from_bytes st0.cs_wire_log.raw_sent /\
+        st0.cs_model.model_config.config_role == CS.ClientEndpoint /\
+        st0.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        st0.cs_model.model_config.config_server_name == hostname /\
+        st0.cs_model.model_config.config_trust_store.X.anchors == anchors /\
+        st0.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
+        Stream.receiving_state flight alg server wire_initial st0 /\
+        Stream.causal_reads flight alg server wire_initial steps /\
+        ReceiveBounds.signatures key_limit signature_input_limit signature_limit steps /\
+        Journal.policy read before.read_index before.received steps /\
+        BufferedFlight.whole_networks steps /\ Flight.network_room steps /\
+        HT.certificate_checks capacity steps /\ HT.reads_from (E.to_bytes before.received) steps /\
+        HT.follows st0 after history final_history steps /\
+        Workflow.replay_status fuel after steps == Some last /\
         Output.completion_policy write write_index (snd (Flight.receiving_split steps)))
       (ensures (
         let result = run fuel hostname certificate signature more read decoders finished build output
