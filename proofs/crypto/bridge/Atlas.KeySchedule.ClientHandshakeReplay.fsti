@@ -38,8 +38,58 @@ module HelloWire = Atlas.KeySchedule.ClientServerHelloWire
 module W = TLS13.Wire.Spec
 module M = TLS13.Messages
 module History = Common.TCP.History
+module Startup = Atlas.KeySchedule.ClientStartup
+module Production = Atlas.KeySchedule.ClientHelloProduction
 
 type result = { receiving:Run.result; output:Output.result }
+
+let initial (transcript:TLS.Types.bytes) : Run.state = {
+  Run.public={Receive.metadata={
+    Input.client=true; Input.control=CS.ControlHandshaking CS.HsClientHelloSent;
+    Input.extensions_seen=false; Input.certificate_seen=false; Input.leaf_present=false;
+    Input.certificate_verify_seen=false; Input.verify_input_present=false;
+    Input.peer_validated=false; Input.finished_seen=false; Input.traffic_present=false; Input.master_present=false};
+    Receive.sequence=0; Receive.transcript=transcript};
+  Run.authentication={Auth.certificate=None; Auth.leaf=None; Auth.peer=None; Auth.signature=None;
+    Auth.verify_input=None; Auth.signature_verified=false};
+  Run.received=[]; Run.pending=[]; Run.read_index=0
+}
+
+val initial_actual (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
+  (start:CS.handshake_start{CM.valid_start start}) (initialized after:CS.connection_state)
+  (draws:RT.trace) (transcript:TLS.Types.bytes)
+  : Lemma
+      (requires Startup.selected (CS.initial config) initialized draws /\
+        initialized.cs_model.model_handshake.hs_start == Some start /\
+        after == CM.sent_client_hello_state initialized (CM.client_hello_of_start start) (Production.packet start) /\
+        transcript == E.from_bytes (W.serialize_handshake (M.ClientHello (CM.client_hello_of_start start))))
+      (ensures Round.matches (initial transcript) after /\
+        Auth.certificate_consistent (initial transcript).authentication /\
+        HelloPrefix.pending after /\
+        after.cs_model.model_config == config /\
+        after.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        after.cs_model.model_handshake.hs_client_finished == None /\
+        after.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        after.cs_wire_log.raw_sent == Production.packet start)
+
+val sent_actual (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
+  (draws:RT.trace) (send:HT.step) (capacity:nat{1766 <= capacity})
+  : Lemma
+      (requires Startup.selected (CS.initial config) send.before draws /\
+        HT.valid send /\ HT.output_capacity capacity [send] /\ HT.write_complete send.action /\
+        (match send.action with
+         | HT.Local result _ _ -> result.ready_local_resp.status == TLS13.Impl.Client.Types.StepOk
+         | _ -> False))
+      (ensures (
+        let entry = initial (E.from_bytes send.after.cs_model.model_handshake.hs_transcript) in
+        Round.matches entry send.after /\ Auth.certificate_consistent entry.authentication /\
+        HelloPrefix.pending send.after /\ send.after.cs_model.model_config == config /\
+        send.after.cs_model.model_handshake.hs_keys.ks_shared_secret == None /\
+        send.after.cs_model.model_handshake.hs_client_finished == None /\
+        send.after.cs_model.model_handshake.hs_keys.ks_client_application_traffic == None /\
+        B.length send.after.cs_model.model_handshake.hs_transcript <= 16640 /\
+        HT.step_sent B.empty send.action == send.after.cs_wire_log.raw_sent /\
+        send.final_history == send.history))
 
 let derived (before:Run.state) : Run.state =
   {before with Run.public={before.public with Receive.metadata={before.public.metadata with Input.master_present=true}}}

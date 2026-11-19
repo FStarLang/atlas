@@ -17,8 +17,44 @@ module HelloWire = Atlas.KeySchedule.ClientServerHelloWire
 module HelloNative = Atlas.KeySchedule.ClientServerHello
 module Seq = FStar.Seq
 module B = TLS13.Bytes
+module Startup = Atlas.KeySchedule.ClientStartup
+module Production = Atlas.KeySchedule.ClientHelloProduction
+module Initial = Atlas.KeySchedule.ClientInitialPrefix
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
+
+private let empty_prefix (bytes:B.bytes)
+  : Lemma (B.append B.empty bytes == bytes)
+  =
+  Seq.lemma_eq_intro (B.append B.empty bytes) bytes;
+  Seq.lemma_eq_elim (B.append B.empty bytes) bytes
+
+let initial_actual config start initialized after draws transcript =
+  Startup.selected_frame (CS.initial config) initialized draws;
+  Production.state initialized after start;
+  reveal_opaque (`%Startup.selected) Startup.selected;
+  let actual = FStar.IndefiniteDescription.indefinite_description_ghost CS.handshake_start
+    (fun selected -> initialized == CM.started_handshake_state (CS.initial config) selected) in
+  assert (actual == start);
+  Seq.lemma_eq_intro (E.to_bytes []) B.empty;
+  Seq.lemma_eq_elim (E.to_bytes []) B.empty;
+  empty_prefix B.empty;
+  empty_prefix (Production.packet start);
+  let fragment = TLS13.Wire.Spec.serialize_handshake (TLS13.Messages.ClientHello (CM.client_hello_of_start start)) in
+  empty_prefix fragment
+
+let sent_actual config draws send capacity =
+  Initial.initial config;
+  Initial.selected_pending (CS.initial config) send.HT.before draws capacity;
+  Startup.selected_frame (CS.initial config) send.before draws;
+  Production.actual send capacity;
+  let start = Some?.v send.before.cs_model.model_handshake.hs_start in
+  Production.state send.before send.after start;
+  let fragment = TLS13.Wire.Spec.serialize_handshake (TLS13.Messages.ClientHello (CM.client_hello_of_start start)) in
+  empty_prefix fragment;
+  initial_actual config start send.before send.after draws
+    (E.from_bytes send.after.cs_model.model_handshake.hs_transcript);
+  HT.step_sent_complete send
 
 let derived_actual origin shared before =
   Derive.derived origin shared

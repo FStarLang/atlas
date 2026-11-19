@@ -2535,6 +2535,14 @@ local obligations; deriving them for the endpoint execution, connecting startup,
 and constructing the joint probabilistic observation are still required.
 This is not a general arbitrary-ServerHello decoder correspondence or a paired
 probabilistic endpoint theorem.
+`ClientHandshakeReplay.initial` constructs the pre-ServerHello public entry
+solely from the public ClientHello transcript: empty receive buffers and read
+cursor, fresh authentication metadata and no installed traffic keys.
+`initial_actual` relates it to native successful startup and ClientHello
+production. `sent_actual` derives that relation from an actual completed
+ClientHello send, including fresh key slots, the native transcript bound and
+the exact physical output. It does not retain the selected private seed in
+the public entry or assume that a partial ClientHello write completed.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
