@@ -60,6 +60,7 @@ let receipt (outcome:result) (after:CS.connection_state) (history final_history:
        E.to_bytes sent == send.after.cs_wire_log.raw_sent /\
        Transcript.payload sent == E.from_bytes send.after.cs_model.model_handshake.hs_transcript /\
        Round.matches (Replay.initial (Transcript.payload sent)) send.after /\
+       Atlas.KeySchedule.ClientServerHelloPrefix.pending send.after /\
        HT.follows send.after after history final_history tail /\
        Workflow.replay_status remaining after tail == Some last /\
        HT.sent B.empty steps == HT.sent (E.to_bytes sent) tail /\

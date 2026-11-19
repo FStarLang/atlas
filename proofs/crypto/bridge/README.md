@@ -2604,6 +2604,12 @@ policy from the actual physical journal and proves the same exhaustion,
 output silence and unchanged entropy. Its ServerHello profile argument is
 only a proof witness for prefix classification; no ServerHello arrival,
 server secret or successful DH exchange is assumed.
+Its `initial_actual` theorem composes this replay from the native connection
+entry, including connection failure, startup rejection, partial ClientHello
+output and a completed send followed by exhausted reads. It identifies the
+outer connection status, both physical byte logs and the complete final RNG
+history with the computed terminal prefix. `empty_suffix` derives empty-input
+alignment after removing startup and send/drain steps.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

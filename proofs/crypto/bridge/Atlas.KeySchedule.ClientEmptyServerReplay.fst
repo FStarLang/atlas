@@ -21,6 +21,16 @@ module Transport = Atlas.KeySchedule.ClientFlightTransport
 module Round = Atlas.KeySchedule.ClientReceiveRound
 module BS = Common.BufferedStream
 module History = Common.TCP.History
+module Connect = TLS13.Impl.Client.Driver.Connect
+module Entry = Atlas.KeySchedule.ClientConnectReplay
+module Initial = Atlas.KeySchedule.ClientInitialReplay
+module Sampling = Atlas.KeySchedule.ClientStartupSampling
+module Metadata = Atlas.KeySchedule.ClientHelloSampling
+module Serialize = Atlas.KeySchedule.HelloSerializer
+module X = Atlas.KeySchedule.X25519
+module Send = Atlas.KeySchedule.ClientHelloSendReplay
+module Transcript = Atlas.KeySchedule.ClientHelloTranscript
+module Split = Atlas.KeySchedule.ClientInstallationPrefix
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -89,6 +99,23 @@ let rec empty_policy (index:nat) (chunks:list B.bytes)
     empty_extend [];
     empty_policy (index+1) rest
 
+let rec empty_suffix (count:nat) (steps:list HT.step)
+  : Lemma
+      (requires HT.reads_from B.empty steps /\ HT.received B.empty steps == B.empty)
+      (ensures HT.reads_from B.empty (snd (L.splitAt count steps)) /\
+        HT.received B.empty (snd (L.splitAt count steps)) == B.empty)
+      (decreases count)
+  =
+  if count = 0 then (
+    assert (L.splitAt 0 steps == ([],steps)) by (FStar.Tactics.trefl ())
+  ) else match steps with
+  | [] -> ()
+  | first::rest ->
+    let next = HT.step_received B.empty first.action in
+    Transport.journal_extends next rest;
+    empty_bytes next;
+    empty_suffix (count-1) rest
+
 let actual (hello:TLS13.Wire.Generated.ServerHello.serverHello{Wire.profile hello})
   (before:Run.state) (origin:CS.connection_state{Prefix.pending origin})
   (after:CS.connection_state) (history final_history:RT.trace)
@@ -129,3 +156,65 @@ let actual (hello:TLS13.Wire.Generated.ServerHello.serverHello{Wire.profile hell
     assert (HT.sent origin.cs_wire_log.raw_sent [first;network] == origin.cs_wire_log.raw_sent)
       by (FStar.Tactics.norm [delta_only [`%HT.sent]; iota; zeta]; FStar.Tactics.smt ())
   | _ -> false_elim ()
+
+let terminal (prefix:Send.result) : Pair.observation =
+  match prefix with
+  | Send.Stopped sent status ->
+    {Pair.server_sent=[]; Pair.client_sent=sent; Pair.client_received=[]; Pair.client_status=status}
+  | Send.Sent sent _ ->
+    {Pair.server_sent=[]; Pair.client_sent=sent; Pair.client_received=[]; Pair.client_status=DS.DriverWorkflowExhausted}
+
+private let entry_empty (transcript:TLS.Types.bytes) (st:CS.connection_state)
+  : Lemma
+      (requires Round.matches (Client.initial transcript) st)
+      (ensures st.cs_wire_log.raw_received == B.empty)
+  = empty_bytes st.cs_wire_log.raw_received
+
+let initial_actual (x:X.functions{X.realizes x})
+  (p256:Metadata.p256_public_function{Metadata.realizes_p256 p256}) (config:Initial.config)
+  (serialize:Serialize.client_serializer{Serialize.client_agrees config serialize})
+  (hello:TLS13.Wire.Generated.ServerHello.serverHello{Wire.profile hello})
+  (after:CS.connection_state) (history final_history:RT.trace) (fuel:nat)
+  (steps:list HT.step) (status:DS.driver_workflow_status) (last:option DS.driver_workflow_status)
+  (write:Write.writer) (index:nat)
+  : Ghost (option Sampling.outcome)
+      (requires HT.follows (CS.initial config) after history final_history steps /\
+        Connect.completion (CS.initial config) after history final_history fuel status last steps /\
+        Send.policy write index (snd (L.splitAt 2 steps)) /\
+        HT.reads_from B.empty steps /\ HT.received B.empty steps == B.empty)
+      (ensures (fun sample ->
+        let result = terminal (Entry.observe x p256 config serialize fuel write index (Some? last) sample) in
+        result.client_status == status /\ E.to_bytes result.client_sent == HT.sent B.empty steps /\
+        E.to_bytes result.client_received == HT.received B.empty steps /\
+        final_history == Send.startup_history history sample))
+  =
+  let sample = Entry.actual x p256 config serialize after history final_history fuel steps status last write index in
+  let prefix = Entry.observe x p256 config serialize fuel write index (Some? last) sample in
+  empty_bytes (E.to_bytes []);
+  (match prefix with
+   | Send.Stopped _ stopped ->
+     assert (stopped == status);
+     assert (final_history == Send.startup_history history sample)
+   | Send.Sent sent remaining ->
+     assert (Some? last);
+     let inner = Some?.v last in
+     assert (prefix == Initial.observe x p256 config serialize fuel write index sample);
+     assert (prefix == Send.from_initial fuel sample (Metadata.metadata_ready config)
+       (Initial.packet x p256 config serialize sample) write index);
+     assert (Some? sample /\ (Some?.v sample).successful);
+     empty_suffix 2 steps;
+     let suffix = Send.startup_tail sample steps in
+     assert (suffix == snd (L.splitAt 2 steps));
+     (match suffix with
+      | send::drained::tail ->
+        empty_suffix 2 suffix;
+        Split.split_pair 0 send drained tail;
+        assert (L.splitAt 0 tail == ([],tail)) by (FStar.Tactics.trefl ());
+        entry_empty (Transcript.payload sent) send.after;
+        actual hello (Client.initial (Transcript.payload sent)) send.after after
+          (Send.startup_history history sample) final_history tail remaining inner;
+        assert (inner == DS.DriverWorkflowExhausted);
+        assert (status == inner);
+        assert (final_history == Send.startup_history history sample)
+      | _ -> false_elim ()));
+  sample
