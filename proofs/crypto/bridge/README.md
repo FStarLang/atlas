@@ -2399,6 +2399,14 @@ buffered receive replay, validation, and signature decisions. Together with an
 actual selected validation action, it discharges the public verifier's chain
 scope without a separate recorded certificate premise. These local results still
 need composition into the whole receive/authentication controller.
+`ClientAuthenticationLocal` now combines the public certificate and signature
+decisions with an exhaustive local selector for the installed-handshake receive
+phases. It proves exact agreement with the actual local probe, including the
+no-action case that proceeds to network input, both authentication rejection
+cases, public state updates, unchanged entropy, and physical silence. Its
+signature branch retains the explicit bounded P-256 credential/scheme scope;
+its certificate branch supports all issuer algorithms of the bounded validator.
+The public certificate/leaf invariant is preserved by this combined dispatch.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
