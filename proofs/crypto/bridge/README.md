@@ -2665,6 +2665,14 @@ with outer connection success, which also checks read-ahead and installed
 application keys. The server bytes, honest-flight profile and local continuation
 policies remain inputs; constructing and identifying the joint native endpoint
 distribution remains separate work.
+`PairedStartupReplay` identifies this sampled client observer with the
+prefix-aware paired real experiment, using the same two handshake keys for
+server output and client processing. For protected stages,
+`prepared_transcript` derives equality of the schedule transcript and the
+client's public-byte transcript from the two serializer contracts, rather than
+assuming that equality. Unprotected stages use the established key-independent
+replay. This is pointwise sample correspondence; it does not yet identify a
+joint native endpoint entropy distribution with the paired mixture.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

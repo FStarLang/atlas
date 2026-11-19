@@ -17,6 +17,7 @@ module Replay = Atlas.KeySchedule.ClientHandshakeReplay
 module Round = Atlas.KeySchedule.ClientReceiveRound
 module E = Atlas.KeySchedule.Encoding
 module Seq = FStar.Seq
+module Clear = Atlas.KeySchedule.CleartextWire
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -25,6 +26,19 @@ let payload (wire:TLS.Types.bytes) : TLS.Types.bytes =
   if B.length bytes < 5 then []
   else E.from_bytes (Seq.slice bytes 5 (B.length bytes))
 
+let cleartext (msg:M.handshake_msg{B.length (W.serialize_handshake msg) <= 16640})
+  : Lemma (payload (E.from_bytes (Clear.packet msg)) == E.from_bytes (W.serialize_handshake msg))
+  =
+  let fragment = W.serialize_handshake msg in
+  let header = Reveal.serialize_record_header T.Handshake (B.length fragment) in
+  Reveal.lemma_serialize_record_reveal T.Handshake fragment;
+  Reveal.lemma_serialize_handshake_record_header_reveal (B.length fragment);
+  assert (B.length header == 5);
+  Seq.lemma_eq_elim (Clear.packet msg) (B.append header fragment);
+  E.bytes_inverse (Clear.packet msg);
+  Seq.lemma_eq_intro (Seq.slice (Clear.packet msg) 5 (B.length (Clear.packet msg))) fragment;
+  Seq.lemma_eq_elim (Seq.slice (Clear.packet msg) 5 (B.length (Clear.packet msg))) fragment
+
 let packet (start:CS.handshake_start{CM.valid_start start})
   : Lemma (payload (E.from_bytes (Production.packet start)) ==
       E.from_bytes (W.serialize_handshake (M.ClientHello (CM.client_hello_of_start start))))
@@ -32,16 +46,8 @@ let packet (start:CS.handshake_start{CM.valid_start start})
   Hello.actual start;
   Hello.constructed (Hello.of_start start) start.start_client_key_share_public;
   let msg = M.ClientHello (CM.client_hello_of_start start) in
-  let fragment = W.serialize_handshake msg in
-  let header = Reveal.serialize_record_header T.Handshake (B.length fragment) in
   W.lemma_serialize_tls_message_handshake msg;
-  Reveal.lemma_serialize_record_reveal T.Handshake fragment;
-  Reveal.lemma_serialize_handshake_record_header_reveal (B.length fragment);
-  assert (B.length header == 5);
-  Seq.lemma_eq_elim (Production.packet start) (B.append header fragment);
-  E.bytes_inverse (Production.packet start);
-  Seq.lemma_eq_intro (Seq.slice (Production.packet start) 5 (B.length (Production.packet start))) fragment;
-  Seq.lemma_eq_elim (Seq.slice (Production.packet start) 5 (B.length (Production.packet start))) fragment
+  cleartext msg
 
 private let empty_append (bytes:B.bytes)
   : Lemma (B.append B.empty bytes == bytes)
