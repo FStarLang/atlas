@@ -2482,14 +2482,18 @@ outstanding; this deterministic composition is not yet the final crypto theorem.
 two-key public computation. Its `actual` theorem invokes the two correspondence
 proofs, rather than assuming their conclusions, and identifies the full native
 journal's status, physical sent/received bytes, read cursor, write-attempt count,
-and unchanged entropy. Its entry point is after handshake-key installation;
-public reconstruction of that entry and derivation of the remaining scoped
-premises are still required for the endpoint theorem.
+and unchanged entropy. Its entry point is after handshake-key installation.
 Its `installed` constructor now reconstructs the receiving entry from pre-installation
 public projections without taking either secret key. `installed_actual` proves
 that it matches both actual handshake-key installations and derives the native
-read/write key frames. Connecting the earlier ServerHello receive and the
-installation rounds' fuel to this constructor remains required.
+read/write key frames. `from_pending` now includes the two installation rounds:
+zero/one-round fuel stops without installing fictitious public receive metadata,
+and sufficient fuel continues the public replay with exactly two fewer rounds.
+`pending_actual` extracts the native installation prefix and composes its
+read/write silence with the remaining replay, preserving full physical input,
+output, terminal status, and entropy. The earlier ServerHello reception and
+handshake derivation, and derivation of the remaining scoped premises, are
+still required for the endpoint theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

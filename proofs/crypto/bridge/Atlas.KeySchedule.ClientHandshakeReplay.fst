@@ -7,6 +7,8 @@ module Journal = Atlas.KeySchedule.ClientReceiveJournal
 module Completion = Atlas.KeySchedule.ClientReceiveCompletion
 module Prefix = Atlas.KeySchedule.ClientInstallationPrefix
 module Frame = Atlas.KeySchedule.ClientReceiveFrame
+module L = FStar.List.Tot
+module CS = TLS13.Spec.StateMachine
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -26,3 +28,39 @@ let actual fuel input_limit transcript_limit alg hostname anchors time capacity 
   Completion.actual transcript_limit alg 0 output client server write write_index fuel receiving
     st0 after middle history final_history steps last;
   E.bytes_inverse (HT.received (E.to_bytes before.Run.received) steps)
+
+private let rec successful_complete (steps:list HT.step)
+  : Lemma (requires HT.successful steps) (ensures HT.complete steps) (decreases steps)
+  = match steps with | [] -> () | _::rest -> successful_complete rest
+
+private let complete_cut (count:nat) (steps:list HT.step)
+  : Lemma (requires count == 2) (ensures L.splitAt (2*count) steps == L.splitAt 4 steps)
+  = ()
+
+let pending_actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before client server origin after middle history final_history steps last =
+  Prefix.extract origin fuel last after history final_history steps;
+  Prefix.initial_state origin;
+  let count = Prefix.rounds 0 fuel in
+  let front, rest = L.splitAt (2*count) steps in
+  Prefix.state_frame origin count;
+  successful_complete front;
+  HT.sent_complete origin (Prefix.state origin count) history history front;
+  HT.sent_append origin.CS.cs_wire_log.raw_sent front rest;
+  Prefix.reads_unchanged (E.to_bytes before.Run.received) front;
+  HT.reads_append (E.to_bytes before.received) front rest;
+  E.bytes_inverse origin.cs_wire_log.raw_sent;
+  if fuel < 2 then ()
+  else (
+    assert (count == 2);
+    complete_cut count steps;
+    assert (rest == snd (L.splitAt 4 steps));
+    installed_actual origin before.public before.authentication before.received before.pending before.read_index;
+    Prefix.phase_control origin 2;
+    let entry = installed before.public before.authentication before.received before.pending before.read_index in
+    actual (fuel-2) input_limit transcript_limit alg hostname anchors time capacity certificate
+      key_limit signature_input_limit signature_limit signature more read decoders finished build output
+      write write_index initial entry client server (Prefix.state origin 2) after middle
+      history final_history rest last
+  )
