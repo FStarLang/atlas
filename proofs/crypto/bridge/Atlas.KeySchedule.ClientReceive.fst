@@ -114,3 +114,22 @@ let actual input_limit transcript_limit alg sequence more read index decode fini
       (BS.received_after (E.to_bytes pending) (Ghost.reveal execution.completed_drive_read_chunks));
     correspondence input_limit transcript_limit alg sequence decode finished traffic before middle response input
   | _ -> ()
+
+let concrete_family limit alg =
+  let first = concrete limit alg 0 in
+  let second = concrete limit alg 1 in
+  let third = concrete limit alg 2 in
+  let fourth = concrete limit alg 3 in
+  let family (sequence:nat{sequence < 4}) : Tot decoder =
+    if sequence = 0 then first
+    else if sequence = 1 then second
+    else if sequence = 2 then third
+    else fourth in
+  let law (sequence:nat{sequence < 4})
+    : Lemma (realizes limit alg sequence (family sequence)) =
+    if sequence = 0 then ()
+    else if sequence = 1 then ()
+    else if sequence = 2 then ()
+    else assert (sequence == 3) in
+  FStar.Classical.forall_intro law;
+  family

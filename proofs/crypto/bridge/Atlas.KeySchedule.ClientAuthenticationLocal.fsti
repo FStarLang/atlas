@@ -74,6 +74,7 @@ val actual (hostname anchors:B.bytes) (time:nat)
         result.public == Receive.project step.after /\
         result.authentication == Auth.project step.after /\
         result.continuing == HT.continuing step.action /\
+        HT.write_complete step.action /\
         (match step.action with
          | HT.Local local _ _ -> result.selected == local.ready_local_action.next_local_ready
          | _ -> False) /\

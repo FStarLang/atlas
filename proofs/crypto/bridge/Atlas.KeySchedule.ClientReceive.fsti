@@ -147,3 +147,11 @@ val actual (input_limit transcript_limit:nat) (alg:C.aead_alg) (sequence:nat)
              let response = input.TLS13.Impl.Client.Driver.State.buffered_network_read.network_read_buffer_resp in
              Some (response.response.status, SZ.v response.consumed_len)
            | _ -> None)))
+
+type decoder_family = sequence:nat{sequence < 4} -> Tot decoder
+
+let realizes_family (limit:nat) (alg:C.aead_alg) (family:decoder_family) : prop =
+  forall (sequence:nat{sequence < 4}). realizes limit alg sequence (family sequence)
+
+val concrete_family (limit:nat) (alg:C.aead_alg)
+  : GTot (family:decoder_family{realizes_family limit alg family})

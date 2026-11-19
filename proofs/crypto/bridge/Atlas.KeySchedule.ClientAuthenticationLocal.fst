@@ -11,6 +11,7 @@ module Auth = Atlas.KeySchedule.ClientAuthenticationInput
 module Certificate = Atlas.KeySchedule.ClientCertificate
 module Signature = Atlas.KeySchedule.ClientSignature
 module Flight = Atlas.KeySchedule.ClientFinished
+module SZ = FStar.SizeT
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -49,8 +50,29 @@ private let selection (step:HT.step)
     )
   | _ -> false_elim ()
 
+private let zero_write (written requested:SZ.t)
+  : Lemma
+      (requires requested == 0sz /\ SZ.v written <= SZ.v requested)
+      (ensures written == 0sz)
+  = assert_norm (SZ.v 0sz == 0)
+
+private let complete (step:HT.step)
+  : Lemma
+      (requires HT.valid step /\ HT.Local? step.action /\ receiving step.before)
+      (ensures HT.write_complete step.action)
+  =
+  Flight.receiving_local step;
+  match step.action with
+  | HT.Local local _ _ ->
+    if local.ready_local_processed then (
+      assert (local.ready_local_resp.network_out_len == 0sz);
+      zero_write local.ready_local_written local.ready_local_resp.network_out_len
+    )
+  | _ -> false_elim ()
+
 let actual hostname anchors time capacity certificate key_limit input_limit signature_limit signature step =
   selection step;
+  complete step;
   match step.HT.action with
   | HT.Local local _ _ ->
     if certificate_ready (Input.structural step.before) then (

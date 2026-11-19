@@ -2407,6 +2407,10 @@ cases, public state updates, unchanged entropy, and physical silence. Its
 signature branch retains the explicit bounded P-256 credential/scheme scope;
 its certificate branch supports all issuer algorithms of the bounded validator.
 The public certificate/leaf invariant is preserved by this combined dispatch.
+Every such local probe also has a complete write, including rejection and
+no-action probes: authentication emits zero bytes. `ClientReceive.concrete_family`
+constructs total current-key decoders for all four protected receive positions,
+so selecting a decoder during replay requires no ghost-dependent function.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
