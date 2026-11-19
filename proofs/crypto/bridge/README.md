@@ -2428,6 +2428,13 @@ identify the server-Finished boundary; unsupported-control exits are unreachable
 from supported control states. This is a public controller with local component
 correspondence, not yet a whole-journal correspondence theorem or the final
 paired-endpoint cryptographic result.
+`ClientReceiveRound` now composes the checked local and network components with
+that public controller. Its local theorem preserves rejected authentication,
+complete silent writes, and the unchanged transport cursor. Its network theorem
+derives the actual pending input, reconstructs both public state projections and
+the transport cursor, and distinguishes successful input, rejection, and read
+exhaustion. The whole-journal induction, including silent drains and outer-fuel
+accounting, remains to be composed with client Finished output.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
