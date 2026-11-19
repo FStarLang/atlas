@@ -2411,6 +2411,12 @@ Every such local probe also has a complete write, including rejection and
 no-action probes: authentication emits zero bytes. `ClientReceive.concrete_family`
 constructs total current-key decoders for all four protected receive positions,
 so selecting a decoder during replay requires no ghost-dependent function.
+`ClientReceiveTransport` reconstructs the pending input suffix from the public
+receive result and proves conservation of physical input: the actual state's
+committed receive log followed by that suffix is exactly the public physical-read
+history. Successful receives, rejected records, and read exhaustion all retain
+this equality. It uses the actual consumed length and does not discard buffered
+bytes when authentication or decoding fails.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete
