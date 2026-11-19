@@ -28,6 +28,10 @@ let matches (public:Run.state) (actual:CS.connection_state) : prop =
   public.authentication == Auth.project actual /\
   E.to_bytes public.received == B.append actual.cs_wire_log.raw_received (E.to_bytes public.pending)
 
+val encoded_count (chunks:list B.bytes)
+  : Lemma (L.length (L.map E.from_bytes chunks) == L.length chunks)
+      (decreases chunks)
+
 val drained (before:Run.state) (step:HT.step)
   : Lemma
       (requires matches before step.before /\ HT.valid step /\ HT.Drained? step.action /\

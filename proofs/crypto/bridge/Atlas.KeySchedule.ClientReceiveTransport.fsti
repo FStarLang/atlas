@@ -21,6 +21,10 @@ let consumed (result:Receive.result) : nat =
 let pending (result:Receive.result) : TLS.Types.bytes =
   E.from_bytes (BT.drop (E.to_bytes result.receive.Input.input.Read.pending) (consumed result))
 
+val recombine (prefix input:B.bytes) (count:nat)
+  : Lemma
+      (B.append (B.append prefix (BT.take input count)) (BT.drop input count) == B.append prefix input)
+
 val actual (input_limit transcript_limit:nat) (alg:C.aead_alg) (sequence:nat)
   (more:Read.classifier{Read.realizes more}) (read:Read.reader) (index:nat)
   (decode:Receive.decoder{Receive.realizes input_limit alg sequence decode})

@@ -2499,8 +2499,19 @@ installation and replay. The public `derived` projection records master-secret
 presence without exposing the secret. Zero-fuel exhaustion is preserved, and no
 extra entropy or network traffic is introduced. This theorem starts after an
 accepted honest ServerHello; it does not discard failures while receiving that
-hello. Its reception and derivation of the remaining scoped premises are still
-required for the endpoint theorem.
+hello.
+`ClientServerHelloReplay` now reconstructs that reception from public inputs and
+the current reader. It checks the expected public ServerHello packet, derives the
+exact structural readiness guard, and retains coalesced bytes as the pending
+suffix rather than freezing protected ciphertext from a reference execution.
+Its `actual` correspondence covers prefixes of the expected ServerHello followed
+by arbitrary tail bytes, including incomplete reads and readiness rejection.
+Its `head` theorem derives the idle local probe, exact inner read fuel and
+one-round outer-fuel transition from the native workflow journal; both terminal
+outcomes retain their actual status and all physical input. Composition with
+the subsequent replay and derivation of the remaining scoped premises are still
+required for the endpoint theorem. This is not a general arbitrary-ServerHello
+decoder correspondence or a paired probabilistic endpoint theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

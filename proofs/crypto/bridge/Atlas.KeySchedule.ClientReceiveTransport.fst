@@ -85,7 +85,7 @@ private let network_delta (before after:CS.connection_state)
   Flight.direct_empty before middle response input;
   Flight.empty_drain middle after
 
-private let recombine (prefix input:B.bytes) (count:nat)
+let recombine (prefix input:B.bytes) (count:nat)
   : Lemma
       (B.append (B.append prefix (BT.take input count)) (BT.drop input count) == B.append prefix input)
   =

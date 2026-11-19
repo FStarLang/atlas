@@ -18,7 +18,7 @@ module L = FStar.List.Tot
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
-private let rec encoded_count (chunks:list B.bytes)
+let rec encoded_count (chunks:list B.bytes)
   : Lemma (L.length (L.map E.from_bytes chunks) == L.length chunks)
       (decreases chunks)
   = match chunks with | [] -> () | _::rest -> encoded_count rest
