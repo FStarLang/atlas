@@ -25,6 +25,7 @@ module Hello = Atlas.KeySchedule.PeerServerHello
 module Startup = Atlas.KeySchedule.ClientStartup
 module Receive = Atlas.KeySchedule.ServerClientHello
 module Client = Atlas.KeySchedule.ClientServerHelloPrefix
+module Wire = Atlas.KeySchedule.ClientServerHelloWire
 module Server = Atlas.KeySchedule.ServerHelloPostHello
 module Production = Atlas.KeySchedule.ServerHelloProduction
 module Install = Atlas.KeySchedule.ServerKeyInstallation
@@ -91,6 +92,13 @@ let accepted_hellos
            (server_fuel-3) write (index+1) first.after sample in
          E.to_bytes result.output.sent == HT.sent B.empty (server_start::probe::receive::first::server_tail) /\
          server_draws == {RT.width=128; RT.value=Some material}::result.draws) /\
+        (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
+         let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
+         History.bytes_exact_prefix
+           (CH.received B.empty (client_start::client_started::send::client_sent::client_tail))
+           (B.append send.after.cs_wire_log.raw_received
+             (B.append (Wire.packet (Production.message first.before material))
+               (Client.stream (Production.message first.before material) send.after flight shared)))) /\
         (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
          let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
          Client.completion_receipt (Production.message first.before material) flight shared
@@ -216,6 +224,12 @@ let receipt
                (r.server_fuel-3) write (index+1) first.HT.after sample in
              E.to_bytes observed.output.sent == HT.sent B.empty r.server_steps /\
              r.server_draws == {RT.width=128; RT.value=Some material}::observed.draws) /\
+            (let boundary = {template with hello=first.HT.after.cs_model.model_handshake.hs_transcript} in
+             let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.HT.after) in
+             History.bytes_exact_prefix (CH.received B.empty r.client_steps)
+               (B.append send.CH.after.cs_wire_log.raw_received
+                 (B.append (Wire.packet (Production.message first.HT.before material))
+                   (Client.stream (Production.message first.HT.before material) send.CH.after flight shared)))) /\
             (let boundary = {template with hello=first.HT.after.cs_model.model_handshake.hs_transcript} in
              let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.HT.after) in
              Client.completion_receipt (Production.message first.HT.before material) flight shared

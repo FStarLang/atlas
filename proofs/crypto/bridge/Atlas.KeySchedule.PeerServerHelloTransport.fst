@@ -23,6 +23,7 @@ module Controller = Atlas.KeySchedule.HandshakeController
 module Handshake = Atlas.KeySchedule.HandshakeSampling
 module Server = Atlas.KeySchedule.ServerHelloPostHello
 module Install = Atlas.KeySchedule.ServerKeyInstallation
+module Production = Atlas.KeySchedule.ServerHelloProduction
 module Primitives = Atlas.KeySchedule.Primitives
 module E = Atlas.KeySchedule.Encoding
 module X = Atlas.KeySchedule.X25519
@@ -55,6 +56,9 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
         Install.pending first.after /\
         Sample.project x p256 r.client_config startup refresh == Some view /\
         Serialize.realizes serialize view /\
+        serialize view == E.from_bytes first.after.cs_model.model_handshake.hs_transcript /\
+        Transport.message view == Production.message first.before material /\
+        (let _,_,peer = view in peer == x.public (CL.raw_slice material 32 64)) /\
         (Transport.run packet view write index).sent == E.from_bytes (HT.step_sent B.empty first.action) /\
         ((Transport.run packet view write index).complete <==> status == BH.ServerFlightOk) /\
         Controller.prepare p x p256 serialize r.client_config
@@ -78,6 +82,8 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
   Serialize.projected x p256 r.client_config startup refresh view;
   assert (Serialize.realizes serialize view);
   Pair.accepted r.client_config r.server_config identity secret draws send receive 20000;
+  Production.actual identity secret first;
+  Production.state first.before first.after material status;
   Transport.actual identity secret first packet view family (r.server_fuel-3) write index status material output;
   let next = Transport.select packet family (r.server_fuel-3) write index in
   if status = BH.ServerFlightOk then (

@@ -2693,6 +2693,15 @@ The program executes on the canonical handshake receipt's exact draws.
 Identifying both endpoint observations with the native paired journals still
 requires the local transport and honest-flight correspondence; the program
 bound alone is not yet that native endpoint theorem.
+`PairedHandshakeNative` now identifies the constructed observer with both
+native physical journals and the client workflow status whenever the server
+does not reach the protected-flight stage. Its strict ServerHello-prefix
+condition is derived from the chronological receipt and the actual public
+write policy, rather than assumed. Native first-step entropy identifies the
+client startup sample uniquely. The server/peer receipts also expose their
+honest-flight input-prefix proof, and the sampled ServerHello receipt exposes
+the native public view and transcript, for the remaining protected-stage
+composition.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after

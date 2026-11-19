@@ -133,7 +133,7 @@ let recorded (history:RT.trace) (sample:option Sampling.outcome) (steps:list HT.
   | None,_ -> True
   | _ -> False
 
-private let unique (history:RT.trace) (left right:option Sampling.outcome) (steps:list HT.step)
+let unique (history:RT.trace) (left right:option Sampling.outcome) (steps:list HT.step)
   : Lemma
       (requires recorded history left steps /\ recorded history right steps /\ (None? left <==> None? right))
       (ensures left == right)

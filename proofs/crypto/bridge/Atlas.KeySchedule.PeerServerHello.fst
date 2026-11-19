@@ -84,6 +84,12 @@ let actual (x:X.functions{X.realizes x}) (template:Flight.server_flight) (identi
          HT.draws (first::tail) == {RT.width=128; RT.value=Some material}::result.draws) /\
         (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
          let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
+         History.bytes_exact_prefix (CH.received received steps)
+           (B.append before.cs_wire_log.raw_received
+             (B.append (Wire.packet (Production.message first.before material))
+               (Client.stream (Production.message first.before material) before flight shared)))) /\
+        (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
+         let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
          Client.completion_receipt (Production.message first.before material) flight shared
            before after history final_history steps fuel last)))
   =
@@ -174,6 +180,12 @@ let from_client_hello (x:X.functions{X.realizes x}) (template:Flight.server_flig
            (server_fuel-1) write (index+1) first.after sample in
          E.to_bytes result.output.sent == HT.sent first.before.cs_wire_log.raw_sent (first::tail) /\
          HT.draws (first::tail) == {RT.width=128; RT.value=Some material}::result.draws) /\
+        (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
+         let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
+         History.bytes_exact_prefix (CH.received received steps)
+           (B.append send.after.cs_wire_log.raw_received
+             (B.append (Wire.packet (Production.message first.before material))
+               (Client.stream (Production.message first.before material) send.after flight shared)))) /\
         (let boundary = {template with hello=first.after.cs_model.model_handshake.hs_transcript} in
          let flight = Peer.sampled_flight boundary signer 4096 sample (Server.traffic first.after) in
          Client.completion_receipt (Production.message first.before material) flight shared

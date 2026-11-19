@@ -315,6 +315,12 @@ let initial_actual (x:X.functions{X.realizes x})
       (ensures (fun sample ->
         let prefix = Entry.observe x p256 config serialize fuel plan.write plan.write_index (Some? last) sample in
         let result = Pair.observe_prefix plan sent prefix client server in
+        (None? sample <==> None? last \/ fuel == 0) /\
+        (match sample,steps with
+         | Some startup,first::_ -> first.HT.final_history == L.append history startup.Sampling.draws
+         | None,_ -> True
+         | _ -> False) /\
+        result.client_status == (match last with | None -> status | Some inner -> inner) /\
         result.client_status == status /\ E.to_bytes result.client_sent == HT.sent B.empty steps /\
         E.to_bytes result.client_received == HT.received B.empty steps /\
         final_history == Send.startup_history history sample /\
