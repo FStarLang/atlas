@@ -4,7 +4,55 @@ This bridge connects Atlas's concrete SHA-256/HMAC/HKDF specifications and
 Pulse key-schedule contracts to the real computations of the
 [structured TLS security model](../tls/README.md). It covers **no selected PSK,
 SHA-256, and a 32-byte accepted shared secret**, including the X25519 profile.
-It does not prove a probabilistic refinement of the Atlas state machine.
+The conditional paired-handshake result is
+[`PairedHandshakeSecurity.security`](Atlas.KeySchedule.PairedHandshakeSecurity.fsti).
+It does not claim a probabilistic refinement of arbitrary Atlas executions.
+
+## Conditional native handshake theorem
+
+`PairedHandshakeSecurity.program` is a constructed chronological observation
+program, not a supplied endpoint execution tree. `replay` identifies its result
+on the actual recorded entropy with the native server's sent bytes, the client's
+sent and received bytes, and the client's workflow status. `interpret` proves
+this identification uniformly for all native journals with the same public
+configuration, connection flags, fuel and initial RNG history, using fixed
+callbacks. The proof derives the startup sample, hello transcripts, traffic
+keys and honest-flight input prefix from the native endpoint receipts.
+
+`security` combines that native interpretation with:
+
+```text
+| Pr[real observation satisfies test] - Pr[ideal experiment wins] |
+  <= PublicHandshakeMixture.cost
+       limit preprocess entry sodh xtr xpd hash endpoint_hash early output_cost
+```
+
+Here `real` is the constructed program's distribution and `ideal` is the paired
+SSProve output-simulator experiment. The program is sequential, has total mass
+one, and produces its explicit invalid-outcome marker with probability zero.
+Failures, RNG rejection, fuel exhaustion and partial physical writes remain
+in the observation distribution; there is no success conditioning.
+
+The hypotheses are explicit: the existing context-specific cryptographic
+reduction assumptions, realizing primitive/serialization/signing/client
+callbacks, the per-call RNG law, native driver contracts and honest causal
+transport, and per-operation read/write policies (`endpoint` and `client_law`).
+Neither whole-execution observation equality nor probability equivalence is
+assumed. The theorem takes no arbitrary endpoint entropy program or whole-tree
+admissibility premise.
+
+The scope is honest matched **no-PSK SHA-256/X25519** peers with the P-256
+CertificateVerify/leaf profile, uncompromised selected ephemerals and no
+internal-parent exposure. Issuer validation can still use RSA/P-384.
+The observed client status is the handshake **workflow** status: outer
+connection success additionally checks read-ahead and installed application
+keys. Application traffic, the server's final status, other KEX profiles and
+an arbitrary active-network TLS security theorem are not claimed.
+
+The module notes below describe the intermediate results and their individual
+boundaries; the theorem above supplies their scoped endpoint composition.
+
+## Transport and implementation correspondence
 
 **Bounded transport contracts:** `common/Common.TCP.fsti` now gives
 bounded counts and exact physical prefixes for both `read_full` and `write`,
@@ -20,7 +68,7 @@ verify with bounded counts, including the server's legacy raw local writers.
 Complete bridge verification, the three exposure regressions, the root
 implementation build, extracted key-schedule bindings, and Atlas loopback
 regressions pass with these contracts. This repairs the transport prerequisite;
-it does not establish the remaining probabilistic endpoint correspondence.
+it is a prerequisite of the conditional endpoint theorem above.
 
 `make test-atlas-loopback` retains the successful application/KeyUpdate
 exchange and adds twelve short-write cases: application sends, KeyUpdates,
@@ -85,7 +133,8 @@ APIs still use the fresh-snapshot observation adapter.
 Separate `Driver.NetworkOutput`
 lemmas prove that receive-side processing emits no bytes, including rejection
 and the client's coalesced-handshake case, so those writes cannot be partial.
-The final endpoint security transfer remains unfinished.
+The conditional endpoint security transfer is provided by
+`PairedHandshakeSecurity`.
 
 The server's legacy raw `Driver.Local` writers return the actual protocol
 response and physical write count. Their correctness predicate relates the
@@ -459,8 +508,8 @@ output separately. It does not assume that the private key matches the
 certificate. The exact functional clause is conditional on the P-256 scheme;
 RSA retains signature validity and draw classification, not an exact signing
 distribution. The legacy signing API preserves its existing contract by
-explicitly forgetting the stronger trace predicate. Propagation through public
-endpoint observations remains unfinished.
+explicitly forgetting the stronger trace predicate. The paired endpoint theorem
+propagates the P-256 clause through public observations.
 `Signing.concrete` constructs an agreeing total callback on 130-byte
 CertificateVerify inputs and 32-byte nonces using proof-only finite tables.
 Its `sign` harness calls the actual public traced signer and identifies its
@@ -861,9 +910,9 @@ checked transcript conditions for every 256-bit server-handshake output,
 including ideal replacements, with a parser bound of `16798 + flight_limit`.
 `compatible` then establishes `AdaptiveDHExecution.compatible` rather than
 leaving that condition as an assumption for this frontend. The flight callback
-and final observer are still supplied: their construction from the actual
-bounded endpoints, including signing, networking, failures, and all dependent
-record observations, remains unfinished. The supported public-input guards
+and final observer are supplied at this interface. `PairedHandshakeSecurity`
+composes their later construction and native correspondence, including signing,
+networking, failures and dependent record observations. The supported public-input guards
 also do not condition away exceptional RNG outcomes in a whole-run theorem.
 `ServerFlight.concrete` supplies a bounded, failure-aware flight-content
 builder: it hashes the supplied hello prefix and actual unsigned messages,
@@ -1581,7 +1630,7 @@ derives the complete client receive/completion receipt without a separate
 semantic input or stream-alignment premise. Initial installed-state facts,
 the actual server command receipt and the physical peer-prefix law remain
 the boundary; their connection to public pre-ServerHello execution and a
-joint probabilistic law is still required for the endpoint crypto theorem.
+joint probabilistic law is supplied by the later paired-handshake composition.
 `ClientPostHello.actual` composes actual handshake-key installation with this
 peer-driven receive/completion theorem on the same mixed journal and entropy
 history. Its installation prefix is proved to contain no Network entries, so
@@ -2048,7 +2097,8 @@ secret; a partial write selects no protected flight. This removes a supplied
 plan-matching premise on these branches. The status is not assumed successful:
 `PeerSampledHellos.produced` derives that an accepted honest classical refresh
 reaches the write, using the actual received client share and fresh-state
-transcript bound. The joint execution law remains unfinished.
+transcript bound. The joint execution composition is in `PairedHandshakeNative`
+and `PairedHandshakeSecurity`.
 The low-level server derivation now also proves success whenever the stored
 X25519 share and supplied private seed have a successful shared-secret result.
 This converse is preserved through `Server.Keys`, `Server`, the indexed
@@ -2170,9 +2220,9 @@ without exposing either selected private DH seed to the selector.
 advantage bound and mass one, including stopped branches and auxiliary entropy
 failures. Its proof reuses the generalized `PublicHandshakeMixture.family_security`;
 the earlier server-only API and theorem are preserved. This establishes security
-of the specified paired public computation, not yet of the actual endpoint
-execution distribution: the native stage/plan construction, stopped-case
-classification and actual entropy-tree correspondence still need composition.
+of the specified paired public computation. `PairedHandshakeProgram` and
+`PairedHandshakeSecurity` compose it with chronological entropy and native
+endpoint replay, including the stopped cases.
 `PeerHandshakeSecurity.security` composes those results with the actual receipt
 distribution theorem. For any admissible sequential endpoint entropy tree and
 any bit test of its physical server output, the probability gap to the mixed
@@ -2182,11 +2232,11 @@ Its cryptographic premises are the existing per-adversary reduction assumptions,
 uniformly over the independent auxiliary samples, plus the explicit per-call
 RNG law and concrete crypto/parser/serializer/signing adapters.
 
-**This is a conditional server-output crypto theorem, not the final actual
-paired-endpoint theorem.** It still requires a sequential entropy tree whose
+**This older API is a conditional server-output theorem.** It requires a sequential entropy tree whose
 leaves satisfy the actual endpoint contracts, causal transport/write policies,
-fixed public configuration and exact entropy provenance. Constructing that
-tree from the Pulse execution and deriving its per-leaf admissibility remain.
+fixed public configuration and exact entropy provenance. The newer
+`PairedHandshakeSecurity` API instead constructs the chronological program and
+proves its uniform native interpretation without this supplied-tree premise.
 The observation covered here is the complete or partial server handshake wire
 output, including failure and exhaustion; it does not yet include joint client
 observations or claim application-data security.
@@ -2489,9 +2539,10 @@ no further reads, so the receiving prefix also determines the whole journal's
 physical input. The native workflow's possible status range is derived rather
 than assumed.
 Per-step authentication/input scopes, completion transcript room, and public
-read/write policies remain explicit. Deriving them for the final paired endpoint
-execution and constructing its joint probabilistic observation remain
-outstanding; this deterministic composition is not yet the final crypto theorem.
+read/write policies remain explicit at this interface. The later paired
+composition derives the scopes and bounded-flight facts from native receipts,
+retains the per-operation transport contracts, and constructs the joint
+probabilistic observation.
 `ClientHandshakeReplay.run` packages receiving and completion as one total
 two-key public computation. Its `actual` theorem invokes the two correspondence
 proofs, rather than assuming their conclusions, and identifies the full native

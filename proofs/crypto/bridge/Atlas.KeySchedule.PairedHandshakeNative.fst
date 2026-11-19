@@ -443,6 +443,8 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
           r.client_fuel r.server_fuel (Some? r.server_last) net in
         let select = Transport.select packet family (if r.server_fuel >= 3 then r.server_fuel-3 else 0) write index in
         Native.whole_history r (Handshake.draws result) /\
+        Client.recorded r.history (Paired.client_sample result) r.client_steps /\
+        (None? (Paired.client_sample result) <==> None? r.client_last \/ r.client_fuel == 0) /\
         Atlas.KeySchedule.EntropyProgram.executes
           (Paired.program p x p256 r.client_config client_serialize serialize r.client_fuel (Some? r.client_last)
             receive fallback base packet select write index)

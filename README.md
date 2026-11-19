@@ -10,7 +10,13 @@ regressions. These are distinct from the state-machine/key-agreement proofs;
 they do not yet establish authenticated-channel security of the implementation.
 The [concrete Atlas bridge](proofs/crypto/bridge/README.md)
 (`make verify-key-schedule-bridge`) connects no-PSK SHA-256 derivations and the
-Pulse key-schedule buffer contracts to the real structured model.
+Pulse key-schedule buffer contracts to the real structured model. Its
+`PairedHandshakeSecurity.security` theorem adds a conditional native
+client/server handshake-observation bound for honest matched X25519 peers:
+exact physical byte logs and client workflow status, with failures and partial
+writes retained. The [theorem boundary](proofs/crypto/bridge/README.md#conditional-native-handshake-theorem)
+lists the cryptographic, RNG and local transport assumptions; this is not
+application-data or general authenticated-channel security.
 
 
 ## Read next

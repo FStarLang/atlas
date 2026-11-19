@@ -93,8 +93,11 @@ TLS protocol, nor a refinement theorem for Bertie's Rust implementation.
 Transcript parsing, DH operations, and cryptographic primitives are explicit
 parameters. The [Atlas bridge](../bridge/README.md) proves bounded SHA-256
 primitive and no-PSK key-schedule computation correspondence, including a Pulse
-buffer-contract harness. There is still no proved RFC byte-parser/probabilistic
-execution correspondence or concrete HKDF/HMAC security instantiation.
+buffer-contract harness. It also supplies a conditional native paired-handshake
+observation theorem for the supported SHA-256/X25519/P-256 profile, connecting
+exact endpoint journals and chronological entropy to the paired security bound.
+This does not establish arbitrary RFC-parser/full-protocol security or a
+concrete HKDF/HMAC security instantiation.
 The legacy source-correspondence adapters and the structured security model
 remain distinct.
 
