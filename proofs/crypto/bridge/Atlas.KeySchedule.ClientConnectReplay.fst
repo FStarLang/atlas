@@ -97,6 +97,10 @@ let actual (x:X.functions{X.realizes x})
         (HT.reads_from B.empty steps ==> HT.reads_from B.empty (Replay.startup_tail sample steps)) /\
         HT.sent B.empty steps == HT.sent B.empty (Replay.startup_tail sample steps) /\
         HT.received B.empty steps == HT.received B.empty (Replay.startup_tail sample steps) /\
+        (match sample,steps with
+         | Some startup,first::_ -> first.HT.final_history == L.append history startup.Sampling.draws
+         | None,_ -> True
+         | _ -> False) /\
         HT.output_capacity 20000 steps /\ HT.certificate_checks 16384 steps /\
         (match observe x p256 config serialize fuel write index (Some? last) sample with
          | Replay.Stopped _ stopped -> stopped == status

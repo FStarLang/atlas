@@ -2652,7 +2652,19 @@ No independent traffic-key equations are assumed. The result preserves the
 native workflow status, physical sent/received bytes and unchanged suffix
 entropy, including rejection, exhaustion and partial flight input. It still
 requires the honest-flight profile and local read/write policies; it is not
-yet the initial-connection or paired-endpoint distribution theorem.
+yet the paired-endpoint distribution theorem.
+`ClientStartupHandshake` composes this result from the actual initial
+connection. Its startup sample is tied to the native first-step entropy
+history, and uniqueness rules out substituting an unrelated exponent.
+The constructed sequential client program derives its keys from that sample
+and its transcript from the completed public ClientHello and ServerHello
+fragment. It preserves connection/startup failures, partial writes, workflow
+status and both physical logs. Its distribution has mass one and refines the
+ideal RNG under the per-call law. Workflow success is deliberately not equated
+with outer connection success, which also checks read-ahead and installed
+application keys. The server bytes, honest-flight profile and local continuation
+policies remain inputs; constructing and identifying the joint native endpoint
+distribution remains separate work.
 `ClientInitialReplay` now derives that serialized packet from the actual
 startup draws and the public serializer, eliminating the packet-matching
 premise. Its explicit entropy program performs every startup call even after
