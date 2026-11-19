@@ -2508,10 +2508,19 @@ Its `actual` correspondence covers prefixes of the expected ServerHello followed
 by arbitrary tail bytes, including incomplete reads and readiness rejection.
 Its `head` theorem derives the idle local probe, exact inner read fuel and
 one-round outer-fuel transition from the native workflow journal; both terminal
-outcomes retain their actual status and all physical input. Composition with
-the subsequent replay and derivation of the remaining scoped premises are still
-required for the endpoint theorem. This is not a general arbitrary-ServerHello
-decoder correspondence or a paired probabilistic endpoint theorem.
+outcomes retain their actual status and all physical input.
+`ClientHandshakeReplay.receive_hello` now composes this public reception with
+honest DH derivation, both key installations, protected receiving/authentication,
+and client Finished output. Its `hello_actual` theorem derives the composition
+from the full native journal starting at `HsClientHelloSent`, preserving final
+status, full physical sent/received bytes and unchanged entropy, including
+ServerHello rejection and exhaustion. It consumes the pending suffix and read
+cursor produced by this reception. Authentication/input scopes, receiving-prefix
+receipt, completion transcript room and transport policies remain explicit
+local obligations; deriving them for the endpoint execution, connecting startup,
+and constructing the joint probabilistic observation are still required.
+This is not a general arbitrary-ServerHello decoder correspondence or a paired
+probabilistic endpoint theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

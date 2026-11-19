@@ -11,6 +11,12 @@ module L = FStar.List.Tot
 module CS = TLS13.Spec.StateMachine
 module Derive = Atlas.KeySchedule.ClientDerivationPrefix
 module CM = TLS13.Impl.ConnectionState.Model
+module Hello = Atlas.KeySchedule.ClientServerHelloReplay
+module HelloPrefix = Atlas.KeySchedule.ClientServerHelloPrefix
+module HelloWire = Atlas.KeySchedule.ClientServerHelloWire
+module HelloNative = Atlas.KeySchedule.ClientServerHello
+module Seq = FStar.Seq
+module B = TLS13.Bytes
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -99,4 +105,35 @@ let honest_actual fuel input_limit transcript_limit alg hostname anchors time ca
     pending_actual (fuel-1) input_limit transcript_limit alg hostname anchors time capacity certificate
       key_limit signature_input_limit signature_limit signature more read decoders finished build output
       write write_index initial (derived before) client server next after middle history final_history tail last
+  | _ -> false_elim ()
+
+let hello_actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
+  key_limit signature_input_limit signature_limit signature more read decoders finished build output
+  write write_index initial before packet fragment seen suites client server origin x start hello own peer shared
+  after middle history final_history steps last tail =
+  HelloPrefix.extract hello origin after history final_history (E.to_bytes before.Run.received)
+    steps fuel last tail;
+  E.bytes_inverse origin.CS.cs_wire_log.raw_sent;
+  if fuel = 0 then ()
+  else match steps with
+  | first::network::rest ->
+    Hello.head fuel more read packet fragment hello seen suites before origin after
+      history final_history first network rest last tail;
+    let reception = Hello.run fuel more read packet fragment seen suites before in
+    assert (L.append [first;network] rest == first::network::rest)
+      by (FStar.Tactics.trefl ());
+    assert (HT.sent origin.cs_wire_log.raw_sent [first;network] == origin.cs_wire_log.raw_sent)
+      by (FStar.Tactics.norm [delta_only [`%HT.sent]; iota; zeta]; FStar.Tactics.smt ());
+    HT.sent_append origin.cs_wire_log.raw_sent [first;network] rest;
+    HT.reads_single (E.to_bytes before.received) network;
+    if reception.outcome = Run.Proceed then (
+      HelloNative.derivation_entry hello origin network.after (HelloWire.packet hello);
+      Seq.lemma_eq_intro (B.append origin.cs_wire_log.raw_sent B.empty) origin.cs_wire_log.raw_sent;
+      Seq.lemma_eq_elim (B.append origin.cs_wire_log.raw_sent B.empty) origin.cs_wire_log.raw_sent;
+      Prefix.split_pair 3 first network rest;
+      honest_actual (fuel-1) input_limit transcript_limit alg hostname anchors time capacity certificate
+        key_limit signature_input_limit signature_limit signature more read decoders finished build output
+        write write_index initial reception.next client server network.after x start hello own peer shared
+        after middle history final_history rest last
+    )
   | _ -> false_elim ()
