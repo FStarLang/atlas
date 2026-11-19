@@ -42,6 +42,7 @@ module Startup = Atlas.KeySchedule.ClientStartup
 module Production = Atlas.KeySchedule.ClientHelloProduction
 module Stream = Atlas.KeySchedule.ClientFlightStream
 module ReceiveBounds = Atlas.KeySchedule.ClientReceiveBounds
+module FlightAuthentication = Atlas.KeySchedule.ClientFlightAuthentication
 
 type result = { receiving:Run.result; output:Output.result }
 
@@ -257,7 +258,9 @@ val stream_actual (flight:BufferedFlight.server_flight) (wire_initial:B.bytes)
         st0.cs_model.model_config.config_validation_time.X.seconds_since_epoch == time /\
         Stream.receiving_state flight alg server wire_initial st0 /\
         Stream.causal_reads flight alg server wire_initial steps /\
-        ReceiveBounds.signatures key_limit signature_input_limit signature_limit steps /\
+        FlightAuthentication.matches flight st0 /\
+        B.length flight.certificate_chain <= key_limit /\ 130 <= signature_input_limit /\ 72 <= signature_limit /\
+        C.credential_signature_scheme flight.certificate_chain == TLS13.Types.Ecdsa_secp256r1_sha256 /\
         Journal.policy read before.read_index before.received steps /\
         BufferedFlight.whole_networks steps /\ Flight.network_room steps /\
         HT.certificate_checks capacity steps /\ HT.reads_from (E.to_bytes before.received) steps /\

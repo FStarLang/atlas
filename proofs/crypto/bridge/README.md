@@ -2553,10 +2553,18 @@ the signature-profile obligations explicit.
 `ClientHandshakeReplay.stream_actual` composes those bounds with the stream's
 receiving-prefix receipt and Finished transcript room, so callers no longer
 supply those three facts independently. It preserves actual status, physical
-bytes, read cursor, write attempts and entropy. Signature and certificate
-scope, whole-network checks and transport policies remain premises; this
-does not construct the actual endpoint entropy tree or discharge the final
-paired endpoint distribution theorem.
+bytes, read cursor, write attempts and entropy.
+`ClientFlightAuthentication` follows the actual Certificate, validated leaf,
+CertificateVerify and its signed input through native receiving steps.
+It derives the per-step signature scope from fresh authentication fields,
+the honest flight and its public P256 leaf profile, including the 130-byte
+signed-input and 72-byte signature bounds. Certificate rejection and signature
+failure are not assumed away. `stream_actual` now composes this provenance
+proof instead of requiring a signature-scope premise for every local step.
+The profile concerns the leaf key and CertificateVerify, not issuer algorithms.
+Certificate-check capacity, whole-network checks and transport policies remain
+premises; this does not construct the actual endpoint entropy tree or discharge
+the final paired endpoint distribution theorem.
 This does not yet identify the network input as an honest client's Finished
 or prove its public probabilistic replay.
 This is still a post-ServerHello prefix controller, not the complete

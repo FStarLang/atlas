@@ -23,6 +23,7 @@ module Initial = Atlas.KeySchedule.ClientInitialPrefix
 module Stream = Atlas.KeySchedule.ClientFlightStream
 module ReceiveBounds = Atlas.KeySchedule.ClientReceiveBounds
 module BufferedFlight = Atlas.KeySchedule.ClientFlight
+module FlightAuthentication = Atlas.KeySchedule.ClientFlightAuthentication
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -82,6 +83,8 @@ let actual fuel input_limit transcript_limit alg hostname anchors time capacity 
 let stream_actual flight wire_initial fuel alg hostname anchors time capacity certificate
   key_limit signature_input_limit signature_limit signature more read decoders finished build output
   write write_index initial before client server st0 after history final_history steps last =
+  FlightAuthentication.journal flight alg server wire_initial st0 after history final_history steps
+    key_limit signature_input_limit signature_limit;
   ReceiveBounds.journal flight alg server wire_initial st0 after history final_history steps
     key_limit signature_input_limit signature_limit;
   Stream.receive_workflow flight alg server wire_initial st0 after history final_history steps fuel last;
