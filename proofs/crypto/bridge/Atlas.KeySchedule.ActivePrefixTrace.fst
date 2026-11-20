@@ -2,6 +2,8 @@ module Atlas.KeySchedule.ActivePrefixTrace
 
 module N = Atlas.KeySchedule.ActiveHandshake
 module J = Atlas.KeySchedule.ActiveServerJournal
+module Clock = Atlas.KeySchedule.ActiveServerClock
+module SM = Atlas.KeySchedule.ActiveServerMilestone
 module CJ = Atlas.KeySchedule.ActiveClientJournal
 module Origin = Atlas.KeySchedule.ActiveClientOrigin
 module Client = Atlas.KeySchedule.ActiveClient
@@ -169,8 +171,8 @@ private let rec stamp_map (s:server_action) (xs:list N.signing_attempt)
   : Lemma (stamp s xs == L.map #N.signing_attempt #stamped (fun x -> s.sid,s.cred.verification_point,x) xs) (decreases xs) =
   match xs with | [] -> () | _::tl -> stamp_map s tl
 
-let server_quantum (s:server_action) (input:B.bytes) (cap:nat) (status:N.status)
-  (ms:list (N.milestone N.Server))
+let server_quantum (s:server_action) (input:B.bytes) (cap:nat)
+  (pc:Clock.cursor{Some? (Clock.advance pc s.native)})
   : Ghost (N.quantum CS.connection_state N.Server (B.length input) cap)
     (requires (
       let received = HT.step_received B.empty s.native.action in
@@ -180,10 +182,12 @@ let server_quantum (s:server_action) (input:B.bytes) (cap:nat) (status:N.status)
       q.local' == s.native.after /\ B.take q.consumed input == HT.step_received B.empty s.native.action /\
       q.emitted == HT.step_sent B.empty s.native.action /\
       q.draws == TLS13.Crypto.RandomTrace.public_history (HT.step_draws s.native.action) /\
-      q.attempts == J.signing_attempts (receipts s) /\ q.outcome == status /\ q.milestones == ms) =
+      q.attempts == J.signing_attempts (receipts s) /\ q.outcome == Clock.public_status (Some?.v (Clock.advance pc s.native)) /\
+      q.milestones == SM.milestones s.cred s.signer s.native) =
   { N.local'=s.native.after; consumed=B.length (HT.step_received B.empty s.native.action);
     emitted=HT.step_sent B.empty s.native.action; draws=TLS13.Crypto.RandomTrace.public_history (HT.step_draws s.native.action);
-    attempts=J.signing_attempts (receipts s); outcome=status; milestones=ms }
+    attempts=J.signing_attempts (receipts s); outcome=Clock.public_status (Some?.v (Clock.advance pc s.native));
+    milestones=SM.milestones s.cred s.signer s.native }
 
 private let rec frames (#a:Type0) (w:N.world a) (i:N.sid) (p:option N.point) (#r:N.role)
   (ms:list (N.milestone r))
@@ -197,7 +201,7 @@ private let rec frames (#a:Type0) (w:N.world a) (i:N.sid) (p:option N.point) (#r
 
 let commit (s:server_action) (w:N.world CS.connection_state) (cell:N.cell CS.connection_state)
   (n:nat{n <= B.length cell.pending}) (cap:nat{cap <= w.output_left}) (fuel:nat{fuel <= w.work_left})
-  (status:N.status) (ms:list (N.milestone N.Server))
+  (pc:Clock.cursor{Some? (Clock.advance pc s.native)})
   : Ghost (N.world CS.connection_state)
     (requires (
       let bytes = HT.step_received B.empty s.native.action in
@@ -208,13 +212,28 @@ let commit (s:server_action) (w:N.world CS.connection_state) (cell:N.cell CS.con
     (ensures fun next ->
       next.signatures == L.append w.signatures (stamp s (J.signing_attempts (receipts s))) /\
       next.rng == L.append w.rng (TLS13.Crypto.RandomTrace.public_history (HT.step_draws s.native.action)) /\
+      (let recorded = N.record_many w s.sid cell.intended
+         (SM.milestones s.cred s.signer s.native) in
+       next.events == recorded.events /\ next.server_accepts == recorded.server_accepts) /\
       next.public_log == w.public_log /\
-      next.at s.sid == Some {cell with local=s.native.after; live=(status = N.Running);
+      next.at s.sid == Some {cell with local=s.native.after; live=(Clock.public_status (Some?.v (Clock.advance pc s.native)) = N.Running);
         pending=B.drop (B.length (HT.step_received B.empty s.native.action)) cell.pending}) =
-  let q = server_quantum s (B.take n cell.pending) cap status ms in
+  let q = server_quantum s (B.take n cell.pending) cap pc in
+  let ms = q.milestones in
   stamp_map s q.attempts;
-  frames {w with output_left=w.output_left-cap; work_left=w.work_left-fuel;
-    signatures=L.append w.signatures (stamp s q.attempts); rng=L.append w.rng q.draws} s.sid cell.intended ms;
+  let updated = {w with output_left=w.output_left-cap; work_left=w.work_left-fuel;
+    signatures=L.append w.signatures (stamp s q.attempts); rng=L.append w.rng q.draws} in
+  let rec same (u v:N.world CS.connection_state) (es:list (N.milestone N.Server))
+    : Lemma (requires u.events == v.events /\ u.server_accepts == v.server_accepts)
+      (ensures (let a = N.record_many u s.sid cell.intended es in
+                let b = N.record_many v s.sid cell.intended es in
+                a.events == b.events /\ a.server_accepts == b.server_accepts)) (decreases es) =
+    match es with
+    | [] -> ()
+    | e::tl -> (match e with | N.ProducedServerFinished _ | N.VerifiedClientFinished ->
+      same (N.record u s.sid cell.intended (Some e)) (N.record v s.sid cell.intended (Some e)) tl) in
+  same w updated ms;
+  frames updated s.sid cell.intended ms;
   N.finish_drive w s.sid cell n cap fuel q
 
 let accepted_origin (st:CS.connection_state) (index:nat) (m:CS.connection_model)

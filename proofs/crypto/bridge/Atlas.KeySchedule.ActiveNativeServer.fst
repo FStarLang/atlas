@@ -5,6 +5,7 @@ module Atlas.KeySchedule.ActiveNativeServer
 open Pulse.Lib.Pervasives
 module N = Atlas.KeySchedule.ActiveHandshake
 module J = Atlas.KeySchedule.ActiveServerJournal
+module Clock = Atlas.KeySchedule.ActiveServerClock
 module S = Atlas.KeySchedule.Signing
 module B = TLS13.Bytes
 module CS = TLS13.Spec.StateMachine
@@ -42,6 +43,8 @@ fn handshake
         (status = W.HandshakeTransportFailed) (status = W.HandshakeOk) draws steps /\
       H.reads_from 'incoming steps /\ W.read_budget (SZ.v local_fuel) steps /\
       W.replay_status (SZ.v fuel) after steps == Some status /\
+      Clock.run (Clock.boundary (SZ.v fuel) 'before) steps == Some status /\
+      W.bounded_draws (SZ.v fuel) status draws /\ W.startup_shape (SZ.v fuel) steps /\
       (status == W.HandshakeOk ==> after.CS.cs_model.CS.model_control == CS.ControlApplicationData) /\
       L.map J.Production? (J.journal cred f 'before after steps) == J.operations steps)
 {
@@ -50,6 +53,7 @@ fn handshake
   unfold (Top.current_result_indexed d (SZ.v local_fuel) 'incoming log 'history 'before after 'chain
     cred.N.identity (O.private_material d.DS.top_server_driver_credentials) (SZ.v fuel) status);
   with steps draws. _;
+  Clock.exact cred.N.identity cred.N.scalar (SZ.v fuel) 'before after steps;
   J.complete cred f 'before after steps;
   status
 }
