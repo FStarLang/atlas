@@ -8,6 +8,11 @@ The conditional paired-handshake result is
 [`PairedHandshakeSecurity.security`](Atlas.KeySchedule.PairedHandshakeSecurity.fsti).
 It does not claim a probabilistic refinement of arbitrary Atlas executions.
 
+For the distinct active-network experiment, see [Active handshake](ACTIVE_HANDSHAKE.md).
+`ActiveClient.handshake` proves a local authentication alternative, and
+`ActivePrefix.security` and `ActiveFinishedOnline.security` prove primitive
+game bounds. These are not yet a probability bound for native concurrent Atlas.
+
 ## Conditional native handshake theorem
 
 `PairedHandshakeSecurity.program` is a constructed chronological observation

@@ -2,6 +2,11 @@
 
 Date: 2026-11-19.
 
+Follow-up: [Active handshake experiment and proof status](ACTIVE_HANDSHAKE.md)
+records the subsequent design choices, checked authentication results and
+remaining reductions. The publication state and recommendations below describe
+the earlier paired-handshake baseline.
+
 This is a guide for the next agent, not a statement that the proposed security
 model or reductions have already been implemented. Paths are relative to the
 Atlas repository unless stated otherwise.
