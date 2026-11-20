@@ -49,6 +49,10 @@ connection success additionally checks read-ahead and installed application
 keys. Application traffic, the server's final status, other KEX profiles and
 an arbitrary active-network TLS security theorem are not claimed.
 
+The [active-attacker handoff](ACTIVE_ATTACKER_HANDOFF.md) records the next
+priority: define and prove an active-network handshake theorem before extending
+application-data security. Its proposed model is not an existing verified result.
+
 The module notes below describe the intermediate results and their individual
 boundaries; the theorem above supplies their scoped endpoint composition.
 
