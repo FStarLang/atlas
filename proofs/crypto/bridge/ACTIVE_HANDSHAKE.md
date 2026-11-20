@@ -1,28 +1,44 @@
-# Active handshake experiment (review baseline)
+# Active handshake experiment (classical forward-secrecy target)
 
 This is a target for the no-PSK, no-HRR, X25519, SHA-256, P-256 leaf/CV
-profile. Configure the endpoints to offer only this profile; do not throw away
-runs on which the peer sends something else. Do not use `Public.causal`.
+profile. Restrict **honest server selection** to this profile; never restrict
+what bytes a client can receive. The native classical ClientHello offers
+secp256r1 ECDH as well as X25519, independently of its P-256 signing-key
+support (`ClientHelloProduction.classical_p256_offer`). Turning off the
+hybrid offer is not an X25519-only client policy. The native classical server
+also accepts a P-256-only offer. On a matching signed prefix, identify the
+**ClientHello first**: the server selects X25519 on that honest offer. Other
+sessions, including failed sessions and sessions negotiating P-256, cannot
+be omitted from the signing history. Do not use `Public.causal`.
 
-**Setup and trust.** Start with one protected hostname and one signing key
-shared by all honest server instances (not one key per session). Sample the
-key using the signature game's key generation; provision the corresponding
-leaf. Fix time, trust anchors and public configurations before play. The trust
-assumption is about certification: every chain that Atlas `validate_chain`
-accepts for this name binds the protected verification key. It is not a
+**Setup and trust.** Provision a directory of honest names and credentials,
+with one key per name shared across its sessions; aliases may share a key.
+For the computational instantiation sample distinct credentials using the
+signature game's key generation and provision matching leaves. Fix time,
+trust anchors and public configurations before play. For each protected name
+every chain that Atlas `validate_chain` accepts must bind its authorized
+verification key. This is a trust assumption about certification, not a
 premise about the network, Finished, or who produced a signature. Key equality
 here means the decoded public point, not the DER encoding. The attacker has
 public credentials and its own keys for other names; it can implement either
-peer without starting a local session. No other service signs with the
-protected key, and no reveal, corruption, client authentication or later
-compromise is modeled.
+peer without starting a local session. `CorruptSigningKey(name)` returns the
+registered server's 32-byte signing scalar in the public history, or refuses
+an unknown name. Its uncompressed P-256 point is linked to that scalar by the
+credential type and must equal the decoded certificate point. Public setup
+lists the names and identities from the same finite private directory.
+Disclosure affects every alias of that point. There is no
+ephemeral/session-state reveal, unrelated signing service or client identity
+authentication. Never giving the corruption command recovers the no-disclosure
+interaction.
 
 **Interaction.** [`ActiveHandshake.experiments`](Atlas.KeySchedule.ActiveHandshake.fst)
 draws public setup and the private kernel jointly, once per experiment.
 Independently sampled attacker coins can be retained across scheduling,
 nomination and the final test. A fixed randomized strategy sees only public
 setup, its own coins and its own previous
-actions and replies. Start allocates a fresh local ID of the chosen role.
+actions and replies. Start names the role and hostname. A client may target
+an unregistered name; a local server needs a credential. The client's intended
+point is fixed at creation, not selected from the leaf it eventually accepts.
 Feed appends arbitrary bytes to that ID's FIFO, regardless of earlier sends.
 Drive schedules one bounded driver quantum, limiting the available read
 prefix and the physical write count. Unconsumed input stays queued; expose
@@ -57,18 +73,34 @@ physical delivery. Server *acceptance* is instead successful verification of
 client Finished. A match is a production by an earlier honest server ID with
 all fields equal; no supplied peer ID or equality of endpoint states. Events
 are ordered even across sessions. A later matching server cannot repair an
-earlier violation. Use non-injective agreement (one witness suffices).
+earlier violation. An actual Finished verification outside the profile is
+`VerifiedOutsideProfile`, not `None`, a refusal, or a discarded run. At a
+fresh protected client it sets `bad`; its real application secrets remain
+eligible under exactly the same first-acceptance rule. An unprotected
+client can negotiate outside the profile without setting `bad`. Use
+non-injective agreement (one witness suffices).
+
+`finish_drive` retains signing attempts (including failures) stamped with
+session ID and signing point, appends the width and success bit of each RNG
+call to one history shared across sessions, and processes the quantum's
+milestones in order. These histories are private. `first_keys` records the
+actual pair once, separately from the agreement events; nomination consults
+that pair even after closure or disclosure.
 
 **Two target inequalities.** For every strategy within the bounds above:
 
-1. `Pr_real[ever a protected client acceptance without a prior match] <= eps_auth`.
-   Include every protected client, even if its leaf, transcript or keys differ
-   from every server's. Do not condition on success or demand server acceptance.
+1. Except with probability `eps_auth`, every protected client first verifying
+   Finished before disclosure of its intended key uses that key and has a prior
+   match. Include every such client, even if its leaf, transcript or keys differ
+   from every server's. An unrelated key leak cannot excuse substitution.
+   Do not condition on success or demand server acceptance.
 2. Stop before any application records. After seeing the public history the
    strategy nominates one client ID and gets either its pair of epoch-zero
    application traffic secrets or two independent uniform 32-byte strings.
-   In both worlds return the same unavailable marker for absent/nonaccepted
-   IDs. Use the first acceptance, even after disconnect. Do not check for a
+   In both worlds return the same unavailable marker for absent/nonaccepted,
+   unprotected or already-compromised-at-acceptance IDs. A *later* disclosure
+   can inform nomination and distinguishing but cannot revoke eligibility.
+   Use the first acceptance, even after disconnect. Do not check for a
    partner to permit the query. No further endpoint actions, key queries, or
    application traffic. The absolute difference in probabilities of a final
    attacker bit is at most `eps_app0`. This is joint indistinguishability of
@@ -84,17 +116,24 @@ bound). Neither epsilon is a hypothesis about Atlas. Instantiating them with
 primitive advantages requires reductions for the *same* concrete setup and
 kernel. The three experiments have total probability mass one.
 
-**Review decisions.** Confirm the single protected-key trust setup (including
-aliases of its public point), non-injective matching, coarse status and
-disconnect leakage, earliest acceptance rather than outer connection success,
-and the terminal two-secret challenge rather than a full ideal record service.
+**Composition target.** The terminal challenge is intermediate. Ultimately
+replace epoch-zero application secrets at installation, consistently across
+matching endpoints and directions, using the schedule output functionality.
+Do not expose raw secrets to the network attacker. Continue interacting,
+including later credential compromise, then compose with records. Server
+installation can precede client acceptance: schedule honesty at installation
+must follow from the actual inputs, not an oracle for a future matching client.
+Neither installation-time replacement nor the record theorem is implemented
+by `meets_budget`.
+
 The quantitative costs are obligations, not parameters that can be assumed
 small. Factor prefix origin into chosen-message signature forgery and SHA-256
 collision; then show the authenticated shares have honest provenance, derive
 the handshake secrets and rule out a different protected suffix/Finished.
 Account for share/nonce collisions, record integrity, Finished authentication,
 and guessing losses when embedding a session. Only then replace the challenge
-outputs under the schedule reductions. No PFS or injectivity follows.
+outputs under the schedule reductions. No forward-secrecy bound has been
+proved yet, and no injectivity is claimed.
 
 **Native bridge obligations.** Reuse the local `ClientCertificate.selected`,
 `ClientSignature.selected`, `Signing.stored_refines`, read/write receipts, and
@@ -115,9 +154,21 @@ above is the paired theorem with a different observation test.
 | [`ActiveClient.handshake`](Atlas.KeySchedule.ActiveClient.fst) | Inverts a local Atlas model suffix: chain validation, protected CV delivery, signature check and protected Finished delivery. Allows head/tail delivery and intervening buffering. Recovers the verified signature and tag, exact transcript and installed server application traffic secret. DH and handshake/master keys follow from a consistent local snapshot and hello checkpoint, not a peer-equality premise. |
 | [`ActiveServer.signed`, `produced`](Atlas.KeySchedule.ActiveServer.fst) | Recover signing input and nonce provenance, and the actual Finished value at server production, from independent local receipts. No client Finished or successful TCP delivery is required. |
 | [`ActiveAgreement.authentication`, `monitor`](Atlas.KeySchedule.ActiveAgreement.fst) | Search *all prior* signing attempts and Finished productions for the one protected credential. Return a prior producer agreeing on both hellos, shares, transcript through Finished and both directional pairs of secrets; or exhibit a valid signature on a never-queried message, a SHA-256 collision, or a fresh valid Finished tag. In the last case there **is** a prior signer with the same signed prefix and handshake keys. MAC freshness compares the actual Finished MAC key and digest, not SID or signature bytes. |
+| [`ActiveLedger.classify`](Atlas.KeySchedule.ActiveLedger.fst) | Project the interleaved ledger by decoded signing point. Membership is exact (including aliases), and searching its Finished producers gives the same answer as searching all producers for the observed agreement. A fresh signature excludes every prior signing attempt under that point, not just attempts by one server ID. This does not establish completeness of native event extraction. |
 | [`ActivePrefix.security`](Atlas.KeySchedule.ActivePrefix.fst) | For any adaptive signing program, `Pr[valid CV on an unqueried transcript] <= Pr[fresh-message forgery] + Pr[extracted digest collision]`. The reduction simulates an independently defined prefix game, and uses at most the program's signing query budget. Queries, including failed attempts, are counted before returning a signature. EUF, not strong EUF: a different signature on an already signed message is not a forgery. |
+| [`ActiveDisclosure.credential_security`](Atlas.KeySchedule.ActiveDisclosure.fst) | One P-256 credential, with its actual scalar returned on adaptive disclosure. The real signing/report game continues after disclosure and after a violation. Its probability of ever reporting a valid fresh transcript before disclosure is bounded by the prefix EUF and digest-collision terms. The reduction needs no disclosure oracle and makes at most the original query budget. This is not yet a multi-credential reduction from native byte execution. |
+| [`ActiveDrain.finished_tail`, `reassembled`](Atlas.KeySchedule.ActiveDrain.fst) | For a completed native client drain that newly reaches Finished verification, extract the parsed tag, local Finished check and exact transcript append. Also derives that receipt from the buffering branch of the native network contract, with no sender input. Does not cover the whole driver. |
+| [`ActiveNativeServer.handshake`](Atlas.KeySchedule.ActiveNativeServer.fst) | Runs the indexed Pulse server and projects the ordered signing attempts and Finished productions from its native journal. Includes failed signing attempts and production before a short write; retains RNG, physical I/O and terminal status. |
+| [`ActiveNativeClient.handshake`](Atlas.KeySchedule.ActiveNativeClient.fst) | Runs the indexed Pulse client. Replays the actual connection event log, not just the final control state. The first verification receipt identifies a consistent accepting prefix, even if the driver subsequently fails; the original indexed physical I/O and entropy evidence are preserved. |
+| [`ActiveClientMilestone.first`, `agrees`](Atlas.KeySchedule.ActiveClientMilestone.fst) | Computes the client monitor event from that prefix, not from a peer or a nominated credential. Both profile branches retain the actual master-secret derivations at the accepted transcript. On a matching local flight the event is exactly `ActiveAgreement.observation`. |
+| [`ActiveClientOrigin.signed_prefix`, `accepted_flight`](Atlas.KeySchedule.ActiveClientOrigin.fst) | From reachability, acceptance and name-to-key trust, recover the actual pre-CV transcript and a signature for the intended P-256 point **without** assuming a DH group or CV algorithm. On a local classical DH snapshot, reconstruct the complete flight and obtain the agreement alternatives. No supplied flight suffix, sender or cross-endpoint state equality. |
+| [`ActivePrefixTrace.accepted_origin`, `commit`](Atlas.KeySchedule.ActivePrefixTrace.fst) | Classifies the first acceptance against the credential/SID-stamped ledger of a supplied sequence of native server actions. An equal signing input is either the same transcript (queried, not necessarily successfully signed) or a digest collision. Freshness excludes every stamped attempt under the point. `commit` relates a valid server action's physical I/O, attempts and draws to `finish_drive`; it does not generate actions, derive status or milestones, or establish scheduler completeness. |
+| [`ActiveMatchedFlight.classify`](Atlas.KeySchedule.ActiveMatchedFlight.fst) | On an equal transcript prefix containing the hellos of a native server flight, parse the ClientHello before using the server selection rule. For the honest classical offer the resulting ServerHello selects X25519 and no PSK, including on a short transport write. The connection from a particular signing attempt back to that flight is still required. |
 | [`ActiveFinishedOnline.security`](Atlas.KeySchedule.ActiveFinishedOnline.fst) | For **one independent uniform Finished MAC key**, with at most `q` adaptive produce/verify calls, `Pr[ever accept a fresh tag] <= q * (Adv_HMAC-PRF(q+1) + 2^-256)`. Permits repeated failed guesses, discloses requested tags, and answers valid replays without counting them as forgeries. The [terminal game](Atlas.KeySchedule.ActiveFinished.fst) uses a consistent lazy random function. This bound cannot be applied directly to a derived TLS key. |
 | [`ActiveDH.combine`](Atlas.KeySchedule.ActiveDH.fst) | In the **real** local adapter, a rejected arbitrary share creates no combine command. For an accepted peer and an intact local exponent entry, the backend receives the native shared secret; the honesty bit depends on the peer's store entry. This does not give a public rejection test to an SODH reduction. |
+| [`ActiveSelectedPair.combine`](Atlas.KeySchedule.ActiveSelectedPair.fst) | For two generated shares on the matching-prefix path, replacing an exponent table entry with another seed for the same public key preserves the shared secret. This gives the two public Combine requests, not a simulator for unrelated chosen shares. |
+| [`ActiveSigningCall.native_call`](Atlas.KeySchedule.ActiveSigningCall.fst) | The one-query simulation preserves the expected value of any continuation test, given a normalized nonce sampler, the corresponding signing law, and the per-call failed/successful draw law. On RNG failure discard the oracle reply; a successful draw can still yield a failed signature. This is a local law, not the credential-selection reduction. |
+| [`ActiveAppInstall.fresh`, `persistent`](Atlas.KeySchedule.ActiveAppInstall.fst) | Matching observations address the same directional CAT/SAT outputs. In the ideal functionality a fresh install has the stated sampling law (including collision abort mass); an installed output survives later adaptive operations. This is not indistinguishability from native application-key installation. |
 
 [Regression lemmas](Atlas.KeySchedule.ActiveScenarios.fst) cover failed native
 checks, injected/partially consumed bytes, concurrent monitoring, withholding,
@@ -131,6 +182,12 @@ queries. Establish local receipt extraction uniformly for that kernel. Embed
 the authenticated keys into chosen-share DH/schedule hybrids without revealing
 generated exponents; account for overwritten exponents, equivalent encodings,
 cross-session/direction key aliases and permitted record-key uses. Only in
-the independent-key hybrid apply the online Finished bound. Then prove
+the independent-key hybrid apply the online Finished bound. For adaptive
+disclosure, connect the point-projected ledger to the native signing oracle,
+pay for selecting the protected credential, and simulate unrelated disclosures.
+The authentication reduction can stop at an offending prefix. The secrecy
+reduction cannot: it must answer later long-term signing-key disclosures
+consistently with earlier signatures while embedding the DH/schedule challenge.
+Then prove
 deferred/repeated CAT and SAT output consistency and the terminal key bound in
 that same interaction. The old paired cost does not pay for these steps.

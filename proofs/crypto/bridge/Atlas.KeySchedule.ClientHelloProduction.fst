@@ -42,6 +42,15 @@ let classical (start:CS.handshake_start{start.start_client_hybrid_private == Non
     Some start.start_client_key_share_public);
   assert ({start with start_client_hybrid_private = None} == start)
 
+// Disabling the hybrid offer does not restrict this driver to X25519.
+let classical_p256_offer (start:CS.handshake_start{start.start_client_hybrid_private == None})
+  : Lemma (CS.client_hello_kex (CM.client_hello_of_start start) C.KexP256 ==
+      Some start.start_client_p256_public) =
+  assert_norm (Sem.clientHello_key_share_secp256r1
+    (CM.client_hello_of_start {start with start_client_hybrid_private = None}) ==
+    Some start.start_client_p256_public);
+  assert ({start with start_client_hybrid_private = None} == start)
+
 let state (before after:CS.connection_state) (start:CS.handshake_start{CM.valid_start start})
   : Lemma
       (requires before.cs_model.model_handshake.hs_start == Some start /\

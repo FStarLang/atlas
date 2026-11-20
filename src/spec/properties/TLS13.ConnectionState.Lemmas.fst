@@ -13337,12 +13337,11 @@ let lemma_initial_handshake_slots_match_shape (cfg:connection_config)
 =
   ()
 
-let lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slots_match_expected
+private let reachable_handshake_slots_match_shape
   (st:connection_state)
   : Lemma
       (requires connection_state_consistent st)
-      (ensures
-        first_epoch_handshake_traffic_material_slots_match_expected st)
+      (ensures handshake_slots_match_shape st)
 =
   lemma_initial_handshake_slots_match_shape st.cs_model.model_config;
   lemma_single_step_handshake_slots_match_shape ();
@@ -13355,7 +13354,18 @@ let lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slo
   RTC.stable_on_closure connection_state_single_step p stable;
   assert (p (initial st.cs_model.model_config));
   assert (connection_state_evolves (initial st.cs_model.model_config) st);
-  assert (p st);
+  assert (p st)
+
+let lemma_accepted_client_checkpoint (st:connection_state) =
+  reachable_handshake_slots_match_shape st
+
+let lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slots_match_expected
+  (st:connection_state)
+  : Lemma
+      (requires connection_state_consistent st)
+      (ensures first_epoch_handshake_traffic_material_slots_match_expected st)
+=
+  reachable_handshake_slots_match_shape st;
   assert
     (first_epoch_handshake_traffic_material_slots_match_expected_model
       st.cs_model);

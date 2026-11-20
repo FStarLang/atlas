@@ -1092,6 +1092,18 @@ val lemma_handshake_record_direction_material_matches_key_schedule_for_role
 (* each present handshake traffic slot matches its expected derived        *)
 (* material.  Consumed by the non-ready cross-endpoint handshake-agreement *)
 (* route (Brick 4).                                                        *)
+val lemma_accepted_client_checkpoint (st:connection_state)
+  : Lemma
+      (requires connection_state_consistent st /\
+        st.cs_model.model_config.config_role == ClientEndpoint /\
+        st.cs_model.model_control == ControlHandshaking HsServerFinishedVerified)
+      (ensures (
+        let hs = st.cs_model.model_handshake in
+        Some? hs.hs_client_hello /\ Some? hs.hs_server_hello /\
+        Some? hs.hs_encrypted_extensions /\ Some? hs.hs_certificate /\
+        Some? hs.hs_certificate_verify /\ Some? hs.hs_server_finished /\
+        transcript_checkpoint_bytes TH_SF hs == Some hs.hs_transcript))
+
 val lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slots_match_expected
   (st:connection_state)
   : Lemma
