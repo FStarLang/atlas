@@ -204,7 +204,7 @@ let signing (f:S.functions) (m:S.message) : Lemma (abort_free (G.p256_signer f m
 let security (#n:nat) (#count:pos) (target:index count)
   (sign:index count -> G.signing) (scalar:index count -> C.p256_private) (leaf:B.bytes)
   (input:A.cv_input n{forall t. input t == A.input_spec t})
-  (v:V.verifier{V.realizes (B.length leaf) 130 TLS13.Messages.signature_max_len v})
+  (v:V.verifier{V.realizes (B.length leaf) 130 A.signature_limit v})
   (p:program n count) (q:nat) : Lemma (requires Q.bounded p q /\
       (forall (i:index count) m. i <> target ==> abort_free (sign i m)))
     (ensures (

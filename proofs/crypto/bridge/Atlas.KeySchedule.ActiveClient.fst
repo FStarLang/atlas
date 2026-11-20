@@ -45,7 +45,7 @@ let authorized (before checked:CS.connection_model) (peer:X.peer_identity) (prot
 // No server flight parameter. Read the transcript before appending the
 // adversarial CV; the local verification guard uses the saved input.
 let verified_prefix (limit:nat) (input:A.cv_input limit{forall t. input t == A.input_spec t})
-  (protected_leaf:B.bytes) (verify:V.verifier{V.realizes (B.length protected_leaf) 130 M.signature_max_len verify})
+  (protected_leaf:B.bytes) (verify:V.verifier{V.realizes (B.length protected_leaf) 130 A.signature_limit verify})
   (before received:CS.connection_model) (peer:X.peer_identity)
   (cv:CV.certificateVerify) (t:A.transcript limit) (sigbytes:A.sig_bytes)
   : Lemma
@@ -63,7 +63,7 @@ let verified_prefix (limit:nat) (input:A.cv_input limit{forall t. input t == A.i
   assert (C.verify_signature T.Ecdsa_secp256r1_sha256 peer.X.leaf_public_key msg sigbytes);
   C.lemma_verify_signature_def T.Ecdsa_secp256r1_sha256 peer.X.leaf_public_key msg sigbytes;
   C.lemma_verify_signature_def T.Ecdsa_secp256r1_sha256 protected_leaf msg sigbytes;
-  V.correspondence (B.length protected_leaf) 130 M.signature_max_len verify protected_leaf msg sigbytes
+  V.correspondence (B.length protected_leaf) 130 A.signature_limit verify protected_leaf msg sigbytes
 
 let accepts_finished (before after:CS.connection_model) (fin:Fin.finished)
   : Lemma

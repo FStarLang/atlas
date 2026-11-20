@@ -120,7 +120,7 @@ let rec stopping (#n:nat) (input:A.cv_input n) (leaf:B.bytes) (v:V.verifier)
     D.expect_ext d (fun s -> D.expect (real s) win) (fun s -> D.expect (reduced s) test)
 
 let security (#n:nat) (input:A.cv_input n{forall t. input t == A.input_spec t})
-  (leaf:B.bytes) (v:V.verifier{V.realizes (B.length leaf) 130 TLS13.Messages.signature_max_len v})
+  (leaf:B.bytes) (v:V.verifier{V.realizes (B.length leaf) 130 A.signature_limit v})
   (sign:signing) (sk:C.p256_private) (p:strategy n)
   : Lemma (
     let reduced = cut input leaf v p [] in
@@ -140,7 +140,7 @@ let p256_signer (f:S.functions) (m:S.message) : N.law (option B.bytes) =
 let credential_security (#n:nat) (input:A.cv_input n{forall t. input t == A.input_spec t})
   (cred:N.credential) (leaf:B.bytes{leaf == cred.identity})
   (f:S.functions{S.realizes leaf cred.scalar f})
-  (v:V.verifier{V.realizes (B.length leaf) 130 TLS13.Messages.signature_max_len v})
+  (v:V.verifier{V.realizes (B.length leaf) 130 A.signature_limit v})
   (p:strategy n) (budget:nat)
   : Lemma (requires QB.bounded p budget)
     (ensures (

@@ -20,6 +20,11 @@ let initial (#n:nat) (#count:pos) : state n count = fun _ -> {seen=[]; exposed=f
 let put (#n:nat) (#count:pos) (st:state n count) (i:P.index count) (s:point_state n) : state n count =
   fun j -> if j = i then s else st j
 
+let report_state (#n:nat) (#count:pos) (input:A.cv_input n) (leaf:P.index count -> B.bytes)
+  (v:V.verifier) (st:state n count) (i:P.index count) (c:A.candidate n) : state n count =
+  let s = st i in
+  put st i {s with bad=s.bad || (not s.exposed && A.unmatched input (leaf i) v (Some c,s.seen))}
+
 let rec run (#n:nat) (#count:pos) (sign:P.index count -> G.signing) (sk:P.index count -> C.p256_private)
   (input:A.cv_input n) (leaf:P.index count -> B.bytes) (v:V.verifier)
   (p:P.program n count) (st:state n count) : Tot (D.dist (state n count)) (decreases p) =
@@ -28,10 +33,7 @@ let rec run (#n:nat) (#count:pos) (sign:P.index count -> G.signing) (sk:P.index 
   | O.Flip l r -> D.Choice (run sign sk input leaf v l st) (run sign sk input leaf v r st)
   | O.Choose w l r -> D.Weighted w (run sign sk input leaf v l st) (run sign sk input leaf v r st)
   | O.Call (P.Disclose i) k -> run sign sk input leaf v (k (sk i)) (put st i {(st i) with exposed=true})
-  | O.Call (P.Report i c) k ->
-    let s = st i in
-    run sign sk input leaf v (k ()) (put st i {s with bad=s.bad ||
-      (not s.exposed && A.unmatched input (leaf i) v (Some c,s.seen))})
+  | O.Call (P.Report i c) k -> run sign sk input leaf v (k ()) (report_state input leaf v st i c)
   | O.Call (P.Sign i t) k -> D.bind (sign i (input t)) (fun sigopt ->
     run sign sk input leaf v (k sigopt) (put st i {(st i) with seen=t::(st i).seen}))
 
@@ -108,7 +110,7 @@ private let rec union (#n:nat) (#count:pos) (d:D.dist (state n count)) (cost:P.i
 
 let security (#n:nat) (#count:pos) (sign:P.index count -> G.signing) (sk:P.index count -> C.p256_private)
   (input:A.cv_input n{forall t. input t == A.input_spec t}) (leaf:P.index count -> B.bytes)
-  (v:V.verifier{forall (i:P.index count). V.realizes (B.length (leaf i)) 130 TLS13.Messages.signature_max_len v})
+  (v:V.verifier{forall (i:P.index count). V.realizes (B.length (leaf i)) 130 A.signature_limit v})
   (p:P.program n count) (q:nat) : Lemma (requires Q.bounded p q /\ (forall (i:P.index count) m. P.abort_free (sign i m)))
     (ensures D.probability (run sign sk input leaf v p initial) (any count) <=.
       sum (primitive_cost sign sk input leaf v p) count) =
@@ -142,7 +144,7 @@ let oracle (#count:pos) (s:provisioning count) (i:P.index count) = s.signing i
 let sampled (#n:nat) (#count:pos) (q:nat) (setup:N.law (provisioning count))
   (input:A.cv_input n{forall t. input t == A.input_spec t})
   (v:V.verifier{forall (s:provisioning count) (i:P.index count).
-      V.realizes (B.length (public s i)) 130 TLS13.Messages.signature_max_len v})
+      V.realizes (B.length (public s i)) 130 A.signature_limit v})
   (context:(P.index count -> B.bytes) -> Tot (p:P.program n count{Q.bounded p q}))
   : Lemma (
     let play (s:provisioning count) =

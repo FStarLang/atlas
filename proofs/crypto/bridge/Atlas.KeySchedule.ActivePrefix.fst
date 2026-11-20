@@ -16,7 +16,10 @@ module L = FStar.List.Tot
 // candidate and the requests include the full transcript THROUGH Certificate.
 type transcript (limit:nat) = b:B.bytes{B.length b <= limit}
 type cv_input (limit:nat) = transcript limit -> S.message
-type sig_bytes = b:B.bytes{B.length b <= TLS13.Messages.signature_max_len}
+// Reports concern received CertificateVerify bytes. The local signer's
+// output-buffer capacity is not the bound of the peer's TLS vector.
+let signature_limit : nat = 65535
+type sig_bytes = b:B.bytes{B.length b <= signature_limit}
 type candidate (limit:nat) = transcript limit & sig_bytes
 
 let input_spec (t:B.bytes) : GTot S.message =
@@ -210,7 +213,7 @@ let rec simulation (#n:nat) (input:cv_input n) (p:program n) (sign:signer) (seen
         (oracle sign) (snd (answered (input t) msgs s))) (fun x -> test (fst x)))
 
 let security (#n:nat) (input:cv_input n{forall t. input t == input_spec t}) (leaf:B.bytes)
-  (verify:V.verifier{V.realizes (B.length leaf) 130 TLS13.Messages.signature_max_len verify})
+  (verify:V.verifier{V.realizes (B.length leaf) 130 signature_limit verify})
   (p:program n) (sign:signer)
   : Lemma (
     let d = O.run (reduce input p []) (oracle sign) [] in
