@@ -45,12 +45,12 @@ let changed_finished (m:CS.connection_model) (fin:TLS13.Wire.Generated.Finished.
 let chronology (b:N.limits) (good:N.agreement) (spliced:N.agreement{good <> spliced})
   : Lemma (
     let w = N.initial #unit b in
-    let sent = N.record w 0 (Some (N.ProducedServerFinished good)) in
-    let withheld = N.record sent 1 (Some (N.VerifiedServerFinished good)) in
-    let wrong = N.record sent 2 (Some (N.VerifiedServerFinished spliced)) in
-    let late = N.record wrong 3 (Some (N.ProducedServerFinished spliced)) in
-    not withheld.bad /\ withheld.server_accepts == [] /\ N.accepted 1 withheld.events == Some good.app /\
-    wrong.bad /\ late.bad /\ N.accepted 2 late.events == Some spliced.app) = ()
+    let sent = N.record w 0 (Some good.leaf_point) (Some (N.ProducedServerFinished good)) in
+    let withheld = N.record sent 1 (Some good.leaf_point) (Some (N.VerifiedServerFinished good)) in
+    let wrong = N.record sent 2 (Some spliced.leaf_point) (Some (N.VerifiedServerFinished spliced)) in
+    let late = N.record wrong 3 (Some spliced.leaf_point) (Some (N.ProducedServerFinished spliced)) in
+    not withheld.bad /\ withheld.server_accepts == [] /\ withheld.first_keys 1 == Some good.app /\
+    wrong.bad /\ late.bad /\ late.first_keys 2 == Some spliced.app) = ()
 
 let repeat (m:C.digest32) : F.attacker =
   O.Call (F.Produce m) (fun v -> O.Call (F.Verify m v) (fun _ -> O.Ret ()))
@@ -61,12 +61,58 @@ let replay_is_not_forgery (m:C.digest32) (tag:C.digest32 -> C.digest32)
 // Transport-only fixture, NOT a TLS parser. Each drive consumes and emits at
 // most one octet. The test deliberately injects bytes before either side sent.
 let byte_kernel : N.kernel unit = {
-  N.init=(fun _ -> ());
-  drive=(fun r _ input cap _ ->
+  N.credentials=[];
+  init_client=(fun _ -> ());
+  init_server=(fun _ _ -> ());
+  drive=(fun r _ _ input cap _ ->
     let n = min 1 (min (B.length input) cap) in
     D.Return ({N.local'=(); consumed=n; emitted=B.take n input;
-               outcome=N.Running; event=None} <: N.quantum unit r (B.length input) cap))
+               outcome=N.Running; draws=[]; attempts=[]; milestones=[]} <: N.quantum unit r (B.length input) cap))
 }
+
+let disclosure_timing (b:N.limits) (name:TLS13.Types.hostname) (cred:N.credential)
+  (v:N.agreement{v.leaf_point == cred.verification_point})
+  (other:N.agreement{other.leaf_point <> cred.verification_point})
+  : Lemma (
+    let k = {byte_kernel with credentials=[(name,cred)]} in
+    let w = N.initial #unit b in
+    let accept w i p v = N.record w i (Some p) (Some (N.VerifiedServerFinished v)) in
+    let first = accept w 0 v.leaf_point v in
+    D.supported (N.step b k first (N.CorruptSigningKey name)) (fun late ->
+      late.public_log == [(N.CorruptSigningKey name,N.Disclosed cred.scalar)] /\
+      late.bad /\ late.eligible == [0] /\ late.first_keys 0 == Some v.app) /\
+    D.supported (N.step b k w (N.CorruptSigningKey name)) (fun early ->
+      let same = accept early 0 v.leaf_point v in
+      let unrelated = accept same 1 other.leaf_point other in
+      let signed_elsewhere = N.record early 2 (Some v.leaf_point) (Some (N.ProducedServerFinished v)) in
+      let substituted = accept signed_elsewhere 3 other.leaf_point v in
+      not same.bad /\ same.eligible == [] /\ unrelated.bad /\ unrelated.eligible == [1] /\
+      substituted.bad /\ substituted.eligible == [3])) = ()
+
+let outside_profile (b:N.limits) (good:N.agreement) (keys:N.app_keys) : Lemma (
+  let w = N.initial #unit b in
+  let sent = N.record w 0 (Some good.leaf_point) (Some (N.ProducedServerFinished good)) in
+  let first = N.record sent 1 (Some good.leaf_point) (Some (N.VerifiedOutsideProfile keys)) in
+  let later = N.record first 1 (Some good.leaf_point) (Some (N.VerifiedServerFinished good)) in
+  let unprotected = N.record w 2 None (Some (N.VerifiedOutsideProfile keys)) in
+  first.bad /\ later.bad /\ later.eligible == [1] /\ later.first_keys 1 == Some keys /\
+  not unprotected.bad /\ unprotected.eligible == [] /\ unprotected.first_keys 2 == Some keys) = ()
+
+// Two server IDs share one credential. A failed operation and a Finished
+// production with zero bytes written still precede the next client's check.
+let interleaved_audit (b:N.limits) (v:N.agreement) (t:B.bytes) : Lemma (
+  let w = N.initial #unit b in
+  let c : N.cell unit = {N.side=N.Server; intended=Some v.leaf_point; local=(); pending=B.empty; live=true} in
+  let failed = {N.transcript=t; result=None} in
+  let stopped : N.quantum unit N.Server 0 0 = {N.local'=(); consumed=0; emitted=B.empty; outcome=N.Failure;
+    draws=[(32,false)]; attempts=[failed]; milestones=[]} in
+  let first = N.finish_drive w 0 c 0 0 0 stopped in
+  let produced = N.finish_drive first 1 c 0 0 0 {stopped with draws=[]; attempts=[];
+    milestones=[N.ProducedServerFinished v; N.VerifiedClientFinished]} in
+  let client = N.record produced 2 (Some v.leaf_point) (Some (N.VerifiedServerFinished v)) in
+  not client.bad /\ client.server_accepts == [1] /\ client.eligible == [2] /\
+  client.rng == [(32,false)] /\ client.signatures == [(0,v.leaf_point,failed)] /\
+  client.events == [(2,N.Client,v);(1,N.Server,v)]) = ()
 
 let injection (w:N.world unit) (b:N.limits) (i j:N.sid) (c:N.cell unit) (bytes:B.bytes)
   : Lemma (requires w.at i == Some c /\ c.live /\ i <> j /\ B.length bytes <= w.input_left)
