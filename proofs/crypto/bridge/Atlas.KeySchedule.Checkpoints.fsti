@@ -32,6 +32,12 @@ val received_client (raw:B.bytes) (ch:CH.clientHello)
       (requires CS.received_cleartext_tls_message_raw (M.TlsHandshake (M.ClientHello ch)) raw)
       (ensures parseback (M.ClientHello ch))
 
+val representable_server (sh:SH.serverHello)
+  : Lemma
+      (requires W.serverHello_representable sh /\
+        not (TLS13.Wire.Generated.ServerHello_body.HelloRetryRequest? sh.body))
+      (ensures parseback (M.ServerHello sh))
+
 val supported_server (sh:SH.serverHello) (share:C.x25519_public)
   : Lemma
       (requires T.server_mode sh == Some (Check.WithoutPSK TLS.Types.SHA256) /\

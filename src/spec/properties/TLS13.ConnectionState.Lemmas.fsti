@@ -1104,6 +1104,19 @@ val lemma_accepted_client_checkpoint (st:connection_state)
         Some? hs.hs_certificate_verify /\ Some? hs.hs_server_finished /\
         transcript_checkpoint_bytes TH_SF hs == Some hs.hs_transcript))
 
+val lemma_signing_server_checkpoint (st:connection_state)
+  : Lemma
+      (requires connection_state_consistent st /\
+        st.cs_model.model_config.config_role == ServerEndpoint /\
+        st.cs_model.model_control == ControlHandshaking HsServerEncryptedFlightSent /\
+        Some? st.cs_model.model_handshake.hs_certificate /\
+        st.cs_model.model_handshake.hs_certificate_verify == None)
+      (ensures (
+        let hs = st.cs_model.model_handshake in
+        Some? hs.hs_client_hello /\ Some? hs.hs_server_hello /\
+        Some? hs.hs_encrypted_extensions /\
+        transcript_checkpoint_bytes TH_before_CV hs == Some hs.hs_transcript))
+
 val lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slots_match_expected
   (st:connection_state)
   : Lemma

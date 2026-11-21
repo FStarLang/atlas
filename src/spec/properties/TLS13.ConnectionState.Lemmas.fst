@@ -13359,6 +13359,9 @@ private let reachable_handshake_slots_match_shape
 let lemma_accepted_client_checkpoint (st:connection_state) =
   reachable_handshake_slots_match_shape st
 
+let lemma_signing_server_checkpoint (st:connection_state) =
+  reachable_handshake_slots_match_shape st
+
 let lemma_connection_state_consistent_first_epoch_handshake_traffic_material_slots_match_expected
   (st:connection_state)
   : Lemma

@@ -34,9 +34,7 @@ let received_client raw ch =
     W.parse_tls_message TLS13.Types.Handshake fragment == Some (M.TlsHandshake (M.ClientHello ch))
   with (parsed fragment (M.ClientHello ch))
 
-let supported_server sh share =
-  W.lemma_serverHello_representable sh;
-  assert (Some? (Sem.serverHello_kex_share sh));
+let representable_server sh =
   match sh.SH.body with
   | SHB.HelloRetryRequest _ -> ()
   | SHB.ServerHello_body_false body ->
@@ -48,6 +46,11 @@ let supported_server sh share =
     LP.parse_serialize G.handshake_serializer (G.Body_server_hello sh);
     R.lemma_ptm_handshake_some wire (G.Body_server_hello sh) (M.ServerHello sh);
     parsed wire (M.ServerHello sh)
+
+let supported_server sh share =
+  W.lemma_serverHello_representable sh;
+  assert (Some? (Sem.serverHello_kex_share sh));
+  representable_server sh
 
 let hello_prefix ch sh tail =
   let first = W.serialize_handshake (M.ClientHello ch) in
