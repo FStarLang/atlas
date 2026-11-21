@@ -199,7 +199,10 @@ private let entropy (n:nat) : Lemma (abort_free (E.sample n)) =
 
 let signing (f:S.functions) (m:S.message) : Lemma (abort_free (G.p256_signer f m)) =
   entropy 32;
-  mapped (E.sample 32) (f.sign m)
+  let rec same (d:D.dist (B.bytes_of_len 32)) : Lemma (abort_free #(B.bytes_of_len 32) d ==> abort_free #S.nonce d) (decreases d) =
+    match d with | D.Choice l r | D.Weighted _ l r -> same l; same r | _ -> () in
+  same A.signing_nonces;
+  mapped #S.nonce #(option B.bytes) A.signing_nonces (f.sign m)
 
 let security (#n:nat) (#count:pos) (target:index count)
   (sign:index count -> G.signing) (scalar:index count -> C.p256_private) (leaf:B.bytes)

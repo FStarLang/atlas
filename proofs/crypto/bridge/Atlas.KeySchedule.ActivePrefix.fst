@@ -55,8 +55,21 @@ type program (n:nat) = O.code (transcript n) (fun _ -> option B.bytes) (option (
 type signer = S.message -> D.dist (option B.bytes)
 type primitive (a:Type0) = O.code S.message (fun _ -> option B.bytes) a
 
-let p256 (key:S.functions) (m:S.message) =
-  D.map (key.sign m) (Atlas.KeySchedule.Entropy.sample 32)
+let signing_nonces : D.dist S.nonce = Atlas.KeySchedule.Entropy.sample 32
+
+let signing_nonces_normalized () : Lemma (D.mass signing_nonces == 1.0R) =
+  let rec same (seed:D.dist (B.bytes_of_len 32))
+    : Lemma (D.mass #S.nonce seed == D.mass #(B.bytes_of_len 32) seed) (decreases seed) =
+    match seed with
+    | D.Return _ | D.Abort -> ()
+    | D.Choice l r | D.Weighted _ l r -> same l; same r in
+  Atlas.KeySchedule.Entropy.normalized 32;
+  same signing_nonces
+
+let with_nonces (key:S.functions) (m:S.message) (d:D.dist S.nonce) =
+  D.map #S.nonce #(option B.bytes) (key.sign m) d
+
+let p256 (key:S.functions) (m:S.message) = with_nonces key m signing_nonces
 
 // Translate each simulated TLS signing attempt into one raw message query.
 // The signing log is reduction-private, never passed to a continuation.

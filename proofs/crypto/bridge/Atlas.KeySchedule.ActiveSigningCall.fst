@@ -65,7 +65,7 @@ private let bind_score (#a #b:Type0) (d:D.dist a) (cont:a -> D.dist b)
   D.expect_bind d cont f;
   D.expect_ext d (fun x -> D.expect (cont x) f) score
 
-private let simulate (#a:Type0) (seed:D.dist S.nonce) (f:S.functions) (m:S.message)
+let simulate (#a:Type0) (seed:D.dist S.nonce) (f:S.functions) (m:S.message)
   (w:D.weight) (k:reply -> D.dist a) (test:a -> Tot real)
   : Lemma (requires D.mass seed == 1.0R)
     (ensures (

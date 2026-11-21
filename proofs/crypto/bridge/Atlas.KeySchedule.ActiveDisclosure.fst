@@ -133,8 +133,8 @@ let security (#n:nat) (input:A.cv_input n{forall t. input t == A.input_spec t})
   A.security input leaf v (cut input leaf v p []) sign
 
 let p256_signer (f:S.functions) (m:S.message) : N.law (option B.bytes) =
-  Atlas.KeySchedule.Entropy.normalized 32;
-  D.expect_map (Atlas.KeySchedule.Entropy.sample 32) (f.sign m) (fun _ -> 1.0R);
+  A.signing_nonces_normalized ();
+  D.expect_map #S.nonce #(option B.bytes) A.signing_nonces (f.sign m) (fun _ -> 1.0R);
   A.p256 f m
 
 let credential_security (#n:nat) (input:A.cv_input n{forall t. input t == A.input_spec t})
