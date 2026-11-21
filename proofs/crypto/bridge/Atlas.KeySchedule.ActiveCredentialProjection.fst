@@ -197,6 +197,10 @@ private let entropy (n:nat) : Lemma (abort_free (E.sample n)) =
   uniform (8*n);
   mapped #(W.word (8*n)) #(B.bytes_of_len n) (W.uniform (8*n)) (fun xs -> Enc.decode xs)
 
+let attempt (n:nat) (w:D.weight) : Lemma (abort_free (E.attempt n w)) =
+  entropy n;
+  mapped #(B.bytes_of_len n) #(option (B.bytes_of_len n)) (E.sample n) (fun x -> Some x)
+
 let signing (f:S.functions) (m:S.message) : Lemma (abort_free (G.p256_signer f m)) =
   entropy 32;
   let rec same (d:D.dist (B.bytes_of_len 32)) : Lemma (abort_free #(B.bytes_of_len 32) d ==> abort_free #S.nonce d) (decreases d) =
