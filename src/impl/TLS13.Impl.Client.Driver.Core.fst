@@ -3141,7 +3141,11 @@ fn rec driver_handshake_indexed
         } else {
           RTrace.weaken 1 (SZ.v fuel) false false 'history local_history;
           let still_ready = local.ready_local_action.CT.next_local_ready;
-          if still_ready {
+          // Once Finished is verified, another network fallback could open a
+          // record with the application key. Only local completion is allowed.
+          Workflow.snapshot_read_correct snapshot 'st0;
+          let allow_read = Workflow.snapshot_read_allowed snapshot;
+          if (still_ready || not allow_read) {
             Workflow.local_stops (SZ.v fuel) st_local
               {HT.before='st0; HT.after=st_local; HT.history='history; HT.final_history=local_history;
                HT.action=HT.Local local network_out_local app_out_local};

@@ -66,17 +66,17 @@ is a restriction on the endpoint API, not an eligibility check on the attacker.
 Review this cut against the actual connect/accept paths before exposing a
 terminal key: an observable application decryption check would invalidate it.
 
-In particular, client Finished verification installs the application read
-key immediately. The native handshake loop can call the network driver when
-no local action is ready (`TLS13.Impl.Client.Driver.Core`); its local
-`LocalSendClientFinished` guard requires the protected-handshake buffer to be
-empty. The tail transition preserves unparsed bytes, and the top-level
-`HandshakeOk` condition does not describe this intermediate state. It is not
-enough to prove that no application plaintext is *returned*. Prove that the
-network fallback is unreachable under that key (or charge the exceptional
-path), or implement a handshake-only stop **before** the next record open.
-This is an obligation on the endpoint, not a reason to exclude trailing
-bytes from `Feed`.
+Client Finished verification installs the application read key immediately.
+In the indexed client handshake loop, `LocalSendClientFinished` still requires
+an empty protected-handshake buffer. If local work stalls after verification,
+the loop now returns `DriverWorkflowStepFailed` before calling the network
+driver. It does not discard trailing bytes to make a stalled handshake succeed.
+`ActiveReadEpoch.native_reads` proves that every network action in a valid
+handshake replay starts at a permitted stage, including in failing replays.
+`network_epoch` proves that at each such reachable entry the record read
+epoch is not `Application`. This is about dispatch, not just the absence of
+returned plaintext. It does not yet account for every cryptographic operation
+inside a dispatch, client writes or server operations.
 
 **Private monitor.** At the client's first atomic verification of server
 Finished (`HsServerFinishedVerified`), record the exact handshake transcript
@@ -192,7 +192,8 @@ above is the paired theorem with a different observation test.
 | [`ActiveClientMilestone.first`, `agrees`](Atlas.KeySchedule.ActiveClientMilestone.fst) | Computes the client monitor event from that prefix, not from a peer or a nominated credential. Both profile branches retain the actual master-secret derivations at the accepted transcript. On a matching local flight the event is exactly `ActiveAgreement.observation`. |
 | [`ActiveClientOrigin.signed_prefix`, `accepted_flight`](Atlas.KeySchedule.ActiveClientOrigin.fst) | From reachability, acceptance and name-to-key trust, recover the actual pre-CV transcript and a signature for the intended P-256 point **without** assuming a DH group or CV algorithm. On a local classical DH snapshot, reconstruct the complete flight and obtain the agreement alternatives. No supplied flight suffix, sender or cross-endpoint state equality. |
 | [`ActivePrefixTrace.accepted_origin`, `commit`](Atlas.KeySchedule.ActivePrefixTrace.fst) | Classifies the first acceptance against the credential/SID-stamped ledger of a supplied sequence of native server actions. An equal signing input is either the same transcript (queried, not necessarily successfully signed) or a digest collision. Freshness excludes every stamped attempt under the point. `commit` uses physical I/O, attempts, draws, status and milestones derived from a valid native step and the server cursor. It does not generate actions or establish scheduler completeness. |
-| [`ActiveFlightHistory.signed_flight`](Atlas.KeySchedule.ActiveFlightHistory.fst); [`ActiveServerOffer.checkpoint`](Atlas.KeySchedule.ActiveServerOffer.fst) | If the transcript of any native signing attempt in an ordered session from `initial` parses to the honest classical client's offer and a ServerHello, that exact ServerHello came from an earlier flight in the same session. Its X25519 share is derived from the recorded random draw, the flight computed DH on the offer, and the message selects no PSK. Both hellos are recovered from the signer's checkpoint, without assuming matching delivery, successful signing, or subsequent Finished production. The session witness still has to be lifted into the interleaved execution. |
+| [`ActiveFlightHistory.signed_flight`](Atlas.KeySchedule.ActiveFlightHistory.fst); [`ActiveServerOffer.checkpoint`](Atlas.KeySchedule.ActiveServerOffer.fst) | If the transcript of any native signing attempt in an ordered session from `initial` parses to the honest classical client's offer and a ServerHello, that exact ServerHello came from an earlier flight in the same session. Its X25519 share is derived from the recorded random draw, the flight computed DH on the offer, and the message selects no PSK. Neither successful signing nor subsequent Finished production is required. |
+| [`ActiveSessionFlight.assemble`, `flight_from_ticks`](Atlas.KeySchedule.ActiveSessionFlight.fst) | Reconstructs an ordered native journal from individual drives of the selected session, then locates the ledger's stamped attempt in that journal and applies `signed_flight`. Drives with no attempt are kept; other sessions are skipped even when they share a signing point. The premises are per-drive native correspondence and continuity from the initial state. A terminal drive need not finish its write. No preselected whole journal or successful return is required. This is not yet a generative kernel or probability bound. |
 | [`ActiveFinishedOnline.security`](Atlas.KeySchedule.ActiveFinishedOnline.fst) | For **one independent uniform Finished MAC key**, with at most `q` adaptive produce/verify calls, `Pr[ever accept a fresh tag] <= q * (Adv_HMAC-PRF(q+1) + 2^-256)`. Permits repeated failed guesses, discloses requested tags, and answers valid replays without counting them as forgeries. The [terminal game](Atlas.KeySchedule.ActiveFinished.fst) uses a consistent lazy random function. This bound cannot be applied directly to a derived TLS key. |
 | [`ActiveDH.combine`](Atlas.KeySchedule.ActiveDH.fst) | In the **real** local adapter, a rejected arbitrary share creates no combine command. For an accepted peer and an intact local exponent entry, the backend receives the native shared secret; the honesty bit depends on the peer's store entry. This does not give a public rejection test to an SODH reduction. |
 | [`ActiveSelectedPair.combine`](Atlas.KeySchedule.ActiveSelectedPair.fst) | For two generated shares on the matching-prefix path, replacing an exponent table entry with another seed for the same public key preserves the shared secret. This gives the two public Combine requests, not a simulator for unrelated chosen shares. |

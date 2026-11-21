@@ -30,7 +30,8 @@ let advance (pc:cursor) (s:H.step) : GTot (option cursor) =
     else if local.DS.ready_local_processed then
       if local.ready_local_resp.CT.status = CT.StepOk && H.write_complete s.action then Some (Drain fuel)
       else Some (Stop DS.DriverWorkflowStepFailed)
-    else if local.ready_local_action.CT.next_local_ready then Some (Stop DS.DriverWorkflowStepFailed)
+    else if local.ready_local_action.CT.next_local_ready || not (W.handshake_read_allowed s.before)
+    then Some (Stop DS.DriverWorkflowStepFailed)
     else Some (Read fuel)
   | Drain fuel,H.Drained -> Some (boundary (fuel-1) s.after)
   | Read fuel,H.Network _ _ _ _ result ->
@@ -76,7 +77,8 @@ let rec exact (fuel:nat) (before after:CS.connection_state) (history final:RT.tr
           assert (advance (Tick fuel) s == Some (Stop DS.DriverWorkflowStepFailed));
           assert (run (Tick fuel) ss == run (Stop DS.DriverWorkflowStepFailed) tl);
           match tl with | [] -> W.local_stops fuel after s | _::_ -> ()))
-      else if local.ready_local_action.next_local_ready then (match tl with | [] | _::_ -> ())
+      else if local.ready_local_action.next_local_ready || not (W.handshake_read_allowed s.before)
+      then (match tl with | [] | _::_ -> ())
       else (
         assert (advance (Tick fuel) s == Some (Read fuel));
         assert (run (Tick fuel) ss == run (Read fuel) tl);

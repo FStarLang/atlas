@@ -140,6 +140,7 @@ let extract (hello:SH.serverHello{Wire.profile hello}) (before:CS.connection_sta
   | local::rest ->
     assert (HT.Local? local.action);
     unavailable local;
+    assert (Workflow.handshake_read_allowed local.before);
     match rest with
     | [] -> false_elim ()
     | net::suffix ->
@@ -167,7 +168,7 @@ let extract (hello:SH.serverHello{Wire.profile hello}) (before:CS.connection_sta
             assert (after == before /\
               last == DS.DriverWorkflowExhausted)
           | BS.DriveReject _ _ _ ->
-            assert (suffix == []);
+            (match suffix with | [] -> () | _::_ -> false_elim ());
             assert (after == net.after /\ final_history == history);
             assert (after == CM.local_fail_state before CM.tls_unexpected_message_error /\
               final_history == history /\ last == DS.DriverWorkflowStepFailed)

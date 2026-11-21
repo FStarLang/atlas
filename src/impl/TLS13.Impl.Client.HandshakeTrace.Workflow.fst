@@ -28,6 +28,24 @@ let application_ready (st:CS.connection_state) : bool =
 let entry_active (st:CS.connection_state) : bool =
   not (application_ready st) && not (CS.ControlFailed? st.cs_model.model_control)
 
+let handshake_read_allowed (st:CS.connection_state) : bool =
+  match st.cs_model.model_control with
+  | CS.ControlNew -> true
+  | CS.ControlHandshaking stage ->
+    not (CS.HsServerFinishedVerified? stage || CS.HsClientFinishedSent? stage)
+  | _ -> false
+
+module CR = TLS13.Impl.ConnectionState.Repr
+
+let snapshot_read_allowed (s:CR.control_snapshot) : bool =
+  s.snapshot_control_tag = 0uy ||
+  (s.snapshot_control_tag = 1uy && s.snapshot_handshake_stage_tag <> 10uy && s.snapshot_handshake_stage_tag <> 11uy)
+
+let snapshot_read_correct (s:CR.control_snapshot) (st:CS.connection_state)
+  : Lemma (requires CR.control_snapshot_matches s st)
+    (ensures snapshot_read_allowed s == handshake_read_allowed st) =
+  match st.cs_model.model_control with | CS.ControlHandshaking stage -> (match stage with | _ -> ()) | _ -> ()
+
 let application_ready_correct (st:CS.connection_state)
   : Lemma
       (application_ready st <==>
@@ -56,7 +74,7 @@ let rec replay_status (fuel:nat) (after:CS.connection_state) (steps:list HT.step
              if HT.Drained? drained.action then replay_status (fuel-1) after tail else None
            | [] -> None)
         else if L.isEmpty rest then Some DS.DriverWorkflowStepFailed else None
-      else if local.ready_local_action.next_local_ready then
+      else if local.ready_local_action.next_local_ready || not (handshake_read_allowed step.before) then
         if L.isEmpty rest then Some DS.DriverWorkflowStepFailed else None
       else
         (match rest with
@@ -82,7 +100,7 @@ let local_stops (fuel:pos) (after:CS.connection_state) (local:HT.step)
          | HT.Local result _ _ ->
            if result.ready_local_processed then
              result.ready_local_resp.status <> CT.StepOk \/ not (HT.write_complete local.action)
-           else result.ready_local_action.next_local_ready
+           else result.ready_local_action.next_local_ready || not (handshake_read_allowed local.before)
          | _ -> False))
       (ensures replay_status fuel after [local] == Some DS.DriverWorkflowStepFailed)
 = ()
@@ -107,7 +125,7 @@ let local_continues (fuel:pos) (after:CS.connection_state) (local drained:HT.ste
 
 let network_continues (fuel:pos) (after:CS.connection_state) (local network:HT.step)
   : Lemma
-      (requires entry_active local.before /\
+      (requires entry_active local.before /\ handshake_read_allowed local.before /\
         (match local.action with
          | HT.Local result _ _ ->
            not result.ready_local_processed /\ not result.ready_local_action.next_local_ready
@@ -129,7 +147,7 @@ let network_continues (fuel:pos) (after:CS.connection_state) (local network:HT.s
 
 let network_stops (fuel:pos) (after:CS.connection_state) (local network:HT.step)
   : Lemma
-      (requires entry_active local.before /\
+      (requires entry_active local.before /\ handshake_read_allowed local.before /\
         (match local.action with
          | HT.Local result _ _ ->
            not result.ready_local_processed /\ not result.ready_local_action.next_local_ready

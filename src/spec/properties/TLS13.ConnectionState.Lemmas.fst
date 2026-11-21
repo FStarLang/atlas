@@ -3811,7 +3811,7 @@ let lemma_handshaking_nonfinal_read_not_application (st:connection_state)
   : Lemma
       (requires
         connection_state_consistent st /\
-        ControlHandshaking? st.cs_model.model_control /\
+        (ControlNew? st.cs_model.model_control \/ ControlHandshaking? st.cs_model.model_control) /\
         st.cs_model.model_control =!= ControlHandshaking HsServerFinishedVerified /\
         st.cs_model.model_control =!= ControlHandshaking HsClientFinishedReceived)
       (ensures

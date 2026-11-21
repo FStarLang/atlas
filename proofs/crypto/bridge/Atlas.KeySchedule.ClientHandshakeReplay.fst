@@ -98,13 +98,15 @@ private let complete_cut (count:nat) (steps:list HT.step)
   : Lemma (requires count == 2) (ensures L.splitAt (2*count) steps == L.splitAt 4 steps)
   = ()
 
+private let prefix_length (count:nat) : n:nat{n == 2 * count} = 2 * count
+
 let pending_actual fuel input_limit transcript_limit alg hostname anchors time capacity certificate
   key_limit signature_input_limit signature_limit signature more read decoders finished build output
   write write_index initial before client server origin after middle history final_history steps last =
   Prefix.extract origin fuel last after history final_history steps;
   Prefix.initial_state origin;
   let count = Prefix.rounds 0 fuel in
-  let front, rest = L.splitAt (2*count) steps in
+  let front, rest = L.splitAt (prefix_length count) steps in
   Prefix.state_frame origin count;
   successful_complete front;
   HT.sent_complete origin (Prefix.state origin count) history history front;
