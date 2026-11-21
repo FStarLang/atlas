@@ -49,6 +49,7 @@ let startup_response
       after == CM.started_handshake_state before start /\
       CM.can_start_handshake before start /\
       Some? start.CS.start_client_hybrid_private == TLS13.KEX.client_offers_hybrid /\
+      (not TLS13.KEX.client_offers_hybrid ==> start.CS.start_client_hybrid_public == CS.start_hybrid_absent) /\
       draws == CLH.start_draws start /\
       CLH.successful_draws draws
   else

@@ -287,10 +287,16 @@ the ledger and its keys are not adversary inputs.
 Lookup uses the actual Finished MAC key and the SHA-256 pre-Finished digest,
 not the session ID. Either no earlier server used that pair, a producer used
 different transcript bytes with the same digest, or it produced the very
-same tag on the same transcript. In that last case its observation differs
-from the client's (or is absent), because this is an offending cut. Ruling
-out that residual requires relating the **producer's** state and credential
-to the client, not just relating the earlier **signer's** state to the client.
+same tag on the same transcript. [`ActiveFinishedProducer.replay`](Atlas.KeySchedule.ActiveFinishedProducer.fst)
+rules out that last case at an offending cut. It locates the actual producer,
+which need not be the signer. Its stored singleton certificate fits the wire
+frame; equality of pre-Finished bytes therefore identifies all five messages,
+without a size or parseability assumption on the client's input. The validated
+client leaf is the first entry of that certificate. `ActiveFinishedCut.provisioned`
+requires the producer's configured leaf to decode to its credential point, not
+to have the same DER as some chosen directory entry. Reachability and X25519
+agreement then identify both traffic-secret bases and the through-Finished
+transcript, so the earlier production has the client's full observation.
 The no-production case is fresh relative to server Finished calls, not yet
 relative to every use of the key in the experiment. No independent-key
 MAC bound is applied here.
@@ -299,9 +305,34 @@ MAC bound is applied here.
 the CertificateVerify and Finished cases for every covered offending first
 acceptance in the support of `ActiveChronology.experiment`, for an arbitrary
 adaptive strategy. `covered` requires trust and native signing/production
-correspondence; it does not require agreement, tag freshness, or a selected
-partner. This is a support theorem, not a reduction in advantage: it does not
-yet bound the likelihood of any of its alternatives.
+correspondence, including point provisioning; it does not require agreement,
+tag freshness, or a selected partner. The remaining alternatives are a valid
+signature on an unqueried input, a SHA-256 collision, or a fresh Finished tag
+under the accepting client's installed verification key. This is a support
+theorem, not a reduction in advantage.
+[`ActiveServerProvisioning.sampled`](Atlas.KeySchedule.ActiveServerProvisioning.fst)
+needs the certificate-to-point check only at directory initialization. It
+derives the per-tick checks from session continuity, native server-step
+witnesses and preservation of configuration on **running** drives. Terminal
+drives still contribute their productions; they need not preserve a
+configuration for a later drive.
+
+**First application-key hop.** [`ActiveKeyAuthenticationHop.budget`](Atlas.KeySchedule.ActiveKeyAuthenticationHop.fst)
+charges authentication failure once, after averaging over credential setup
+and the adversary's random tape. Both modified games run the entire original
+interaction, including later disclosures; only the terminal result is set to
+false on a bad world. Each win probability can only decrease, by at most
+the same authentication-failure probability. Thus an authentication bound
+`a` and a gap `g` between the modified games imply `meets_budget a (a + g)`.
+Neither bound is supplied by this hop.
+
+In the ideal output store, [`ActiveInstallLoss.joint`](Atlas.KeySchedule.ActiveInstallLoss.fst)
+compares two fresh CAT/SAT installations with installing two independent
+uniform 256-bit values. For any continuation score in `[0,1]`, the loss
+is at most `(prior CAT entries + prior SAT entries) / 2^256`. The proof
+counts abort mass rather than conditioning it away; an equality between
+the two new values is permitted. This is an ideal-store bound, not a
+replacement of the native keys by those store entries.
 
 **Scheduler coverage.** [`ActiveServerSilent.generates`](Atlas.KeySchedule.ActiveServerSilent.fst)
 constructs valid native steps for server startup and the waiting-for-input
@@ -314,3 +345,17 @@ Only a complete successful write advances to the drain cursor.
 [`ActiveOfferRead.run`](Atlas.KeySchedule.ActiveOfferRead.fst) preserves the
 outbound-offer invariant across generated reads, including fragmented and
 malformed input.
+[`ActiveClientStart.run`](Atlas.KeySchedule.ActiveClientStart.fst) generates
+the enabled classical startup quantum from the public randomness history:
+it attempts all three 32-byte draws (even after a failure), derives the
+X25519 and P-256 public shares on success and leaves the unused hybrid share
+at its initialized value. Only widths and success bits enter the public draw
+log. `sampling` relates this law to the native draw source under `per_call`;
+[`ActiveClientStartStep.generates`](Atlas.KeySchedule.ActiveClientStartStep.fst)
+constructs the valid local step, including the failure cursor and journal
+correspondence. `sampled` proves every outcome of `run` has such a witness.
+Conversely, `actual` reconstructs the successor and cursor of an enabled
+native startup from its recorded draws. The Pulse `try_start_handshake_traced`
+contract pins the unused classical hybrid-public bytes to the initialized
+buffer, so this is equality of states, not just equality of ClientHello
+bytes. This is one phase of the scheduler, not a complete kernel.

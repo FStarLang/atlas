@@ -19,25 +19,24 @@ module Id = TLS13.Spec.StateMachine.KeyIdentifiers
 module CV = TLS13.Wire.Generated.CertificateVerify
 module L = FStar.List.Tot
 module ID = FStar.IndefiniteDescription
+module Producer = Atlas.KeySchedule.ActiveFinishedProducer
+module Obs = Atlas.KeySchedule.ActiveCutObservation
+module CMil = Atlas.KeySchedule.ActiveClientMilestone
+module R = TLS13.Spec.StateMachine.Reachability
 
 type reason =
   | UnqueriedSignature
   | Collision : x:B.bytes -> y:B.bytes -> reason
-  | ServerTag : key:Cr.secret -> transcript:B.bytes -> tag:Cr.digest32 -> prior:option F.entry -> reason
+  | FreshFinished : key:Cr.secret -> transcript:B.bytes -> tag:Cr.digest32 -> reason
 
 let explains (r:Cut.cut CS.connection_state) (xs:list F.entry) (p:N.point) (m:CS.connection_model)
   (t:B.bytes) (why:reason) : GTot prop =
     match why with
      | UnqueriedSignature -> A.unseen (Cut.ledger r.prior) p t
      | Collision x y -> x <> y /\ Cr.sha256 x == Cr.sha256 y
-     | ServerTag key msg tag prior ->
+     | FreshFinished key msg tag ->
        (exists start. A.matched r p m start t) /\
-       Corr.transcript_checkpoint_bytes Id.TH_before_SF m.model_handshake == Some msg /\
-       m.model_handshake.hs_server_finished == Some tag /\ tag == Cr.hmac_sha256 key (Cr.sha256 msg) /\
-       (match prior with
-        | None -> (forall (e:F.entry). L.memP e xs ==> e.F.key <> key \/ Cr.sha256 e.F.transcript <> Cr.sha256 msg)
-        | Some e -> L.memP e xs /\ e.F.key == key /\ e.F.transcript == msg /\ e.F.tag == tag /\
-            e.F.observation <> r.observed)
+       FC.accepted_mac m key msg tag /\ FC.fresh xs key msg
 
 let model_at (r:Cut.cut CS.connection_state) (t:B.bytes) (cv:CV.certificateVerify) (i:nat) (m:CS.connection_model) =
   J.journal r.after == Some (r.after.cs_model,Some (i,m)) /\ m.model_handshake.hs_certificate_verify == Some cv /\
@@ -49,14 +48,32 @@ let evidence (r:Cut.cut CS.connection_state) (xs:list F.entry) (cred:N.credentia
     (TLS13.Wire.Semantics.certificateVerify_signature_bytes cv) /\
   (exists i m. model_at r t cv i m /\ explains r xs cred.verification_point m t why)
 
+private let fresh_reason (r:Cut.cut CS.connection_state) (xs:list F.entry) (p:N.point) (m:CS.connection_model)
+  (t:B.bytes) (start:CS.handshake_start{A.matched r p m start t}) (key:Cr.secret) (msg:B.bytes) (tag:Cr.digest32)
+  : Lemma (requires FC.accepted_mac m key msg tag /\ FC.fresh xs key msg)
+    (ensures explains r xs p m t (FreshFinished key msg tag)) =
+  introduce exists s. A.matched r p m s t with start and ()
+
 private let finished (r:Cut.cut CS.connection_state{Cut.violation r}) (xs:list F.entry{FC.exact r.prior xs})
-  (p:N.point{r.intended == Some p}) (m:CS.connection_model) (t:B.bytes) (start:CS.handshake_start{A.matched r p m start t})
-  : Ghost reason (requires True) (ensures fun w -> explains r xs p m t w) =
-  introduce exists s. A.matched r p m s t with start and ();
-  let key,msg,tag,v = FC.matched_failure r xs p m start t in
+  (p:N.point{r.intended == Some p}) (m:CS.connection_model) (i:nat) (t:B.bytes) (start:CS.handshake_start{A.matched r p m start t})
+  : Ghost reason (requires J.journal r.after == Some (r.after.cs_model,Some (i,m)) /\
+      Obs.recorded r.after r.keys r.observed) (ensures fun w -> explains r xs p m t w) =
+  let client = ID.indefinite_description_ghost CS.connection_state (fun client ->
+    R.connection_state_consistent client /\ client.cs_model == m) in
+  let key,msg,tag,v = FC.matched_failure r xs p client start t in
   match v with
-  | Some e -> if e.F.transcript <> msg then Collision e.F.transcript msg else ServerTag key msg tag (Some e)
-  | None -> ServerTag key msg tag None
+  | Some e -> if e.F.transcript <> msg then Collision e.F.transcript msg else (
+      let prod = Producer.find r.prior xs e in
+      let obs = Some?.v r.observed in
+      (match CMil.milestone m.model_handshake with
+       | N.VerifiedServerFinished _ -> Producer.replay client e prod obs
+       | _ -> false_elim ());
+      false_elim ())
+  | None ->
+    assert (FC.accepted_mac client.cs_model key msg tag);
+    assert (FC.fresh xs key msg);
+    fresh_reason r xs p m t start key msg tag;
+    FreshFinished key msg tag
 
 let explain (st:Chron.state CS.connection_state) (k:N.kernel CS.connection_state{Native.native k /\ Chron.invariant k st})
   (client:N.sid) (r:Cut.cut CS.connection_state{Cut.first client st.past == Some r /\ Cut.violation r})
@@ -79,7 +96,8 @@ let explain (st:Chron.state CS.connection_state) (k:N.kernel CS.connection_state
     else
       let start = ID.indefinite_description_ghost CS.handshake_start (fun start ->
         m.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\ A.matched r p m start t) in
-      finished r xs p m t start in
+      Native.faithful k; Obs.first k st.past client r;
+      finished r xs p m i t start in
   introduce exists idx v. model_at r t cv idx v /\ explains r xs p v t why with i m and ();
   (| t,cv,why |)
 

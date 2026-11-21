@@ -119,6 +119,30 @@ let observed (draws:samples widths) : outcome =
 let run (rng:Random.source) (history:RT.trace) : D.dist outcome =
   D.map observed (batch widths rng history)
 
+private let rec batch_public (sizes:list nat) (policy:Random.failure_policy) (h1 h2:RT.trace)
+  : Lemma (requires RT.public_history h1 == RT.public_history h2)
+    (ensures batch sizes (Random.ideal_source policy) h1 == batch sizes (Random.ideal_source policy) h2)
+    (decreases sizes) =
+  match sizes with
+  | [] -> ()
+  | n::rest ->
+    let rng = Random.ideal_source policy in
+    let one (v:option (B.bytes_of_len n)) : Lemma
+      (batch_after n rest rng h1 v == batch_after n rest rng h2 v) =
+      let ds = [{RT.width=n;RT.value=v}] in
+      FStar.List.Tot.Properties.map_append (fun (e:RT.event) -> e.width,Some? e.value) h1 ds;
+      FStar.List.Tot.Properties.map_append (fun (e:RT.event) -> e.width,Some? e.value) h2 ds;
+      batch_public rest policy (L.append h1 ds) (L.append h2 ds) in
+    FStar.Classical.forall_intro one;
+    D.bind_ext (rng h1 n) (batch_after n rest rng h1) (batch_after n rest rng h2);
+    assert (batch (n::rest) rng h1 == D.bind (rng h1 n) (batch_after n rest rng h1)) by (FStar.Tactics.trefl ());
+    assert (batch (n::rest) rng h2 == D.bind (rng h2 n) (batch_after n rest rng h2)) by (FStar.Tactics.trefl ())
+
+let run_public (policy:Random.failure_policy) (h1 h2:RT.trace)
+  : Lemma (requires RT.public_history h1 == RT.public_history h2)
+    (ensures run (Random.ideal_source policy) h1 == run (Random.ideal_source policy) h2) =
+  batch_public widths policy h1 h2
+
 let run_refines (rng:Random.source) (policy:Random.failure_policy) (history:RT.trace)
   : Lemma
       (requires Random.per_call rng policy)

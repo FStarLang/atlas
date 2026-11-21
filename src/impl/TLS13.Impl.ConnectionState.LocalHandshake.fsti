@@ -95,6 +95,7 @@ fn try_start_handshake_traced
                pure (can_start_handshake st0 start /\
                      successful_draws (start_draws start) /\
                      Some? start.CS.start_client_hybrid_private == KEX.client_offers_hybrid /\
+                     (not KEX.client_offers_hybrid ==> start.CS.start_client_hybrid_public == CS.start_hybrid_absent) /\
                      CS.legal_connection_delta
                        st0
                        {

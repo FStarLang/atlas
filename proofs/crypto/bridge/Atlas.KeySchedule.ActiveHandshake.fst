@@ -286,18 +286,22 @@ let signing_bound (#s:Type0) (b:limits) (k:kernel s) (a:strategy) : Lemma
 let auth_probability (#s:Type0) (b:limits) (k:kernel s) (a:strategy) =
   D.probability (real b k a) (fun w -> w.bad)
 
-let challenge (#s:Type0) (b:limits) (k:kernel s) (a:strategy)
+let terminal (#s:Type0)
   (choose:history -> law sid) (test:history -> sid -> option app_keys -> law bool)
-  (ideal:bool) : law bool =
+  (ideal:bool) (w:world s) : law bool =
   Atlas.KeySchedule.Entropy.normalized 32;
-  bind (real b k a) (fun w ->
-    bind (choose w.public_log) (fun i ->
+  bind (choose w.public_log) (fun i ->
       match (if L.mem i w.eligible then w.first_keys i else None) with
       | Some keys -> if ideal then bind (Atlas.KeySchedule.Entropy.sample 32)
           (fun c -> bind (Atlas.KeySchedule.Entropy.sample 32)
             (fun s -> test w.public_log i (Some {client_app=c; server_app=s})))
         else test w.public_log i (Some keys)
-      | None -> test w.public_log i None))
+      | None -> test w.public_log i None)
+
+let challenge (#s:Type0) (b:limits) (k:kernel s) (a:strategy)
+  (choose:history -> law sid) (test:history -> sid -> option app_keys -> law bool)
+  (ideal:bool) : law bool =
+  bind (real b k a) (terminal choose test ideal)
 
 type public_setup = {
   trust_anchors:B.bytes;

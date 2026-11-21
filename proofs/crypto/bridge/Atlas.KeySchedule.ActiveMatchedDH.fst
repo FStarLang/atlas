@@ -77,7 +77,7 @@ let verifies_from (client server:CS.connection_model) : GTot prop =
     HS.verify_finished (K.server_handshake_traffic_secret hs (C.sha256 hellos)) (C.sha256 transcript) fin
   | _,_,_,_ -> False
 
-private let accepted_tag (st:CS.connection_state) (shared:C.secret) (hello:B.bytes)
+let accepted_tag (st:CS.connection_state) (shared:C.secret) (hello:B.bytes)
   : Lemma (requires (
       let m = st.cs_model in let h = m.model_handshake in
       R.connection_state_consistent st /\ m.model_config.config_role == CS.ClientEndpoint /\

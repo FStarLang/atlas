@@ -107,6 +107,7 @@ fn try_start_handshake_traced
                pure (can_start_handshake st0 start /\
                      successful_draws (start_draws start) /\
                      Some? start.CS.start_client_hybrid_private == KEX.client_offers_hybrid /\
+                     (not KEX.client_offers_hybrid ==> start.CS.start_client_hybrid_public == CS.start_hybrid_absent) /\
                      CS.legal_connection_delta
                        st0
                        {
@@ -218,6 +219,7 @@ fn try_start_handshake_traced
        RT.recorded 32 p256_private_ok p256_private_key_bytes]));
     let hybrid_ok = client_hybrid_offer_runtime #log hybrid_seed hybrid_public;
     with hybrid_seed_bytes hybrid_public_bytes. _;
+    assert (pure (not KEX.client_offers_hybrid ==> hybrid_public_bytes == CS.start_hybrid_absent));
     let draws : erased RT.trace = Ghost.hide
       (startup_draws
         (if random_ok then Some client_random_bytes else None)

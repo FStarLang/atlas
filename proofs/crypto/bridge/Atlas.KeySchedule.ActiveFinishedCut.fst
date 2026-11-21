@@ -18,15 +18,24 @@ module ID = FStar.IndefiniteDescription
 
 type tick = C.tick CS.connection_state
 
+let provisioned (st:CS.connection_state) (point:N.point) =
+  match st.cs_model.model_config.config_server with
+  | Some cfg -> Cr.certificate_raw_public_key cfg.server_certificate_chain ==
+      Some (TLS13.Crypto.RawKey.RawP256 point)
+  | None -> False
+
 // The witness covers every server tick, not only drives which emitted an
 // in-profile milestone. Neither the MAC key nor this witness is public.
-let witnesses (h:tick) (src:AJ.source) (s:H.step) : GTot prop =
+let native_step (h:tick) (src:AJ.source) (s:H.step) : GTot prop =
   match h with
   | C.Ran _ cell _ _ _ q -> (match cell.side with
     | N.Server -> H.valid src.cred.identity src.cred.scalar s /\ cell.intended == Some src.cred.verification_point /\
       s.before == cell.local /\ s.after == q.local' /\ S.milestones src.cred src.signer s == q.milestones
     | _ -> False)
   | _ -> False
+
+let witnesses (h:tick) (src:AJ.source) (s:H.step) : GTot prop =
+  native_step h src s /\ provisioned s.before src.cred.verification_point
 
 let rec native (ts:list tick) : GTot prop =
   match ts with | [] -> True | h::prior -> native prior /\ (match h with
@@ -91,34 +100,39 @@ let rec ledger (ts:list tick{native ts})
           with src s past and ();
         L.append past now
 
+let accepted_mac (m:CS.connection_model) (key:Cr.secret) (t:B.bytes) (tag:Cr.digest32) =
+  Corr.transcript_checkpoint_bytes Id.TH_before_SF m.model_handshake == Some t /\
+  m.model_handshake.hs_server_finished == Some tag /\ tag == Cr.hmac_sha256 key (Cr.sha256 t) /\
+  (exists traffic. m.model_handshake.hs_keys.ks_server_handshake_traffic == Some traffic /\
+    key == TLS13.Keys.finished_key traffic.CS.traffic_secret)
+
+let fresh (xs:list F.entry) (key:Cr.secret) (t:B.bytes) =
+  forall (e:F.entry). L.memP e xs ==> e.F.key <> key \/ Cr.sha256 e.F.transcript <> Cr.sha256 t
+
 let matched_failure (r:C.cut CS.connection_state{C.violation r}) (xs:list F.entry{exact r.prior xs})
-  (p:N.point{r.intended == Some p}) (m:CS.connection_model) (start:CS.handshake_start) (prefix:B.bytes)
+  (p:N.point{r.intended == Some p}) (client:CS.connection_state) (start:CS.handshake_start) (prefix:B.bytes)
   : Ghost (Cr.secret & B.bytes & Cr.digest32 & option F.entry)
-    (requires AJ.matched r p m start prefix)
+    (requires (let m = client.cs_model in AJ.matched r p m start prefix /\
+      TLS13.Spec.StateMachine.Reachability.connection_state_consistent client /\ m.model_config.config_role == CS.ClientEndpoint /\
+      m.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified))
     (ensures fun (key,t,tag,v) ->
-      Corr.transcript_checkpoint_bytes Id.TH_before_SF m.model_handshake == Some t /\
-      m.model_handshake.hs_server_finished == Some tag /\ tag == Cr.hmac_sha256 key (Cr.sha256 t) /\
-      (exists (server:CS.connection_model) (hs:Cr.secret) (hello:B.bytes).
-        DH.same_bases m server /\ DH.verifies_from m server /\
-        server.model_handshake.hs_keys.ks_handshake_secret == Some hs /\
-        Corr.transcript_checkpoint_bytes Id.TH_SH server.model_handshake == Some hello /\
-        key == TLS13.Keys.finished_key (TLS13.Keys.server_handshake_traffic_secret hs (Cr.sha256 hello))) /\
+      accepted_mac client.cs_model key t tag /\
       (match v with
-       | None -> (forall (e:F.entry). L.memP e xs ==> e.F.key <> key \/ Cr.sha256 e.F.transcript <> Cr.sha256 t)
+       | None -> fresh xs key t
        | Some e -> L.memP e xs /\ e.F.key == key /\ e.F.tag == tag /\ e.F.observation <> r.observed /\
          (e.F.transcript == t \/ (e.F.transcript <> t /\ Cr.sha256 e.F.transcript == Cr.sha256 t)))) =
   let obs = Some?.v r.observed in
   projects r.prior xs obs;
-  let server = ID.indefinite_description_ghost CS.connection_model
-    (fun s -> DH.same_bases m s /\ DH.verifies_from m s) in
-  let key,t,tag,v = F.check m server xs in
-  eliminate exists (hs:Cr.secret) (hello:B.bytes).
-    server.model_handshake.hs_keys.ks_handshake_secret == Some hs /\
-    Corr.transcript_checkpoint_bytes Id.TH_SH server.model_handshake == Some hello /\
-    key == TLS13.Keys.finished_key (TLS13.Keys.server_handshake_traffic_secret hs (Cr.sha256 hello))
-  with (introduce exists (s:CS.connection_model) (k:Cr.secret) (b:B.bytes).
-    DH.same_bases m s /\ DH.verifies_from m s /\ s.model_handshake.hs_keys.ks_handshake_secret == Some k /\
-    Corr.transcript_checkpoint_bytes Id.TH_SH s.model_handshake == Some b /\
-    key == TLS13.Keys.finished_key (TLS13.Keys.server_handshake_traffic_secret k (Cr.sha256 b))
-    with server hs hello and ());
+  let m = client.cs_model in let h = m.model_handshake in
+  TLS13.ConnectionState.Lemmas.lemma_accepted_client_checkpoint client;
+  Atlas.KeySchedule.ActiveClientOrigin.reachable client;
+  let shared = Some?.v h.hs_keys.ks_shared_secret in
+  let hello = Some?.v (Corr.transcript_checkpoint_bytes Id.TH_SH h) in
+  let traffic = Some?.v h.hs_keys.ks_server_handshake_traffic in
+  DH.accepted_tag client shared hello;
+  Atlas.KeySchedule.Reachable.base_secrets client shared;
+  Atlas.KeySchedule.Reachable.server_handshake_material client shared hello traffic;
+  let key,t,tag,v = F.check m m xs in
+  introduce exists a. h.hs_keys.ks_server_handshake_traffic == Some a /\
+    key == TLS13.Keys.finished_key a.CS.traffic_secret with traffic and ();
   key,t,tag,v

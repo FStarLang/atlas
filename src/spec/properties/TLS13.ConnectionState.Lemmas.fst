@@ -13359,6 +13359,12 @@ private let reachable_handshake_slots_match_shape
 let lemma_accepted_client_checkpoint (st:connection_state) =
   reachable_handshake_slots_match_shape st
 
+let lemma_finished_producer_checkpoint (st:connection_state) =
+  reachable_handshake_slots_match_shape st;
+  lemma_connection_state_consistent_supported_profile_key_schedule_reachable_shape st;
+  assert (traffic_material_slots_have_base_secret st.cs_model.model_handshake.hs_keys);
+  assert (supported_profile_base_lineage_or_empty st.cs_model.model_handshake.hs_keys)
+
 let lemma_signing_server_checkpoint (st:connection_state) =
   reachable_handshake_slots_match_shape st
 
