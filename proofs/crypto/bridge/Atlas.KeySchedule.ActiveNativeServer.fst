@@ -45,6 +45,7 @@ fn handshake
       W.replay_status (SZ.v fuel) after steps == Some status /\
       Clock.run (Clock.boundary (SZ.v fuel) 'before) steps == Some status /\
       W.bounded_draws (SZ.v fuel) status draws /\ W.startup_shape (SZ.v fuel) steps /\
+      L.length (J.signing_attempts (J.journal cred f 'before after steps)) <= SZ.v fuel /\
       (status == W.HandshakeOk ==> after.CS.cs_model.CS.model_control == CS.ControlApplicationData) /\
       L.map J.Production? (J.journal cred f 'before after steps) == J.operations steps)
 {
@@ -55,5 +56,6 @@ fn handshake
   with steps draws. _;
   Clock.exact cred.N.identity cred.N.scalar (SZ.v fuel) 'before after steps;
   J.complete cred f 'before after steps;
+  J.budget cred f 'before after steps;
   status
 }

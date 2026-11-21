@@ -145,3 +145,41 @@ let rec attempts_exact (a:N.signing_attempt) (rs:list receipt)
   match rs with
   | [] -> ()
   | Attempt _ _ _::tl | Production _ _::tl -> attempts_exact a tl
+
+private let rec count_append (xs ys:list receipt)
+  : Lemma (L.length (signing_attempts (L.append xs ys)) ==
+      L.length (signing_attempts xs) + L.length (signing_attempts ys)) (decreases xs) =
+  match xs with | [] -> () | Attempt _ _ _::tl | Production _ _::tl -> count_append tl ys
+
+private let rec local_budget (c:N.credential{profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (before after:CS.connection_state) (ss:list LT.step{LT.follows c.identity c.scalar before after ss})
+  : Lemma (
+      let n = L.length (signing_attempts (local c f before after ss)) in
+      n <= L.length (LT.draws ss) /\ n <= L.length ss) (decreases ss) =
+  match ss with
+  | [] -> ()
+  | s::tl ->
+    local_budget c f s.after after tl;
+    LP.append_length s.entropy (LT.draws tl);
+    match receipt_of c f s with
+    | Some (Attempt t out draws) ->
+      (match s.kind with
+       | ST.LocalSignCertificateVerify -> (match draws with | [_] -> () | _ -> false_elim ())
+       | _ -> false_elim ())
+    | _ -> ()
+
+let quantum_budget (c:N.credential{profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (s:H.step{H.valid c.identity c.scalar s})
+  : Lemma (L.length (signing_attempts (quantum c f s)) <= 1) =
+  match s.action with | H.Local _ ls -> local_budget c f s.before s.after ls | _ -> ()
+
+let rec budget (c:N.credential{profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (before after:CS.connection_state) (ss:list H.step{H.follows c.identity c.scalar before after ss})
+  : Lemma (L.length (signing_attempts (journal c f before after ss)) <= L.length (H.draws ss)) (decreases ss) =
+  match ss with
+  | [] -> ()
+  | s::tl ->
+    budget c f s.after after tl;
+    count_append (quantum c f s) (journal c f s.after after tl);
+    LP.append_length (H.step_draws s.action) (H.draws tl);
+    match s.action with | H.Local _ ls -> local_budget c f s.before s.after ls | _ -> ()

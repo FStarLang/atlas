@@ -94,7 +94,8 @@ noeq type kernel (s:Type0) = {
   credentials:directory;
   init_client:T.hostname -> s;
   init_server:T.hostname -> credential -> s;
-  drive:r:role -> s -> rng_history -> input:B.bytes -> cap:nat -> work_cap:nat -> law (quantum s r (B.length input) cap)
+  drive:r:role -> s -> rng_history -> input:B.bytes -> cap:nat -> work_cap:nat ->
+    Tot (d:law (quantum s r (B.length input) cap){D.supported d (fun q -> L.length q.attempts <= work_cap)})
 }
 type limits = { sessions:nat; actions:nat; ingress:nat; egress:nat; work:nat; per_drive:pos }
 
@@ -129,17 +130,56 @@ let rec record_many (#s:Type0) (w:world s) (i:sid) (intended:option point)
   | [] -> w
   | e::tl -> record_many (record w i intended (Some e)) i intended tl
 
+let allowance (#s:Type0) (w:world s) = L.length w.signatures + w.work_left
+
+private let rec recorded_work (#s:Type0) (w:world s) (i:sid) (p:option point)
+  (#r:role) (es:list (milestone r)) : Lemma (
+    allowance (record_many w i p es) == allowance w) (decreases es) =
+  match es with
+  | [] -> ()
+  | e::tl -> (match e with
+    | VerifiedServerFinished _ | VerifiedOutsideProfile _ | VerifiedClientFinished | ProducedServerFinished _ ->
+      recorded_work (record w i p (Some e)) i p tl)
+
+let tag_attempts (i:sid) (p:point) (xs:list signing_attempt) =
+  L.map (fun x -> i,p,x) xs
+
+private let rec count_tags (i:sid) (p:point) (xs:list signing_attempt)
+  : Lemma (L.length (tag_attempts i p xs) == L.length xs) (decreases xs) =
+  match xs with | [] -> () | _::tl -> count_tags i p tl
+
 let finish_drive (#s:Type0) (w:world s) (i:sid) (c:cell s)
   (n:nat{n <= B.length c.pending}) (cap:nat{cap <= w.output_left}) (fuel:nat{fuel <= w.work_left})
   (q:quantum s c.side n cap) : world s =
   let c' = {c with local=q.local'; live=(q.outcome = Running); pending=B.drop q.consumed c.pending} in
   let signatures = match c.side,c.intended with
-    | Server,Some p -> L.append w.signatures (L.map (fun x -> i,p,x) q.attempts)
+    | Server,Some p -> L.append w.signatures (tag_attempts i p q.attempts)
     | _ -> w.signatures in
   put (record_many {w with output_left=w.output_left-cap; work_left=w.work_left-fuel;
     signatures=signatures; rng=L.append w.rng q.draws} i c.intended q.milestones) i c'
 
-let step (#s:Type0) (b:limits) (k:kernel s) (w:world s) (a:action) : law (world s) =
+private let drive_work (#s:Type0) (w:world s) (i:sid) (c:cell s)
+  (n:nat{n <= B.length c.pending}) (cap:nat{cap <= w.output_left}) (fuel:nat{fuel <= w.work_left})
+  (q:quantum s c.side n cap)
+  : Lemma (requires L.length q.attempts <= fuel)
+    (ensures allowance (finish_drive w i c n cap fuel q) <= allowance w) =
+  let signatures = match c.side,c.intended with
+    | Server,Some p ->
+      count_tags i p q.attempts;
+      FStar.List.Tot.Properties.append_length w.signatures (tag_attempts i p q.attempts);
+      L.append w.signatures (tag_attempts i p q.attempts)
+    | _ -> w.signatures in
+  recorded_work {w with output_left=w.output_left-cap; work_left=w.work_left-fuel;
+    signatures=signatures; rng=L.append w.rng q.draws} i c.intended q.milestones
+
+let drive_answer (#s:Type0) (w:world s) (i:sid) (c:cell s)
+  (n:nat{n <= B.length c.pending}) (cap:nat{cap <= w.output_left}) (fuel:nat{fuel <= w.work_left})
+  (a:action) (q:quantum s c.side n cap) : law (world s) =
+  let u = finish_drive w i c n cap fuel q in
+  D.Return {u with public_log=(a,Output q.emitted q.outcome)::u.public_log}
+
+let step (#s:Type0) (b:limits) (k:kernel s) (w:world s) (a:action)
+  : Tot (d:law (world s){D.supported d (fun u -> allowance u <= allowance w)}) =
   let log (w:world s) (o:reply) = {w with public_log=(a,o)::w.public_log} in
   let reject = D.Return (log w Refused) in
   match a with
@@ -171,23 +211,77 @@ let step (#s:Type0) (b:limits) (k:kernel s) (w:world s) (a:action) : law (world 
       let n = min n (B.length c.pending) in
       let input = B.take n c.pending in
       let fuel = min b.per_drive w.work_left in
-      let finish (q:quantum s c.side (B.length input) cap) =
-        log (finish_drive w i c n cap fuel q) (Output q.emitted q.outcome) in
-      bind (k.drive c.side c.local w.rng input cap fuel) (fun q -> D.Return (finish q))
+      let d = k.drive c.side c.local w.rng input cap fuel in
+      let test (u:world s) : prop = allowance u <= allowance w in
+      let k' = drive_answer w i c n cap fuel a in
+      let enough (q:quantum s c.side n cap) : Lemma
+        (L.length q.attempts <= fuel ==> D.supported (k' q) test) =
+        if L.length q.attempts <= fuel then drive_work w i c n cap fuel q in
+      FStar.Classical.forall_intro enough;
+      D.supported_mono d (fun q -> L.length q.attempts <= fuel) (fun q -> D.supported (k' q) test);
+      D.supported_bind d k' test;
+      bind d k'
       else reject
     | _ -> reject)
 
 type strategy = history -> law (option action)
 
+let scheduled_drive (#s:Type0) (b:limits) (k:kernel s) (w:world s) (i:sid) (c:cell s)
+  (offered cap:nat)
+  : Lemma (requires w.at i == Some c /\ c.live /\ cap <= w.output_left /\ w.work_left > 0)
+    (ensures (
+      let n = min offered (B.length c.pending) in
+      let fuel = min b.per_drive w.work_left in
+      step b k w (Drive i offered cap) ==
+        D.bind (k.drive c.side c.local w.rng (B.take n c.pending) cap fuel)
+          (drive_answer w i c n cap fuel (Drive i offered cap)))) = ()
+
+let follow (#s:Type0) (b:limits) (k:kernel s) (w:world s)
+  (next:world s -> law (world s)) (choice:option action) : law (world s) =
+  match choice with | None -> D.Return w | Some act -> bind (step b k w act) next
+
 let rec interact (#s:Type0) (b:limits) (k:kernel s) (a:strategy) (fuel:nat) (w:world s)
   : Tot (law (world s)) (decreases fuel) =
   if fuel = 0 then D.Return w else
-  bind (a w.public_log) (fun choice -> match choice with
-    | None -> D.Return w
-    | Some act -> bind (step b k w act) (interact b k a (fuel-1)))
+  bind (a w.public_log) (follow b k w (interact b k a (fuel-1)))
 
 let real (#s:Type0) (b:limits) (k:kernel s) (a:strategy) =
   interact b k a b.actions (initial b)
+
+let scheduled_round (#s:Type0) (b:limits) (k:kernel s) (a:strategy) (fuel:pos) (w:world s)
+  : Lemma (interact b k a fuel w == D.bind (a w.public_log) (follow b k w (interact b k a (fuel-1)))) =
+  assert_norm (interact b k a fuel w == (if fuel = 0 then D.Return w else
+    bind (a w.public_log) (follow b k w (interact b k a (fuel-1)))))
+
+let rec work_bound (#s:Type0) (b:limits) (k:kernel s) (a:strategy) (fuel budget:nat)
+  (w:world s{allowance w <= budget})
+  : Lemma (D.supported (interact b k a fuel w) (fun u -> allowance u <= budget)) (decreases fuel) =
+  if fuel > 0 then (
+    let invariant (u:world s) : prop = allowance u <= budget in
+    let next = interact b k a (fuel-1) in
+    let cont = follow b k w next in
+    let one choice : Lemma (D.supported (cont choice) invariant) =
+      match choice with
+      | None -> ()
+      | Some act ->
+        let d = step b k w act in
+        let sub (u:world s) : Lemma (allowance u <= allowance w ==> D.supported (next u) invariant) =
+          if allowance u <= allowance w then work_bound b k a (fuel-1) budget u in
+        FStar.Classical.forall_intro sub;
+        D.supported_mono d (fun u -> allowance u <= allowance w) (fun u -> D.supported (next u) invariant);
+        D.supported_bind d next invariant in
+    FStar.Classical.forall_intro one;
+    D.supported_all (a w.public_log) (fun choice -> D.supported (cont choice) invariant);
+    D.supported_bind (a w.public_log) cont invariant;
+    assert_norm (interact b k a fuel w == (if fuel = 0 then D.Return w else
+      bind (a w.public_log) (follow b k w (interact b k a (fuel-1)))));
+    assert (bind (a w.public_log) (follow b k w (interact b k a (fuel-1))) == D.bind (a w.public_log) cont);
+    D.supported_mono (interact b k a fuel w) invariant (fun u -> allowance u <= budget))
+
+let signing_bound (#s:Type0) (b:limits) (k:kernel s) (a:strategy) : Lemma
+  (D.supported (real b k a) (fun w -> L.length w.signatures <= b.work)) =
+  work_bound b k a b.actions b.work (initial b);
+  D.supported_mono (real b k a) (fun w -> allowance w <= b.work) (fun w -> L.length w.signatures <= b.work)
 
 let auth_probability (#s:Type0) (b:limits) (k:kernel s) (a:strategy) =
   D.probability (real b k a) (fun w -> w.bad)

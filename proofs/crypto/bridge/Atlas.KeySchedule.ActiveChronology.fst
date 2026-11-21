@@ -1,0 +1,188 @@
+module Atlas.KeySchedule.ActiveChronology
+
+module N = Atlas.KeySchedule.ActiveHandshake
+module D = SSProve.Distribution
+module L = FStar.List.Tot
+module B = TLS13.Bytes
+module Cut = Atlas.KeySchedule.ActiveCut
+open Atlas.KeySchedule.ActiveCut
+open FStar.Real
+
+// Newest first. Keep the actual sampled quantum, not just its public reply:
+// in particular a server can sign without sending any bytes.
+noeq type state (s:Type0) = {
+  past:list (tick s);
+  world:w:N.world s{w.signatures == ledger past /\ w.rng == Cut.rng past /\ Cut.agrees w past}
+}
+
+private let bind (#a #b:Type0) (d:N.law a) (k:a -> N.law b) : N.law b =
+  D.expect_bind d k (fun _ -> 1.0R);
+  D.expect_ext d (fun x -> D.mass (k x)) (fun _ -> 1.0R);
+  D.bind d k
+
+private let rec frame (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point) (#r:N.role)
+  (ms:list (N.milestone r)) : Lemma ((N.record_many w i p ms).signatures == w.signatures /\
+      (N.record_many w i p ms).rng == w.rng)
+  (decreases ms) =
+  match ms with
+  | [] -> ()
+  | e::rest -> (match e with
+    | N.ProducedServerFinished _ | N.VerifiedClientFinished | N.VerifiedServerFinished _ | N.VerifiedOutsideProfile _ ->
+      frame (N.record w i p (Some e)) i p rest)
+
+private let driven (#s:Type0) (st:state s) (i:N.sid) (c:N.cell s)
+  (n:nat{n<=B.length c.pending}) (cap:nat{cap<=st.world.output_left})
+  (fuel:nat{fuel<=st.world.work_left}) (a:N.action) (q:N.quantum s c.side n cap)
+  : out:state s{out.past == Ran i c (B.take n c.pending) cap fuel q::st.past} =
+  let w = st.world in
+  let sigs = match c.side,c.intended with
+    | N.Server,Some p -> L.append w.signatures (N.tag_attempts i p q.attempts)
+    | _ -> w.signatures in
+  frame {w with signatures=sigs; work_left=w.work_left-fuel; output_left=w.output_left-cap;
+    rng=L.append w.rng q.draws} i c.intended q.milestones;
+  let u = N.finish_drive w i c n cap fuel q in
+  let final = {u with public_log=(a,N.Output q.emitted q.outcome)::u.public_log} in
+  Cut.drive w st.past i c n cap fuel q final;
+  {past=Ran i c (B.take n c.pending) cap fuel q::st.past; world=final}
+
+let enabled (#s:Type0) (b:N.limits) (w:N.world s) (a:N.action) : bool =
+  match a with
+  | N.Drive i _ cap -> (match w.at i with
+    | Some c -> c.live && cap <= w.output_left && w.work_left > 0
+    | None -> false)
+  | _ -> false
+
+private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
+  (a:N.action{not (enabled b st.world a)})
+  : Tot (e:N.law (state s){D.map (fun x -> x.world) e == N.step b k st.world a /\
+      D.supported e (fun x -> valid k st.past ==> valid k x.past)}) =
+  let w = st.world in
+  let d = N.step b k w a in
+  let leak = match a with | N.CorruptSigningKey name -> (match N.lookup name k.credentials with
+    | Some c -> Some c.verification_point | None -> None) | _ -> None in
+  let unchanged (u:N.world s) = u.rng == w.rng /\ u.signatures == w.signatures /\ u.first_keys == w.first_keys /\
+    u.eligible == w.eligible /\
+    u.events == w.events /\ u.bad == w.bad /\
+    u.exposed == (match leak with | None -> w.exposed | Some p -> p::w.exposed) in
+  (match a with
+   | N.Start r name -> (match r,N.lookup name k.credentials with
+     | N.Client,None | N.Client,Some _ | N.Server,None | N.Server,Some _ -> ())
+   | N.CorruptSigningKey name -> (match N.lookup name k.credentials with | None | Some _ -> ())
+   | N.Feed i _ | N.Disconnect i | N.Drive i _ _ -> (match w.at i with | None | Some _ -> ()));
+  assert (D.supported d unchanged);
+  let rec lift (d:D.dist (N.world s){D.supported d unchanged})
+    : Tot (e:D.dist (state s){D.map (fun x -> x.world) e == d /\
+        D.supported e (fun x -> valid k st.past ==> valid k x.past)}) (decreases d) =
+    match d with
+    | D.Return u -> Cut.silent w u st.past leak; D.Return {past=Quiet leak::st.past;world=u}
+    | D.Abort -> D.Abort
+    | D.Choice l r -> D.Choice (lift l) (lift r)
+    | D.Weighted p l r -> D.Weighted p (lift l) (lift r) in
+  let e = lift d in
+  D.expect_map e (fun x -> x.world) (fun _ -> 1.0R);
+  e
+
+let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
+  : Tot (d:N.law (state s){D.map (fun x -> x.world) d == N.step b k st.world a /\
+      D.supported d (fun x -> valid k st.past ==> valid k x.past)}) =
+  let w = st.world in
+  if not (enabled b w a) then quiet b k st a else
+  match a with
+  | N.Drive i offered cap -> (match w.at i with
+    | Some c ->
+      let n = min offered (B.length c.pending) in
+      let fuel = min b.per_drive w.work_left in
+      let d = k.drive c.side c.local w.rng (B.take n c.pending) cap fuel in
+      let finish (q:N.quantum s c.side n cap) : N.law (state s) = D.Return (driven st i c n cap fuel a q) in
+      let project (x:state s) : D.dist (N.world s) = D.Return x.world in
+      let real = N.drive_answer w i c n cap fuel a in
+      N.scheduled_drive b k w i c offered cap;
+      assert (N.step b k w a == D.bind d real);
+      let one (q:N.quantum s c.side n cap) : Lemma (D.bind (finish q) project == real q) = () in
+      FStar.Classical.forall_intro one;
+      D.bind_ext d (fun q -> D.bind (finish q) project) real;
+      D.bind_assoc d finish project;
+      let ok (x:state s) = valid k st.past ==> valid k x.past in
+      let sound (q:N.quantum s c.side n cap) : Lemma (branch d q ==> D.supported (finish q) ok) = () in
+      FStar.Classical.forall_intro sound;
+      branches d;
+      D.supported_mono d (branch d) (fun q -> D.supported (finish q) ok);
+      D.supported_bind d finish ok;
+      bind d finish
+    | None -> false_elim ())
+  | _ -> false_elim ()
+
+private let follow (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
+  (next:state s -> N.law (state s)) (choice:option N.action) : N.law (state s) =
+  match choice with | None -> D.Return st | Some act -> bind (step b k st act) next
+
+let rec run (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat) (st:state s)
+  : Tot (N.law (state s)) (decreases fuel) =
+  if fuel = 0 then D.Return st else
+  bind (a st.world.public_log) (follow b k st (run b k a (fuel-1)))
+
+let rec erase (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat) (st:state s)
+  : Lemma (D.map (fun x -> x.world) (run b k a fuel st) == N.interact b k a fuel st.world)
+    (decreases fuel) =
+  if fuel > 0 then (
+    let project (x:state s) : D.dist (N.world s) = D.Return x.world in
+    let next = run b k a (fuel-1) in
+    let real_next = N.interact b k a (fuel-1) in
+    let traced = follow b k st next in
+    let real = N.follow b k st.world real_next in
+    let agrees choice : Lemma (D.bind (traced choice) project == real choice) =
+      match choice with
+      | None -> ()
+      | Some act ->
+        let d = step b k st act in
+        let one (x:state s) : Lemma (D.bind (next x) project == D.bind (project x) real_next) =
+          erase b k a (fuel-1) x in
+        FStar.Classical.forall_intro one;
+        D.bind_assoc d next project;
+        D.bind_assoc d project real_next;
+        D.bind_ext d (fun x -> D.bind (next x) project) (fun x -> D.bind (project x) real_next) in
+    FStar.Classical.forall_intro agrees;
+    let choices = a st.world.public_log in
+    D.bind_assoc choices traced project;
+    D.bind_ext choices (fun choice -> D.bind (traced choice) project) real;
+    assert_norm (run b k a fuel st == (if fuel = 0 then D.Return st else bind choices traced));
+    N.scheduled_round b k a fuel st.world)
+
+let rec sound (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat)
+  (st:state s{valid k st.past})
+  : Lemma (D.supported (run b k a fuel st) (fun u -> valid k u.past)) (decreases fuel) =
+  if fuel > 0 then (
+    let ok (u:state s) = valid k u.past in
+    let next = run b k a (fuel-1) in
+    let cont = follow b k st next in
+    let one choice : Lemma (D.supported (cont choice) ok) =
+      match choice with | None -> () | Some act ->
+        let d = step b k st act in
+        let sub (u:state s) : Lemma ((valid k st.past ==> valid k u.past) ==> D.supported (next u) ok) =
+          if valid k u.past then sound b k a (fuel-1) u in
+        FStar.Classical.forall_intro sub;
+        D.supported_mono d (fun u -> valid k st.past ==> valid k u.past) (fun u -> D.supported (next u) ok);
+        D.supported_bind d next ok in
+    FStar.Classical.forall_intro one;
+    let choices = a st.world.public_log in
+    D.supported_all choices (fun choice -> D.supported (cont choice) ok);
+    D.supported_bind choices cont ok;
+    assert_norm (run b k a fuel st == (if fuel = 0 then D.Return st else bind choices cont)))
+
+let experiment (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy)
+  : Tot (d:N.law (state s){D.map (fun x -> x.world) d == N.real b k a /\
+      D.supported d (fun u -> valid k u.past)}) =
+  let init = {past=[]; world=N.initial b} in
+  erase b k a b.actions init;
+  sound b k a b.actions init;
+  run b k a b.actions init
+
+let bad (#s:Type0) (st:state s) = Cut.alarm st.past
+
+let authentication (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) : Lemma
+  (N.auth_probability b k a == D.probability (experiment b k a) bad) =
+  let d = experiment b k a in
+  let realtest = D.indicator (fun (w:N.world s) -> w.bad) in
+  let cuttest = D.indicator (bad #s) in
+  FStar.Classical.forall_intro (fun (st:state s) -> Cut.alarm_exact st.past);
+  D.expect_map_as #(state s) #(N.world s) d (fun x -> x.world) realtest cuttest

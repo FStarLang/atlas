@@ -168,7 +168,7 @@ let rec member (p:N.point) (i:N.sid) (t:B.bytes) (prior:list server_action)
     FStar.Classical.forall_intro one
 
 private let rec stamp_map (s:server_action) (xs:list N.signing_attempt)
-  : Lemma (stamp s xs == L.map #N.signing_attempt #stamped (fun x -> s.sid,s.cred.verification_point,x) xs) (decreases xs) =
+  : Lemma (stamp s xs == N.tag_attempts s.sid s.cred.verification_point xs) (decreases xs) =
   match xs with | [] -> () | _::tl -> stamp_map s tl
 
 let server_quantum (s:server_action) (input:B.bytes) (cap:nat)
@@ -182,8 +182,10 @@ let server_quantum (s:server_action) (input:B.bytes) (cap:nat)
       q.local' == s.native.after /\ B.take q.consumed input == HT.step_received B.empty s.native.action /\
       q.emitted == HT.step_sent B.empty s.native.action /\
       q.draws == TLS13.Crypto.RandomTrace.public_history (HT.step_draws s.native.action) /\
-      q.attempts == J.signing_attempts (receipts s) /\ q.outcome == Clock.public_status (Some?.v (Clock.advance pc s.native)) /\
+      q.attempts == J.signing_attempts (receipts s) /\ L.length q.attempts <= 1 /\
+      q.outcome == Clock.public_status (Some?.v (Clock.advance pc s.native)) /\
       q.milestones == SM.milestones s.cred s.signer s.native) =
+  J.quantum_budget s.cred s.signer s.native;
   { N.local'=s.native.after; consumed=B.length (HT.step_received B.empty s.native.action);
     emitted=HT.step_sent B.empty s.native.action; draws=TLS13.Crypto.RandomTrace.public_history (HT.step_draws s.native.action);
     attempts=J.signing_attempts (receipts s); outcome=Clock.public_status (Some?.v (Clock.advance pc s.native));
