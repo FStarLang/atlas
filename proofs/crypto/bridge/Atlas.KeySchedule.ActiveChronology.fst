@@ -6,6 +6,7 @@ module L = FStar.List.Tot
 module B = TLS13.Bytes
 module Cut = Atlas.KeySchedule.ActiveCut
 module Chain = Atlas.KeySchedule.ActiveSessionChain
+module Start = Atlas.KeySchedule.ActiveSessionStart
 open Atlas.KeySchedule.ActiveCut
 open FStar.Real
 
@@ -15,6 +16,9 @@ noeq type state (s:Type0) = {
   past:list (tick s);
   world:w:N.world s{w.signatures == ledger past /\ w.rng == Cut.rng past /\ Cut.agrees w past /\ Chain.tracks w past}
 }
+
+let invariant (#s:Type0) (k:N.kernel s) (st:state s) : prop =
+  valid k st.past /\ Start.tracks k st.world st.past
 
 private let bind (#a #b:Type0) (d:N.law a) (k:a -> N.law b) : N.law b =
   D.expect_bind d k (fun _ -> 1.0R);
@@ -31,10 +35,11 @@ private let rec frame (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point) (#r:
     | N.ProducedServerFinished _ | N.VerifiedClientFinished | N.VerifiedServerFinished _ | N.VerifiedOutsideProfile _ ->
       frame (N.record w i p (Some e)) i p rest)
 
-private let driven (#s:Type0) (st:state s) (i:N.sid) (c:N.cell s)
+private let driven (#s:Type0) (k:N.kernel s) (st:state s) (i:N.sid) (c:N.cell s)
   (n:nat{n<=B.length c.pending /\ st.world.at i == Some c /\ c.live}) (cap:nat{cap<=st.world.output_left})
   (fuel:nat{fuel<=st.world.work_left}) (a:N.action) (q:N.quantum s c.side n cap)
-  : out:state s{out.past == Ran i c (B.take n c.pending) cap fuel q::st.past} =
+  : out:state s{out.past == Ran i c (B.take n c.pending) cap fuel q::st.past /\
+      (Start.tracks k st.world st.past ==> Start.tracks k out.world out.past)} =
   let w = st.world in
   let sigs = match c.side,c.intended with
     | N.Server,Some p -> L.append w.signatures (N.tag_attempts i p q.attempts)
@@ -46,6 +51,7 @@ private let driven (#s:Type0) (st:state s) (i:N.sid) (c:N.cell s)
   Cut.drive w st.past i c n cap fuel q final;
   Chain.drive_table w i c n cap fuel q;
   Chain.drive w final st.past i c (B.take n c.pending) cap fuel q;
+  (if Start.tracks k w st.past then Start.drive k w final st.past i c (B.take n c.pending) cap fuel q);
   {past=Ran i c (B.take n c.pending) cap fuel q::st.past; world=final}
 
 let enabled (#s:Type0) (b:N.limits) (w:N.world s) (a:N.action) : bool =
@@ -58,7 +64,7 @@ let enabled (#s:Type0) (b:N.limits) (w:N.world s) (a:N.action) : bool =
 private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
   (a:N.action{not (enabled b st.world a)})
   : Tot (e:N.law (state s){D.map (fun x -> x.world) e == N.step b k st.world a /\
-      D.supported e (fun x -> valid k st.past ==> valid k x.past)}) =
+      D.supported e (fun x -> invariant k st ==> invariant k x)}) =
   let w = st.world in
   let d = N.step b k w a in
   let leak = match a with | N.CorruptSigningKey name -> (match N.lookup name k.credentials with
@@ -70,17 +76,20 @@ private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
   (match a with
    | N.Start r name -> (match r,N.lookup name k.credentials with
      | N.Client,None | N.Client,Some _ | N.Server,None | N.Server,Some _ -> ())
-   | N.CorruptSigningKey name -> (match N.lookup name k.credentials with | None | Some _ -> ())
+   | N.CorruptSigningKey name -> Start.lookup_registered k name; (match N.lookup name k.credentials with | None | Some _ -> ())
    | N.Feed i _ | N.Disconnect i | N.Drive i _ _ -> (match w.at i with | None | Some _ -> ()));
   assert (D.supported d unchanged);
   let free (i:N.sid) : Lemma (i >= w.next ==> w.at i == None) = assert (Chain.slot w st.past i) in
   FStar.Classical.forall_intro free;
   Chain.quiet_step b k w a;
-  let rec lift (d:D.dist (N.world s){D.supported d unchanged /\ D.supported d (Chain.quiet_frame w)})
+  Start.quiet_step b k w a;
+  let rec lift (d:D.dist (N.world s){D.supported d unchanged /\ D.supported d (Chain.quiet_frame w) /\
+      D.supported d (Start.frame k w)})
     : Tot (e:D.dist (state s){D.map (fun x -> x.world) e == d /\
-        D.supported e (fun x -> valid k st.past ==> valid k x.past)}) (decreases d) =
+        D.supported e (fun x -> invariant k st ==> invariant k x)}) (decreases d) =
     match d with
     | D.Return u -> Cut.silent w u st.past leak; Chain.idle w u st.past leak;
+      (if Start.tracks k w st.past then Start.quiet k w u st.past leak);
       D.Return {past=Quiet leak::st.past;world=u}
     | D.Abort -> D.Abort
     | D.Choice l r -> D.Choice (lift l) (lift r)
@@ -91,7 +100,7 @@ private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
 
 let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
   : Tot (d:N.law (state s){D.map (fun x -> x.world) d == N.step b k st.world a /\
-      D.supported d (fun x -> valid k st.past ==> valid k x.past)}) =
+      D.supported d (fun x -> invariant k st ==> invariant k x)}) =
   let w = st.world in
   if not (enabled b w a) then quiet b k st a else
   match a with
@@ -100,7 +109,7 @@ let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
       let n = min offered (B.length c.pending) in
       let fuel = min b.per_drive w.work_left in
       let d = k.drive c.side c.local w.rng (B.take n c.pending) cap fuel in
-      let finish (q:N.quantum s c.side n cap) : N.law (state s) = D.Return (driven st i c n cap fuel a q) in
+      let finish (q:N.quantum s c.side n cap) : N.law (state s) = D.Return (driven k st i c n cap fuel a q) in
       let project (x:state s) : D.dist (N.world s) = D.Return x.world in
       let real = N.drive_answer w i c n cap fuel a in
       N.scheduled_drive b k w i c offered cap;
@@ -109,7 +118,7 @@ let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
       FStar.Classical.forall_intro one;
       D.bind_ext d (fun q -> D.bind (finish q) project) real;
       D.bind_assoc d finish project;
-      let ok (x:state s) = valid k st.past ==> valid k x.past in
+      let ok (x:state s) = invariant k st ==> invariant k x in
       let sound (q:N.quantum s c.side n cap) : Lemma (branch d q ==> D.supported (finish q) ok) = () in
       FStar.Classical.forall_intro sound;
       branches d;
@@ -156,19 +165,19 @@ let rec erase (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat) (
     N.scheduled_round b k a fuel st.world)
 
 let rec sound (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat)
-  (st:state s{valid k st.past})
-  : Lemma (D.supported (run b k a fuel st) (fun u -> valid k u.past)) (decreases fuel) =
+  (st:state s{invariant k st})
+  : Lemma (D.supported (run b k a fuel st) (invariant k)) (decreases fuel) =
   if fuel > 0 then (
-    let ok (u:state s) = valid k u.past in
+    let ok = invariant k in
     let next = run b k a (fuel-1) in
     let cont = follow b k st next in
     let one choice : Lemma (D.supported (cont choice) ok) =
       match choice with | None -> () | Some act ->
         let d = step b k st act in
-        let sub (u:state s) : Lemma ((valid k st.past ==> valid k u.past) ==> D.supported (next u) ok) =
-          if valid k u.past then sound b k a (fuel-1) u in
+        let sub (u:state s) : Lemma ((invariant k st ==> invariant k u) ==> D.supported (next u) ok) =
+          if invariant k u then sound b k a (fuel-1) u in
         FStar.Classical.forall_intro sub;
-        D.supported_mono d (fun u -> valid k st.past ==> valid k u.past) (fun u -> D.supported (next u) ok);
+        D.supported_mono d (fun u -> invariant k st ==> invariant k u) (fun u -> D.supported (next u) ok);
         D.supported_bind d next ok in
     FStar.Classical.forall_intro one;
     let choices = a st.world.public_log in
@@ -178,10 +187,11 @@ let rec sound (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat)
 
 let experiment (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy)
   : Tot (d:N.law (state s){D.map (fun x -> x.world) d == N.real b k a /\
-      D.supported d (fun u -> valid k u.past)}) =
+      D.supported d (fun u -> valid k u.past) /\ D.supported d (invariant k)}) =
   let init = {past=[]; world=N.initial b} in
   erase b k a b.actions init;
   sound b k a b.actions init;
+  D.supported_mono (run b k a b.actions init) (invariant k) (fun u -> valid k u.past);
   run b k a b.actions init
 
 let bad (#s:Type0) (st:state s) = Cut.alarm st.past

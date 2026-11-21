@@ -166,6 +166,34 @@ let rec projects (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.real
         s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
         (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action)))
 
+module Start = Atlas.KeySchedule.ActiveSessionStart
+
+// The endpoint supplies the meaning of its initializer, not a claim that
+// the scheduler called it. In particular, aliases need not have equal DER.
+let rec from_initializer (k:N.kernel CS.connection_state) (sid:N.sid)
+  (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (initial:CS.connection_state) (ts:ticks)
+  (initialize:(v:N.cell CS.connection_state -> Lemma
+    (requires Start.initial k v /\ v.side == N.Server /\ v.intended == Some c.verification_point)
+    (ensures v.local == initial)))
+  : Lemma (requires Start.firsts k ts /\
+      (forall (t:Cut.tick CS.connection_state). L.memP t ts ==>
+        (match t with
+         | Cut.Ran i v _ _ _ q -> i == sid ==>
+           v.side == N.Server /\ v.intended == Some c.verification_point /\
+           (exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == v.local /\
+             s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
+             (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action))
+         | _ -> True)))
+    (ensures projects sid c f initial ts) (decreases ts) =
+  match ts with
+  | [] -> ()
+  | t::prior ->
+    (match t with
+     | Cut.Quiet _ -> ()
+     | Cut.Ran i v _ _ _ _ -> if i = sid && None? (Chain.last sid prior) then initialize v);
+    from_initializer k sid c f initial prior initialize
+
 let rec continuous (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
   (initial:CS.connection_state) (ts:ticks)
   : Lemma (requires Chain.chain ts /\ projects sid c f initial ts)

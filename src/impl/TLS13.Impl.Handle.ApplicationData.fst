@@ -153,6 +153,7 @@ fn handle_application_data
           pts_to network_out 'old_network_out **
           pts_to app_out app_out_bytes **
           pure (B.length 'old_network_out == SZ.v network_out_len /\
+               TLS13.Impl.Client.HandshakeSideInput.result 'st0 st1 resp (M.TlsApplicationData 'fragment_bytes) 'raw_bytes /\
                 B.length app_out_bytes == SZ.v app_out_len /\
                 CT.legal_network_response
                   'st0

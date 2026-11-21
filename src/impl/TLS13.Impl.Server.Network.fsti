@@ -63,10 +63,36 @@ let client_hello_result (st after:CS.connection_state) (resp:ST.server_buffer_re
      else resp.ST.response.ST.status == ST.IllegalTransition /\ resp.ST.consumed_len == 0sz /\ after == st)
   | _ -> True
 
+let hello_ready (st:CS.connection_state) (n:nat) : bool =
+  st.cs_model.model_control = CS.ControlHandshaking CS.HsAwaitingClientHello &&
+  st.cs_model.model_config.config_role = CS.ServerEndpoint && Some? st.cs_model.model_config.config_server &&
+  None? st.cs_model.model_handshake.hs_client_hello && n <= Bounds.max_client_hello_len &&
+  B.length st.cs_model.model_handshake.hs_transcript + n <= Bounds.max_transcript_len
+
+let awaiting_hello_result (st:CS.connection_state) (input:B.bytes)
+  : GTot (ST.server_status & nat & CS.connection_state) =
+  if W.record_prefix_incomplete input then ST.NeedMoreInput,0,st else
+  match DW.buffered_message st.cs_model.model_record.record_read input with
+  | None -> ST.DecodeError,0,CM.local_fail_state st CM.tls_decode_error
+  | Some (n,msg) ->
+    if n > B.length input then ST.IllegalTransition,0,st else
+    let raw = Seq.slice input 0 n in
+    match msg with
+    | M.TlsHandshake (M.ClientHello ch) ->
+      let len = B.length (W.serialize_handshake (M.ClientHello ch)) in
+      if hello_ready st len
+      then ST.StepOk,n,CM.received_client_hello_state st ch raw else ST.IllegalTransition,0,st
+    | M.TlsChangeCipherSpec -> ST.StepOk,n,CM.received_change_cipher_spec_state st raw
+    | M.TlsAlert a -> if a = T.Close_notify then ST.IllegalTransition,0,st
+      else ST.ConnectionFailed,n,CM.received_alert_failure_state st a raw
+    | _ -> ST.IllegalTransition,0,st
+
 [@@"opaque_to_smt"]
 let decoded_input_result (st after:CS.connection_state) (resp:ST.server_buffer_response) (input:B.bytes)
   : GTot prop =
   client_hello_result st after resp input /\
+  (st.cs_model.model_control == CS.ControlHandshaking CS.HsAwaitingClientHello ==>
+    awaiting_hello_result st input == (resp.response.status,SZ.v resp.consumed_len,after)) /\
   (match DW.buffered_message st.CS.cs_model.CS.model_record.CS.record_read input with
    | None -> True
    | Some (consumed, message) ->

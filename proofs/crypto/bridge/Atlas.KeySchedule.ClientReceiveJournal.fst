@@ -94,6 +94,8 @@ let rec actual fuel input_limit transcript_limit alg hostname anchors time capac
     Flight.receiving_prefix_stops st0 after middle history final_history steps
   ) else if fuel = 0 then (
     assert (steps == []);
+    assert (Flight.receiving_split steps == ([],[]));
+    assert (rounds (fst (Flight.receiving_split steps)) == 0);
     assert (not (Run.flight_received before))
   ) else (
     Frame.projection alg traffic st0;

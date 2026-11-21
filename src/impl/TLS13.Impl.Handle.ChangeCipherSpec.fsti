@@ -42,6 +42,7 @@ fn handle_change_cipher_spec
           pts_to network_out 'old_network_out **
           pts_to app_out 'old_app_out **
           pure (B.length 'old_network_out == SZ.v network_out_len /\
+                TLS13.Impl.Client.HandshakeSideInput.result 'st0 st1 resp M.TlsChangeCipherSpec 'raw_bytes /\
                 B.length 'old_app_out == SZ.v app_out_len /\
                 CT.legal_handled_tls_response
                   'st0

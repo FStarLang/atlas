@@ -1211,7 +1211,7 @@ fn is_waiting_server_hello
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             st0.CS.cs_model.CS.model_control ==
               CS.ControlHandshaking CS.HsClientHelloSent /\
             st0.CS.cs_model.CS.model_config.CS.config_role == CS.ClientEndpoint)

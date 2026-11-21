@@ -83,6 +83,16 @@ let gate_exact (st:CS.connection_state) (limit:nat) (mac:F.builder{F.realizes li
     (ensures agrees st (gate st mac (E.encode traffic))) =
   FStar.Classical.forall_intro (fun m -> FStar.Classical.forall_intro (I.guard limit mac st traffic m))
 
+let native_gate (st:CS.connection_state) : GTot (a:ready{agrees st a}) =
+  let hs = st.cs_model.model_handshake in
+  let limit = B.length hs.hs_transcript in
+  let mac = F.concrete limit in
+  // With no installed traffic secret, the Finished readiness check is false.
+  let traffic:TLS13.Crypto.Spec.secret = match hs.hs_keys.ks_server_handshake_traffic with
+    | Some t -> t.traffic_secret | None -> B.zeros 32 in
+  gate_exact st limit mac traffic;
+  gate st mac (E.encode traffic)
+
 let next (b:buffer) (frag:B.bytes) (how:path) : buffer =
   match how with | Direct -> b | Buffer -> store (B.append (leftover b) frag) 0 | Head _ n -> store frag n
 

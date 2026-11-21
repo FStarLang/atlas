@@ -77,6 +77,17 @@ let handshake_receive_result
   (before after:CS.connection_state) (response:CT.client_response)
   (msg:M.handshake_msg) (consumed:nat) (raw:B.bytes) : prop =
   match msg with
+  | M.HelloRetryRequest ->
+    response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
+    (if before.cs_model.model_control = CS.ControlHandshaking CS.HsClientHelloSent &&
+        before.cs_model.model_config.config_role = CS.ClientEndpoint then
+       response.status == CT.ConnectionFailed /\
+       after == CM.received_hello_retry_request_rejected_state before raw
+     else response.status == CT.IllegalTransition /\
+       after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  | M.ClientHello _ ->
+    response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
+    response.status == CT.IllegalTransition /\ after == CM.local_fail_state before CM.tls_unexpected_message_error
   | M.ServerHello sh ->
     response.CT.network_out_len == 0sz /\ response.CT.app_out_len == 0sz /\
     (response.CT.status == CT.StepOk <==> CQ.server_hello_ready before consumed) /\

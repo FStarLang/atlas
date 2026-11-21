@@ -54,6 +54,30 @@ let rec local_facts (#c:pos) (s:U.provisioning c) (n:nat) (xs:list tick) : prop 
        (forall index m. CJ.journal r.after == Some (r.after.cs_model,Some (index,m)) ==>
          B.length m.CS.model_handshake.CS.hs_transcript <= n))
 
+module Start = Atlas.KeySchedule.ActiveSessionStart
+
+let configured (#c:pos) (s:U.provisioning c) (k:N.kernel CS.connection_state) =
+  forall p. Start.registered k p ==> known s p
+
+let rec client_facts (#c:pos) (s:U.provisioning c) (n:nat) (xs:list tick) : prop =
+  match xs with | [] -> True | h::prior ->
+    client_facts s n prior /\
+    (match target h prior with | None -> True | Some (_,r) ->
+       (exists (b:Alias.binding s). r.intended == Some (s.cred b.slot).verification_point /\
+         Client.binds_name r.after.cs_model.model_config b.leaf) /\
+       (forall index m. CJ.journal r.after == Some (r.after.cs_model,Some (index,m)) ==>
+         B.length m.CS.model_handshake.CS.hs_transcript <= n))
+
+private let rec local_registered (#c:pos) (s:U.provisioning c) (n:nat) (k:N.kernel CS.connection_state)
+  (xs:list tick) : Lemma (requires configured s k /\ Start.points k xs /\ client_facts s n xs)
+    (ensures local_facts s n xs) (decreases xs) =
+  match xs with
+  | [] -> ()
+  | h::prior -> (match h with | Cut.Quiet _ | Cut.Ran _ _ _ _ _ _ -> ());
+    local_registered s n k prior;
+    match point h with | None -> () | Some p ->
+      (match h with | Cut.Quiet _ | Cut.Ran _ _ _ _ _ _ -> assert (Start.registered k p))
+
 let actual (n:nat) (r:Cut.cut CS.connection_state) (cert:A.candidate n) : prop =
   exists index m cv. CJ.journal r.after == Some (r.after.cs_model,Some (index,m)) /\
     TLS13.Spec.StateMachine.Correspondence.transcript_checkpoint_bytes
@@ -221,3 +245,21 @@ let sampled (#c:pos) (s:U.provisioning c) (n:nat) (input:A.cv_input n{forall t. 
       introduce exists ys. covers s n input v ts ys with xs and ()) in
   FStar.Classical.forall_intro one;
   D.supported_mono d (fun state -> Cut.valid k state.past) property
+
+let sampled_directory (#c:pos) (s:U.provisioning c) (n:nat) (input:A.cv_input n{forall t. input t == A.input_spec t})
+  (v:V.verifier{forall (b:Alias.binding s). V.realizes (B.length b.leaf) 130 A.signature_limit v /\
+    V.realizes (B.length (U.public s b.slot)) 130 A.signature_limit v})
+  (k:N.kernel CS.connection_state{SR.client_reads k /\ configured s k}) (limits:N.limits) (adversary:N.strategy)
+  : Lemma (D.supported (Chron.experiment limits k adversary) (fun st ->
+    client_facts s n st.past /\ bounded n st.past ==> (exists xs. covers s n input v st.past xs))) =
+  let d = Chron.experiment limits k adversary in
+  sampled s n input v k limits adversary;
+  let ok (st:Chron.state CS.connection_state) = client_facts s n st.past /\ bounded n st.past ==>
+    (exists xs. covers s n input v st.past xs) in
+  let one (st:Chron.state CS.connection_state) : Lemma (
+    Chron.invariant k st /\ explained s n input v st ==> ok st) =
+    if Chron.invariant k st /\ client_facts s n st.past then (
+      Start.directory k st.past; local_registered s n k st.past) in
+  FStar.Classical.forall_intro one;
+  D.supported_conj d (Chron.invariant k) (explained s n input v);
+  D.supported_mono d (fun st -> Chron.invariant k st /\ explained s n input v st) ok

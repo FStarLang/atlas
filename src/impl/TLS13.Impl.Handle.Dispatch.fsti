@@ -29,7 +29,7 @@ let message_execution
     after == CM.local_fail_state before CM.tls_decode_error
   | Some (M.TlsHandshake msg) ->
     HHandshake.handshake_receive_result before after response msg fragment_len raw
-  | Some _ -> True
+  | Some msg -> TLS13.Impl.Client.HandshakeSideInput.result before after response msg raw
 
 let execution_result
   (before after:CS.connection_state) (response:CT.client_response)
