@@ -5,6 +5,7 @@ module D = SSProve.Distribution
 module L = FStar.List.Tot
 module B = TLS13.Bytes
 module Cut = Atlas.KeySchedule.ActiveCut
+module Chain = Atlas.KeySchedule.ActiveSessionChain
 open Atlas.KeySchedule.ActiveCut
 open FStar.Real
 
@@ -12,7 +13,7 @@ open FStar.Real
 // in particular a server can sign without sending any bytes.
 noeq type state (s:Type0) = {
   past:list (tick s);
-  world:w:N.world s{w.signatures == ledger past /\ w.rng == Cut.rng past /\ Cut.agrees w past}
+  world:w:N.world s{w.signatures == ledger past /\ w.rng == Cut.rng past /\ Cut.agrees w past /\ Chain.tracks w past}
 }
 
 private let bind (#a #b:Type0) (d:N.law a) (k:a -> N.law b) : N.law b =
@@ -31,7 +32,7 @@ private let rec frame (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point) (#r:
       frame (N.record w i p (Some e)) i p rest)
 
 private let driven (#s:Type0) (st:state s) (i:N.sid) (c:N.cell s)
-  (n:nat{n<=B.length c.pending}) (cap:nat{cap<=st.world.output_left})
+  (n:nat{n<=B.length c.pending /\ st.world.at i == Some c /\ c.live}) (cap:nat{cap<=st.world.output_left})
   (fuel:nat{fuel<=st.world.work_left}) (a:N.action) (q:N.quantum s c.side n cap)
   : out:state s{out.past == Ran i c (B.take n c.pending) cap fuel q::st.past} =
   let w = st.world in
@@ -43,6 +44,8 @@ private let driven (#s:Type0) (st:state s) (i:N.sid) (c:N.cell s)
   let u = N.finish_drive w i c n cap fuel q in
   let final = {u with public_log=(a,N.Output q.emitted q.outcome)::u.public_log} in
   Cut.drive w st.past i c n cap fuel q final;
+  Chain.drive_table w i c n cap fuel q;
+  Chain.drive w final st.past i c (B.take n c.pending) cap fuel q;
   {past=Ran i c (B.take n c.pending) cap fuel q::st.past; world=final}
 
 let enabled (#s:Type0) (b:N.limits) (w:N.world s) (a:N.action) : bool =
@@ -70,11 +73,15 @@ private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
    | N.CorruptSigningKey name -> (match N.lookup name k.credentials with | None | Some _ -> ())
    | N.Feed i _ | N.Disconnect i | N.Drive i _ _ -> (match w.at i with | None | Some _ -> ()));
   assert (D.supported d unchanged);
-  let rec lift (d:D.dist (N.world s){D.supported d unchanged})
+  let free (i:N.sid) : Lemma (i >= w.next ==> w.at i == None) = assert (Chain.slot w st.past i) in
+  FStar.Classical.forall_intro free;
+  Chain.quiet_step b k w a;
+  let rec lift (d:D.dist (N.world s){D.supported d unchanged /\ D.supported d (Chain.quiet_frame w)})
     : Tot (e:D.dist (state s){D.map (fun x -> x.world) e == d /\
         D.supported e (fun x -> valid k st.past ==> valid k x.past)}) (decreases d) =
     match d with
-    | D.Return u -> Cut.silent w u st.past leak; D.Return {past=Quiet leak::st.past;world=u}
+    | D.Return u -> Cut.silent w u st.past leak; Chain.idle w u st.past leak;
+      D.Return {past=Quiet leak::st.past;world=u}
     | D.Abort -> D.Abort
     | D.Choice l r -> D.Choice (lift l) (lift r)
     | D.Weighted p l r -> D.Weighted p (lift l) (lift r) in

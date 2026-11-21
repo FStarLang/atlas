@@ -2,6 +2,7 @@ module Atlas.KeySchedule.ActiveSessionFlight
 
 module N = Atlas.KeySchedule.ActiveHandshake
 module Cut = Atlas.KeySchedule.ActiveCut
+module Chain = Atlas.KeySchedule.ActiveSessionChain
 module J = Atlas.KeySchedule.ActiveServerJournal
 module Flight = Atlas.KeySchedule.ActiveFlightHistory
 module H = TLS13.Impl.Server.HandshakeTrace
@@ -149,3 +150,87 @@ let flight_from_ticks (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S
         Flight.witness c f ss start sh a pre step post earlier material output ds))) =
   let ss = assemble sid c f (CS.initial cfg) ts in
   signed sid c f cfg (fst (latest sid (CS.initial cfg) ts)) ss ts a start sh
+
+// Per-drive correspondence for the endpoint kernel. Only its first drive
+// needs an initialization fact; continuity for later drives is scheduler-owned.
+let rec projects (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (initial:CS.connection_state) (ts:ticks) : GTot prop (decreases ts) =
+  match ts with
+  | [] -> True
+  | Cut.Quiet _::prior -> projects sid c f initial prior
+  | Cut.Ran i cell _ _ _ q::prior ->
+    projects sid c f initial prior /\
+    (i == sid ==> (None? (Chain.last sid prior) ==>
+      cell.side == N.Server /\ cell.intended == Some c.verification_point /\ cell.local == initial) /\
+      (exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == cell.local /\
+        s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
+        (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action)))
+
+let rec continuous (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (initial:CS.connection_state) (ts:ticks)
+  : Lemma (requires Chain.chain ts /\ projects sid c f initial ts)
+    (ensures local_steps sid c f initial ts /\
+      (match Chain.last sid ts with
+       | None -> latest sid initial ts == (initial,true)
+       | Some (r,p,x,live) -> r == N.Server /\ p == Some c.verification_point /\ latest sid initial ts == (x,live)))
+    (decreases ts) =
+  match ts with
+  | [] -> ()
+  | Cut.Quiet _::prior -> continuous sid c f initial prior
+  | Cut.Ran i cell _ _ _ q::prior ->
+    continuous sid c f initial prior;
+    if i = sid then match Chain.last sid prior with | None | Some (_,_,_,_) -> ()
+
+private let projected_flight (ts:ticks)
+  (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (cfg:CS.connection_config) (a:N.signing_attempt)
+  (start:CS.handshake_start{start.start_client_hybrid_private == None}) (sh:SH.serverHello)
+  : Lemma (requires Chain.chain ts /\ projects sid c f (CS.initial cfg) ts /\
+      L.memP (sid,c.verification_point,a) (Cut.ledger ts) /\
+      Tr.hellos a.transcript == Some (CM.client_hello_of_start start,sh))
+    (ensures Tr.server_mode sh == Some (TLS.Check.WithoutPSK TLS.Types.SHA256) /\
+      (exists ss pre step post earlier material output ds.
+        aligned sid c f ts (L.rev ss) /\
+        H.follows c.identity c.scalar (CS.initial cfg) (fst (latest sid (CS.initial cfg) ts)) ss /\
+        H.ordered ss /\ Flight.witness c f ss start sh a pre step post earlier material output ds)) =
+  continuous sid c f (CS.initial cfg) ts;
+  flight_from_ticks sid c f cfg ts a start sh;
+  let ss = assemble sid c f (CS.initial cfg) ts in
+  eliminate exists pre step post earlier material output ds.
+    Flight.witness c f ss start sh a pre step post earlier material output ds
+  with (
+    introduce exists xs a0 a1 a2 a3 m o d.
+      aligned sid c f ts (L.rev xs) /\
+      H.follows c.identity c.scalar (CS.initial cfg) (fst (latest sid (CS.initial cfg) ts)) xs /\
+      H.ordered xs /\ Flight.witness c f xs start sh a a0 a1 a2 a3 m o d
+    with ss pre step post earlier material output ds and ())
+
+private let rec prefix_facts (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (initial:CS.connection_state) (later prior:ticks)
+  : Lemma (requires Chain.chain (L.append later prior) /\ projects sid c f initial (L.append later prior))
+    (ensures Chain.chain prior /\ projects sid c f initial prior) (decreases later) =
+  match later with
+  | [] -> ()
+  | h::tl -> (match h with | Cut.Quiet _ | Cut.Ran _ _ _ _ _ _ -> prefix_facts sid c f initial tl prior)
+
+let before_first (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
+  (client server:N.sid) (r:Cut.cut CS.connection_state)
+  (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+  (cfg:CS.connection_config) (a:N.signing_attempt)
+  (start:CS.handshake_start{start.start_client_hybrid_private == None}) (sh:SH.serverHello)
+  : Lemma (requires Cut.first client st.past == Some r /\ projects server c f (CS.initial cfg) st.past /\
+      L.memP (server,c.verification_point,a) (Cut.ledger r.prior) /\
+      Tr.hellos a.transcript == Some (CM.client_hello_of_start start,sh))
+    (ensures Tr.server_mode sh == Some (TLS.Check.WithoutPSK TLS.Types.SHA256) /\
+      (exists ss pre step post earlier material output ds.
+        aligned server c f r.prior (L.rev ss) /\
+        H.follows c.identity c.scalar (CS.initial cfg) (fst (latest server (CS.initial cfg) r.prior)) ss /\
+        H.ordered ss /\ Flight.witness c f ss start sh a pre step post earlier material output ds)) =
+  Cut.original client st.past r;
+  eliminate exists future h. st.past == L.append future (h::r.prior) /\
+    Cut.first client r.prior == None /\ Cut.here client h r.prior == Some r
+  with (
+    prefix_facts server c f (CS.initial cfg) future (h::r.prior);
+    prefix_facts server c f (CS.initial cfg) [h] r.prior;
+    assert (Chain.chain r.prior /\ projects server c f (CS.initial cfg) r.prior));
+  projected_flight r.prior server c f cfg a start sh
