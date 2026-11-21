@@ -97,6 +97,7 @@ let accepted (#count:pos) (s:U.provisioning count) (b:binding s) (n:nat)
       B.length m.model_handshake.hs_transcript <= n /\
       (st b.slot).seen == R.seen n (s.cred b.slot).verification_point prior [])
     (ensures fun c ->
+      A.valid input (U.public s b.slot) v c /\
       TLS13.Spec.StateMachine.Correspondence.transcript_checkpoint_bytes
         TLS13.Spec.StateMachine.KeyIdentifiers.TH_before_CV m.model_handshake == Some (fst c) /\
       (exists cv. m.model_handshake.hs_certificate_verify == Some cv /\
@@ -107,5 +108,9 @@ let accepted (#count:pos) (s:U.provisioning count) (b:binding s) (n:nat)
          (~(st b.slot).exposed /\ ~(exists sid out. L.memP (sid,(s.cred b.slot).verification_point,
            ({N.transcript=fst c;result=out} <: N.signing_attempt)) prior))))) =
   let c = R.report endstate index m (credential b) n input v prior in
+  let t,sigbytes = c in
+  verifies (credential b) (s.cred b.slot) (input t) sigbytes;
+  V.correspondence (B.length b.leaf) 130 A.signature_limit v b.leaf (input t) sigbytes;
+  V.correspondence (B.length (U.public s b.slot)) 130 A.signature_limit v (U.public s b.slot) (input t) sigbytes;
   report s b n input v c (st b.slot).seen;
   c

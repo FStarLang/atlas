@@ -77,6 +77,7 @@ let report (#count:pos) (s:U.provisioning count) (binding:Aliases.binding s) (n:
       (forall index m. J.journal r.after == Some (r.after.cs_model,Some (index,m)) ==>
         B.length m.CS.model_handshake.CS.hs_transcript <= n))
     (ensures fun candidate ->
+      A.valid input (U.public s binding.slot) v candidate /\
       (exists index m cv. J.journal r.after == Some (r.after.cs_model,Some (index,m)) /\
         TLS13.Spec.StateMachine.Correspondence.transcript_checkpoint_bytes
           TLS13.Spec.StateMachine.KeyIdentifiers.TH_before_CV m.CS.model_handshake == Some (fst candidate) /\
