@@ -1182,6 +1182,11 @@ val lemma_consistent_client_handshake_traffic_slot_shared_secret
         Some? st.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic)
       (ensures Some? st.cs_model.model_handshake.hs_keys.ks_shared_secret)
 
+val lemma_consistent_master_has_shared (st:connection_state)
+  : Lemma (requires connection_state_consistent st /\
+      Some? st.cs_model.model_handshake.hs_keys.ks_master_secret)
+    (ensures Some? st.cs_model.model_handshake.hs_keys.ks_shared_secret)
+
 (* Gate-2a slimming: the [Some? ks_shared_secret] branch of the server x25519    *)
 (* reachable shape, surfaced in terms of the public Correspondence projections.  *)
 (* Lets ServerHelloSelectionLink drop its local re-derivation of the x25519       *)

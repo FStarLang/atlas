@@ -100,6 +100,8 @@ let witness (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c
   L.memP (J.Attempt a.transcript a.result ds) (J.quantum c f step) /\
   earlier.action == H.Flight BH.ServerFlightOk material output /\
   earlier.before.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\
+  earlier.after.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\
+  earlier.after.cs_model.model_handshake.hs_server_hello == Some sh /\
   sh == Server.message earlier.before material /\ holds step.before sh /\
   Server.derived earlier.before earlier.after material /\
   CS.server_hello_kex sh == Some (| C.KexX25519,C.x25519_public_from_private (CL.raw_slice material 32 64) |)

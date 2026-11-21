@@ -37,6 +37,15 @@ private let rec snoc (m:connection_model) (n:nat) (seen:option receipt)
 
 let journal (st:connection_state) = scan (initial_model st.cs_model.model_config) 0 None st.cs_event_log
 
+let append_event (st next:connection_state) (e:conn_event)
+  : Lemma (requires next.cs_model.model_config == st.cs_model.model_config /\
+      next.cs_event_log == L.append st.cs_event_log [e] /\ step_model st.cs_model e == Some next.cs_model)
+    (ensures (match journal st with
+      | Some (m,prior) -> m == st.cs_model ==> journal next ==
+          Some (next.cs_model,mark prior (L.length st.cs_event_log+1) next.cs_model)
+      | None -> journal next == None)) =
+  snoc (initial_model st.cs_model.model_config) 0 None st.cs_event_log e
+
 let witness (st:connection_state) (r:receipt) : prop =
   let (n,m) = r in
   m.model_control == ControlHandshaking HsServerFinishedVerified /\

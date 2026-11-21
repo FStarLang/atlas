@@ -1,0 +1,124 @@
+module Atlas.KeySchedule.ActiveFinishedCut
+
+module N = Atlas.KeySchedule.ActiveHandshake
+module C = Atlas.KeySchedule.ActiveCut
+module F = Atlas.KeySchedule.ActiveFinishedLedger
+module AJ = Atlas.KeySchedule.ActiveAuthBranches
+module DH = Atlas.KeySchedule.ActiveMatchedDH
+module Cr = TLS13.Crypto.Spec
+module Corr = TLS13.Spec.StateMachine.Correspondence
+module Id = TLS13.Spec.StateMachine.KeyIdentifiers
+module B = TLS13.Bytes
+module S = Atlas.KeySchedule.ActiveServerMilestone
+module H = TLS13.Impl.Server.HandshakeTrace
+module CS = TLS13.Spec.StateMachine
+module L = FStar.List.Tot
+module LP = FStar.List.Tot.Properties
+module ID = FStar.IndefiniteDescription
+
+type tick = C.tick CS.connection_state
+
+// The witness covers every server tick, not only drives which emitted an
+// in-profile milestone. Neither the MAC key nor this witness is public.
+let witnesses (h:tick) (src:AJ.source) (s:H.step) : GTot prop =
+  match h with
+  | C.Ran _ cell _ _ _ q -> (match cell.side with
+    | N.Server -> H.valid src.cred.identity src.cred.scalar s /\ cell.intended == Some src.cred.verification_point /\
+      s.before == cell.local /\ s.after == q.local' /\ S.milestones src.cred src.signer s == q.milestones
+    | _ -> False)
+  | _ -> False
+
+let rec native (ts:list tick) : GTot prop =
+  match ts with | [] -> True | h::prior -> native prior /\ (match h with
+    | C.Ran _ cell _ _ _ _ -> cell.side == N.Server ==> (exists src s. witnesses h src s)
+    | _ -> True)
+
+let rec exact (ts:list tick) (xs:list F.entry) : GTot prop (decreases ts) =
+  match ts with
+  | [] -> xs == []
+  | h::prior -> match h with
+    | C.Quiet _ -> exact prior xs
+    | C.Ran _ cell _ _ _ _ -> match cell.side with
+      | N.Client -> exact prior xs
+      | N.Server -> exists (src:AJ.source) (s:H.step) past.
+        H.valid src.cred.identity src.cred.scalar s /\ witnesses h src s /\
+        exact prior past /\ xs == L.append past (F.quantum src.cred src.signer s)
+
+private let contains (xs:list F.entry) (v:N.agreement) =
+  exists (e:F.entry). L.memP e xs /\ e.observation == Some v
+
+private let join (xs ys:list F.entry) (v:N.agreement) : Lemma
+  (contains (L.append xs ys) v <==> contains xs v \/ contains ys v) =
+  let one (e:F.entry) : Lemma (L.memP e (L.append xs ys) <==> L.memP e xs \/ L.memP e ys) =
+    LP.append_memP xs ys e in
+  FStar.Classical.forall_intro one
+
+let rec projects (ts:list tick) (xs:list F.entry{exact ts xs}) (obs:N.agreement)
+  : Lemma (C.produced obs ts <==> contains xs obs) (decreases ts) =
+  match ts with
+  | [] -> ()
+  | h::prior -> match h with
+    | C.Quiet _ -> projects prior xs obs
+    | C.Ran _ cell _ _ _ _ -> match cell.side with
+      | N.Client -> projects prior xs obs
+      | N.Server ->
+        eliminate exists (src:AJ.source) (s:H.step) past.
+          H.valid src.cred.identity src.cred.scalar s /\ witnesses h src s /\
+          exact prior past /\ xs == L.append past (F.quantum src.cred src.signer s)
+        with (projects prior past obs; F.projection src.cred src.signer s obs;
+          join past (F.quantum src.cred src.signer s) obs)
+
+let rec ledger (ts:list tick{native ts})
+  : Ghost (list F.entry)
+    (requires True)
+    (ensures fun xs -> exact ts xs)
+    (decreases ts) =
+  match ts with
+  | [] -> []
+  | h::prior ->
+    let past = ledger prior in
+    match h with
+    | C.Quiet _ -> past
+    | C.Ran _ cell _ _ _ q -> match cell.side with
+      | N.Client -> past
+      | N.Server ->
+        let src = ID.indefinite_description_ghost AJ.source (fun src -> exists s. witnesses h src s) in
+        let s = ID.indefinite_description_ghost H.step (witnesses h src) in
+        let now = F.quantum src.cred src.signer s in
+        introduce exists (v:AJ.source) (a:H.step) p.
+          H.valid v.cred.identity v.cred.scalar a /\ witnesses h v a /\
+          exact prior p /\ L.append past now == L.append p (F.quantum v.cred v.signer a)
+          with src s past and ();
+        L.append past now
+
+let matched_failure (r:C.cut CS.connection_state{C.violation r}) (xs:list F.entry{exact r.prior xs})
+  (p:N.point{r.intended == Some p}) (m:CS.connection_model) (start:CS.handshake_start) (prefix:B.bytes)
+  : Ghost (Cr.secret & B.bytes & Cr.digest32 & option F.entry)
+    (requires AJ.matched r p m start prefix)
+    (ensures fun (key,t,tag,v) ->
+      Corr.transcript_checkpoint_bytes Id.TH_before_SF m.model_handshake == Some t /\
+      m.model_handshake.hs_server_finished == Some tag /\ tag == Cr.hmac_sha256 key (Cr.sha256 t) /\
+      (exists (server:CS.connection_model) (hs:Cr.secret) (hello:B.bytes).
+        DH.same_bases m server /\ DH.verifies_from m server /\
+        server.model_handshake.hs_keys.ks_handshake_secret == Some hs /\
+        Corr.transcript_checkpoint_bytes Id.TH_SH server.model_handshake == Some hello /\
+        key == TLS13.Keys.finished_key (TLS13.Keys.server_handshake_traffic_secret hs (Cr.sha256 hello))) /\
+      (match v with
+       | None -> (forall (e:F.entry). L.memP e xs ==> e.F.key <> key \/ Cr.sha256 e.F.transcript <> Cr.sha256 t)
+       | Some e -> L.memP e xs /\ e.F.key == key /\ e.F.tag == tag /\ e.F.observation <> r.observed /\
+         (e.F.transcript == t \/ (e.F.transcript <> t /\ Cr.sha256 e.F.transcript == Cr.sha256 t)))) =
+  let obs = Some?.v r.observed in
+  projects r.prior xs obs;
+  let server = ID.indefinite_description_ghost CS.connection_model
+    (fun s -> DH.same_bases m s /\ DH.verifies_from m s) in
+  let key,t,tag,v = F.check m server xs in
+  eliminate exists (hs:Cr.secret) (hello:B.bytes).
+    server.model_handshake.hs_keys.ks_handshake_secret == Some hs /\
+    Corr.transcript_checkpoint_bytes Id.TH_SH server.model_handshake == Some hello /\
+    key == TLS13.Keys.finished_key (TLS13.Keys.server_handshake_traffic_secret hs (Cr.sha256 hello))
+  with (introduce exists (s:CS.connection_model) (k:Cr.secret) (b:B.bytes).
+    DH.same_bases m s /\ DH.verifies_from m s /\ s.model_handshake.hs_keys.ks_handshake_secret == Some k /\
+    Corr.transcript_checkpoint_bytes Id.TH_SH s.model_handshake == Some b /\
+    key == TLS13.Keys.finished_key (TLS13.Keys.server_handshake_traffic_secret k (Cr.sha256 b))
+    with server hs hello and ());
+  key,t,tag,v

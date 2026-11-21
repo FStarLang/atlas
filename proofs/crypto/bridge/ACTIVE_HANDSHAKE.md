@@ -235,3 +235,82 @@ consistently with earlier signatures while embedding the DH/schedule challenge.
 Then prove
 deferred/repeated CAT and SAT output consistency and the terminal key bound in
 that same interaction. The old paired cost does not pay for these steps.
+
+**First-acceptance classification.** [`ActiveAuthBranches.classify`](Atlas.KeySchedule.ActiveAuthBranches.fst)
+recovers the client's actual CertificateVerify signature and transcript at
+first acceptance. Looking up the signing input under the intended point in
+the **strictly earlier** stamped ledger gives three alternatives:
+
+1. No prior attempt queried that signing input. The observed signature verifies.
+2. A prior attempt queried that input on different transcript bytes with the same SHA-256 digest.
+3. A prior attempt used the exact transcript. [`ActiveMatchedDH.protected`](Atlas.KeySchedule.ActiveMatchedDH.fst)
+   identifies an earlier native ServerHello in that attempt's session. The
+   journaled client and the server immediately after that ServerHello have
+   equal shared, handshake and master secrets. The accepted Finished verifies
+   with the server handshake traffic secret derived from that server's own hello
+   checkpoint, and the actual cut records in-profile keys for the intended point.
+
+The lookup includes unsuccessful attempts and does not take a partner ID.
+[`ActiveClientHellos.checkpoint`](Atlas.KeySchedule.ActiveClientHellos.fst)
+uses parseability of the signer's checkpoint to rule out an HRR encoding; it
+does not assume that all injected ServerHellos select the target group.
+[`ActiveCutObservation.first`](Atlas.KeySchedule.ActiveCutObservation.fst)
+ties both the keys and the optional observation to the first verified model,
+even if subsequent events in that drive change the endpoint.
+
+The classification does not assume the client's offer or supply its private
+start. [`ActiveNativeOffer.trace`](Atlas.KeySchedule.ActiveNativeOffer.fst)
+proves that every outbound ClientHello in a classical native client trace
+comes from a valid classical start. Received bytes are unrestricted.
+[`ActiveClientSession.first`](Atlas.KeySchedule.ActiveClientSession.fst)
+lifts this invariant to the actual first cut using initialization, same-session
+continuity, and native action witnesses for sampled client quanta.
+[`ActiveOfferHistory.first`](Atlas.KeySchedule.ActiveOfferHistory.fst)
+recovers the offer at the journaled accepting prefix, not merely at the end
+of the drive. This is a classical-build result (`not client_offers_hybrid`);
+the checked-in `TLS13.KEX.fst` defaults to offering the hybrid.
+
+Native client quantum correspondence and server correspondence for stamped
+sessions remain premises. The result proves neither independence of the
+derived Finished key nor that the signing server produced Finished. It is
+not a probability bound on authentication failures.
+
+**Finished production at an offending cut.**
+[`ActiveFinishedCut.matched_failure`](Atlas.KeySchedule.ActiveFinishedCut.fst)
+checks the accepted tag in the exact-transcript branch against a private
+ledger of server Finished computations strictly before the cut. Under native
+server-step correspondence for that prefix, the ledger includes every local
+Finished production, regardless of credential, write quota or profile. Only
+the optional agreement observation is public to the experiment's monitor;
+the ledger and its keys are not adversary inputs.
+
+Lookup uses the actual Finished MAC key and the SHA-256 pre-Finished digest,
+not the session ID. Either no earlier server used that pair, a producer used
+different transcript bytes with the same digest, or it produced the very
+same tag on the same transcript. In that last case its observation differs
+from the client's (or is absent), because this is an offending cut. Ruling
+out that residual requires relating the **producer's** state and credential
+to the client, not just relating the earlier **signer's** state to the client.
+The no-production case is fresh relative to server Finished calls, not yet
+relative to every use of the key in the experiment. No independent-key
+MAC bound is applied here.
+
+[`ActiveAuthFailure.sampled`](Atlas.KeySchedule.ActiveAuthFailure.fst) combines
+the CertificateVerify and Finished cases for every covered offending first
+acceptance in the support of `ActiveChronology.experiment`, for an arbitrary
+adaptive strategy. `covered` requires trust and native signing/production
+correspondence; it does not require agreement, tag freshness, or a selected
+partner. This is a support theorem, not a reduction in advantage: it does not
+yet bound the likelihood of any of its alternatives.
+
+**Scheduler coverage.** [`ActiveServerSilent.generates`](Atlas.KeySchedule.ActiveServerSilent.fst)
+constructs valid native steps for server startup and the waiting-for-input
+probe, without a supplied action. The probe leaves the state unchanged and
+shares its fuel with the read. [`ActiveClientHelloWrite.native`](Atlas.KeySchedule.ActiveClientHelloWrite.fst)
+replays the scheduled client hello write from the stored start and native
+buffer capacity. It distinguishes local rejection from a short physical write:
+the latter has the logical sent state but exposes only the physical prefix.
+Only a complete successful write advances to the drain cursor.
+[`ActiveOfferRead.run`](Atlas.KeySchedule.ActiveOfferRead.fst) preserves the
+outbound-offer invariant across generated reads, including fragmented and
+malformed input.

@@ -13509,6 +13509,11 @@ let lemma_consistent_client_handshake_traffic_slot_shared_secret
   assert (supported_profile_base_lineage_or_empty keys)
 #pop-options
 
+let lemma_consistent_master_has_shared st =
+  lemma_connection_state_consistent_supported_profile_key_schedule_reachable_shape st;
+  let keys = st.cs_model.model_handshake.hs_keys in
+  assert (supported_profile_base_lineage_or_empty keys)
+
 (* Gate-2a slimming: the [Some? ks_shared_secret] branch of                    *)
 (* [server_x25519_reachable_shape], surfaced directly in terms of the (public) *)
 (* Correspondence projections.  This is the one already-proven consequence the *)

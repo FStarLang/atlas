@@ -233,7 +233,7 @@ private let projected_flight (ts:ticks)
       H.ordered xs /\ Flight.witness c f xs start sh a a0 a1 a2 a3 m o d
     with ss pre step post earlier material output ds and ())
 
-private let rec prefix_facts (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
+let rec prefix_facts (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
   (initial:CS.connection_state) (later prior:ticks)
   : Lemma (requires Chain.chain (L.append later prior) /\ projects sid c f initial (L.append later prior))
     (ensures Chain.chain prior /\ projects sid c f initial prior) (decreases later) =
