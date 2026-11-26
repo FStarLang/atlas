@@ -11,6 +11,7 @@ module O = Atlas.KeySchedule.ActiveAppOriginWalk
 
 // The public allocation log bounds the indices consulted by writer replay.
 // Compare only those cells, not functions in the private scheduler world.
+// The recorded startup offers are public chronology and must agree too.
 private let same (a b:option (N.cell Ep.local)) : r:bool{r <==> a == b} =
   match a,b with | None,None -> true | Some a,Some b ->
     a.N.side = b.N.side && a.N.intended = b.N.intended && a.N.pending = b.N.pending && a.N.live = b.N.live &&
@@ -20,6 +21,7 @@ private let same (a b:option (N.cell Ep.local)) : r:bool{r <==> a == b} =
 
 let matches (x y:T.state Ep.local) =
   x.world.public_log = y.world.public_log &&
+  Atlas.KeySchedule.ActiveAppStartupLedger.offers_at x.past = Atlas.KeySchedule.ActiveAppStartupLedger.offers_at y.past &&
   R.all (R.limit x.world.public_log) (fun id -> same (x.world.at id) (y.world.at id))
 
 let at (x:T.state Ep.local) (y:T.state Ep.local{matches x y}) (id:nat{id < R.limit x.world.public_log}) :

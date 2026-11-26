@@ -33,8 +33,11 @@ let rec cut_at (id:N.sid) (h:N.history) : Tot (option cut) (decreases h) =
      | None -> cut_at id prior)
   | _ -> cut_at id prior
 
+// The oldest entry is the startup offer: a later tick of the same session
+// cannot replace it.
 let rec offer_at (id:N.sid) (xs:Ledger.offers) : Tot (option CS.handshake_start) (decreases xs) =
-  match xs with | [] -> None | (i,v)::rest -> if id = i then Some v else offer_at id rest
+  match xs with | [] -> None | (i,v)::rest ->
+    match offer_at id rest with | Some old -> Some old | None -> if id = i then Some v else None
 
 let image (clock:SZ.t{SZ.v clock > 0}) (c:cut) (v:CS.handshake_start) : Turn.image =
   {cursor={W.progress=W.Prefix (Cursor.Live Cursor.StartupDrain (SZ.v clock) v);physical=B.empty;ahead=B.empty};
@@ -47,7 +50,7 @@ let registration (clock:SZ.t{SZ.v clock > 0}) (id:N.sid) (s:C.control) =
 
 let startup (clock:SZ.t{SZ.v clock > 0}) (id offered cap:nat) (s:C.control)
   (name:TLS13.Types.hostname{Client.fresh id s.log == Some name}) (r:Game.receipt)
-  (v:CS.handshake_start{r.offer == Some v /\ r.reply == N.Output B.empty N.Running}) :
+  (v:CS.handshake_start{r.offer == Some v /\ r.reply == N.Output B.empty N.Running /\ offer_at id s.offers == None}) :
   Lemma (let a = N.Drive id offered cap in
     let s' = {s with log=(a,r.reply)::s.log;offers=Ledger.remember a r.offer s.offers} in
     let c = {name;start=1 + L.length s.log;pending=S.queued id s.log} in
@@ -194,7 +197,7 @@ private let install (e:C.setup) (profiles:TLS13.Types.hostname -> P.profile) (cl
   Lemma (requires (let next = C.observed e.index u in let act = N.Drive id offered cap in
     r.reply == N.Output B.empty (if Some? r.offer then N.Running else N.Failure) /\
     next.log == (act,r.reply)::pc.log /\ next.offers == Ledger.remember act r.offer pc.offers /\
-    S.replayed e (profiles name) clock id pc.log a fuel (u,Stopped.Normal (r,db))))
+    offer_at id pc.offers == None /\ S.replayed e (profiles name) clock id pc.log a fuel (u,Stopped.Normal (r,db))))
     (ensures installed e profiles clock id a fuel (u,Stopped.Normal (r,db))) =
   let next = C.observed e.index u in
   match r.offer with | None -> failed clock id offered cap pc next name ()
@@ -212,7 +215,7 @@ let sampled (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x})
   (z:F.aligned e{let w = (fst (fst z)).world in Client.tracks e.kernel w /\ S.tracks w})
   (id offered cap:nat{Atlas.KeySchedule.ActiveAppCachedWalk.enabled e (F.control e z) (N.Drive id offered cap) /\
-    Some? (Client.fresh id (F.control e z).base.log)})
+    Some? (Client.fresh id (F.control e z).base.log) /\ offer_at id (F.control e z).base.offers == None})
   (a:N.strategy) (fuel:nat) :
   Tot (raw:D.dist Ledger.pair{let st,db = fst z in let Some name = Client.fresh id st.world.public_log in
     D.map fst raw == T.step e.limits e.kernel st (N.Drive id offered cap) /\
@@ -264,7 +267,7 @@ let locate (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock >
 
 private let rec member (id:N.sid) (xs:Ledger.offers) (v:CS.handshake_start{offer_at id xs == Some v}) :
   Lemma (ensures L.mem (id,v) xs) (decreases xs) =
-  match xs with | [] -> false_elim () | (i,_)::tl -> if id <> i then member id tl v
+  match xs with | [] -> false_elim () | (i,_)::tl -> if Some? (offer_at id tl) then member id tl v
 
 let matched (e:C.setup{X.realizes e.dh}) (profiles:TLS13.Types.hostname -> P.profile)
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (clock:SZ.t{SZ.v clock > 0})

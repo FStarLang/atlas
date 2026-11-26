@@ -23,6 +23,7 @@ module T = Atlas.KeySchedule.ActiveChronology
 module SZ = FStar.SizeT
 module D = SSProve.Distribution
 module Seed = Atlas.KeySchedule.ActiveAppClientOfferSeed
+module Tracks = Atlas.KeySchedule.ActiveAppClientTracks
 
 let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
@@ -31,14 +32,17 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub}) :
   dom:B.domain e{forall (st:T.state Ep.local). dom.ok st <==>
     RD.domain pub clock f.reader e.kernel st.world /\
-    First.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n st.world /\ Seed.tracks st.world} =
+    First.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n st.world /\ Seed.tracks st.world /\
+    Tracks.ok f.profiles clock st} =
   I.provisioned keys bs f clock tail ();
   let xs = Reg.leaves (Alias.directory bs) in
   [@@FStar.Attributes.inline_let_vc] let first (st:T.state Ep.local) = First.tracks pub clock f.reader xs n st.world in
-  [@@FStar.Attributes.inline_let_vc] let ok (st:T.state Ep.local) = RD.domain pub clock f.reader e.kernel st.world /\ first st /\ Seed.tracks st.world in
+  [@@FStar.Attributes.inline_let_vc] let ok (st:T.state Ep.local) = RD.domain pub clock f.reader e.kernel st.world /\ first st /\
+    Seed.tracks st.world /\ Tracks.ok f.profiles clock st in
   let start () : Lemma (ok (fst (fst (Origin.initial e)))) =
     I.initial pub clock f.reader e.limits; Seed.initial #Ep.local e.limits;
-    assert ((fst (fst (Origin.initial e))).world == N.initial e.limits) in
+    assert ((fst (fst (Origin.initial e))).world == N.initial e.limits);
+    Tracks.initial f.profiles clock (fst (fst (Origin.initial e))) in
   let round (st:T.state Ep.local{ok st}) (a:N.action) :
     Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> ok u)) =
     [@@FStar.Attributes.inline_let_vc] let d = T.step e.limits e.kernel st a in
@@ -47,14 +51,18 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     Atlas.KeySchedule.ActivePairStartupResidual.pull d (fun u -> u.T.world) (First.tracks pub clock f.reader xs n);
     Seed.round e.limits e.kernel st.world a;
     Atlas.KeySchedule.ActivePairStartupResidual.pull d (fun u -> u.T.world) (Seed.tracks #Ep.local);
+    Tracks.round keys bs f clock tail () e.limits e.pr e.parse st a;
     D.supported_conj d (fun u -> first u) (fun u -> Seed.tracks u.T.world);
+    let mid (u:T.state Ep.local) : prop = first u /\ Seed.tracks u.world in
+    D.supported_conj d mid (Tracks.ok f.profiles clock);
     let base (u:T.state Ep.local) : prop = RD.domain pub clock f.reader e.kernel u.world in
-    let extra (u:T.state Ep.local) = first u /\ Seed.tracks u.world in
+    let extra (u:T.state Ep.local) = mid u /\ Tracks.ok f.profiles clock u in
     D.supported_conj d base extra;
     D.supported_mono d (fun u -> base u /\ extra u) (fun u -> ok u) in
   let transfer (x:T.state Ep.local{ok x}) (y:T.state Ep.local{Atlas.KeySchedule.ActiveAppReachableCells.matches x y}) :
     Lemma (ok y) =
     First.transfer pub clock f.reader xs n x y; Seed.transfer pub clock f.reader x y;
+    Tracks.transfer pub f.reader f.profiles clock x y;
     RD.transfer pub clock f.reader e.kernel x.world y.world
       (fun id -> Atlas.KeySchedule.ActiveAppReachableCells.at x y id) in
   Atlas.KeySchedule.ActiveAppReachableCells.domain e ok start round transfer
