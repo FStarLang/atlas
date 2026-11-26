@@ -36,6 +36,11 @@ let lemma_kex_shared_call_success g sk pk shared ok =
   | C.KexX25519 -> Crypto.lemma_x25519_shared_call_success sk pk shared ok
   | C.KexP256 -> Crypto.lemma_p256_shared_call_success sk pk shared ok
 
+let lemma_kex_shared_call_result g sk pk shared ok =
+  match g with
+  | C.KexX25519 -> Crypto.lemma_x25519_shared_call_result sk pk shared ok
+  | C.KexP256 -> Crypto.lemma_p256_shared_call_result sk pk shared ok
+
 let lemma_kex_shared_call_x25519 sk pk shared ok =
   Crypto.lemma_x25519_shared_call_result sk pk shared ok
 

@@ -230,7 +230,7 @@ let derive_shared_secret_from_payload_correct
             client_public == Some shared
         | None -> False)
       | None -> False)) /\
-  (TLS13.Impl.ConnectionState.LocalHandshake.server_x25519_derivable
+  (TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable
     st0 (CL.raw_slice payload 32 64) ==> resp.ST.status == ST.StepOk)
 
 noextract
@@ -254,11 +254,33 @@ let classical_server_hello_produced
     server_hello_from_payload_correct derived after payload
 
 noextract
-let classical_flight_ready (before:CS.connection_state) (payload:B.bytes) : prop =
-  ~(CR.client_hello_offers_hybrid before.CS.cs_model.CS.model_handshake.CS.hs_client_hello) /\
-  CLH.server_x25519_derivable before (CL.raw_slice payload 32 64) /\
+let classical_send_possible (before:CS.connection_state) (payload:B.bytes) : prop =
+  CLH.server_dh_derivable before (CL.raw_slice payload 32 64) /\
   before.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
   B.length before.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <= Bounds.max_transcript_len
+
+noextract
+let classical_flight_ready (before:CS.connection_state) (payload:B.bytes) : prop =
+  ~(CR.client_hello_offers_hybrid before.cs_model.model_handshake.hs_client_hello) /\ classical_send_possible before payload
+
+noextract
+let classical_flight_stopped (before after:CS.connection_state) (payload:B.bytes) (result:server_flight_result) : prop =
+  match result with
+  | ServerFlightDeriveFailed -> exists selected. selection_from_payload_correct before selected payload /\
+      ~(CLH.server_dh_derivable selected (CL.raw_slice payload 32 64)) /\
+      after == CM.local_fail_state selected CM.tls_unexpected_message_error
+  | ServerFlightSendNotReady -> exists selected resp. selection_from_payload_correct before selected payload /\
+      resp.ST.status == ST.StepOk /\ derive_shared_secret_from_payload_correct selected after resp payload /\
+      ~(TLS13.Impl.ConnectionState.Queries.server_hello_send_ready after)
+  | ServerFlightOk | ServerFlightTransportFailed ->
+    before.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
+    B.length before.CS.cs_model.CS.model_handshake.CS.hs_transcript + 155 <= Bounds.max_transcript_len
+
+noextract
+let classical_flight_correct (before after:CS.connection_state) (payload:B.bytes) (result:server_flight_result) =
+  classical_flight_stopped before after payload result /\
+  (classical_send_possible before payload ==> result == ServerFlightOk \/ result == ServerFlightTransportFailed) /\
+  ((result == ServerFlightOk \/ result == ServerFlightTransportFailed) ==> classical_server_hello_produced before after payload)
 
 noextract
 [@@"opaque_to_smt"]
@@ -267,6 +289,8 @@ let server_hello_produced
   TLS13.Spec.StateMachine.Reachability.connection_state_consistent before /\
   B.length payload == 128 /\
   CL.raw_slice payload 0 32 <> GSHbody.serverHello_body_cst /\
+  (~(CR.client_hello_offers_hybrid before.CS.cs_model.CS.model_handshake.CS.hs_client_hello) ==>
+    classical_flight_stopped before after payload result) /\
   (classical_flight_ready before payload ==>
     (result == ServerFlightOk \/ result == ServerFlightTransportFailed)) /\
   ((result == ServerFlightOk \/ result == ServerFlightTransportFailed) ==>
@@ -607,6 +631,7 @@ fn select_derive_send_server_hello_from_payload_once_indexed
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        classical_flight_correct 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 
@@ -674,7 +699,7 @@ fn hybrid_server_hello_eligible_indexed
   ensures
     DS.buffered_driver_indexed d 'st0 'certificate_chain 'credential_identity
       'buffered 'buffered_len 'model 'received 'committed 'sent **
-    pure (ok ==>
+    pure (ok <==>
       CR.client_hello_offers_hybrid
         'st0.CS.cs_model.CS.model_handshake.CS.hs_client_hello /\
       CM.stored_client_hello_kex_group 'st0 == CryptoSpec.KexX25519)
@@ -698,10 +723,59 @@ fn hybrid_server_hello_eligible
       'credential_identity
       'buffered
       'buffered_len **
-    pure (ok ==>
+    pure (ok <==>
       CR.client_hello_offers_hybrid
         'st0.CS.cs_model.CS.model_handshake.CS.hs_client_hello /\
       CM.stored_client_hello_kex_group 'st0 == CryptoSpec.KexX25519)
+
+noextract
+let hybrid_selection_of
+  (st:CS.connection_state{Some? st.cs_model.model_handshake.hs_client_hello /\ Some? st.cs_model.model_config.config_server})
+  (rnd:B.bytes_of_len 32) (seed:B.bytes_of_len 64) (share:B.bytes_of_len 1120)
+  : GTot CS.server_handshake_selection =
+  let cfg = Some?.v st.cs_model.model_config.config_server in
+  { CS.server_selected_client_hello = Some?.v st.cs_model.model_handshake.hs_client_hello;
+    server_selected_cipher_suite = CM.server_selected_suite st;
+    server_selected_group = T.X25519mlkem768;
+    server_selected_signature_scheme = CryptoSpec.credential_signature_scheme cfg.server_credential_identity;
+    server_random = rnd; server_key_share_private = None; server_key_share_public = B.zeros 32;
+    server_p256_private = None; server_p256_public = CS.server_p256_absent;
+    server_hybrid_private = Some seed; server_hybrid_share = share;
+    server_selected_credential = cfg.server_credential_identity }
+
+noextract
+let hybrid_flight_correct (before after:CS.connection_state) (payload:B.bytes) (result:server_flight_result) : prop =
+  B.length payload == 128 /\
+  (let rnd = CL.raw_slice payload 0 32 in let seed = CL.raw_slice payload 64 128 in
+   B.length rnd == 32 /\ rnd <> GSHbody.serverHello_body_cst /\ B.length seed == 64 /\
+   Some? before.cs_model.model_config.config_server /\
+   (match before.cs_model.model_handshake.hs_client_hello with
+   | None -> False
+   | Some ch -> (match CS.client_hello_hybrid_key_share ch with
+     | None -> False
+     | Some peer ->
+       let g = CryptoSpec.KexX25519MLKEM768 in
+       match TLS13.Crypto.Kex.Spec.kex_server_shared g seed peer with
+       | None -> result == ServerFlightDeriveFailed /\ after == before
+       | Some ss -> (match TLS13.Crypto.Kex.Spec.kex_server_share g seed peer with
+         | None -> False
+         | Some share ->
+           let sel = hybrid_selection_of before rnd seed share in
+           let derived = CM.derived_shared_secret_state (CM.selected_server_parameters_state before sel) ss in
+           let ready = TLS13.Impl.ConnectionState.Queries.hybrid_server_hello_send_ready derived in
+           match result with
+           | ServerFlightDeriveFailed -> False
+           | ServerFlightOk | ServerFlightTransportFailed ->
+             let sh = SS.hybrid_server_hello_witness derived rnd share in ready /\
+             after == CM.sent_server_hello_state derived sh
+               (CS.serialized_cleartext_tls_message (M.TlsHandshake (M.ServerHello sh)))
+           | ServerFlightSendNotReady -> ~ready /\ after == derived))))
+
+noextract
+let uses_hybrid_flight (st:CS.connection_state) =
+  TLS13.KEX.server_prefers_hybrid &&
+  CR.client_hello_offers_hybrid st.cs_model.model_handshake.hs_client_hello &&
+  CM.stored_client_hello_kex_group st = CryptoSpec.KexX25519
 
 (** The X25519MLKEM768 counterpart of
     [select_derive_send_server_hello_from_payload_once]: the payload's first 32
@@ -763,6 +837,7 @@ fn select_derive_send_hybrid_server_hello_from_payload_once_indexed
          st1.CS.cs_model.CS.model_control ==
            CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        hybrid_flight_correct 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)
 
@@ -808,5 +883,6 @@ fn select_derive_send_hybrid_server_hello_from_payload_once
         (result == ServerFlightOk ==>
          st1.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsServerHelloSent) /\
         selection_payload_transition 'st0 st1 (Ghost.reveal 'payload_bytes) /\
+        hybrid_flight_correct 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         server_hello_produced 'st0 st1 (Ghost.reveal 'payload_bytes) result /\
         Sig.same 'st0 st1)

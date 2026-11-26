@@ -207,6 +207,11 @@ val p256_shared_call:
   GTot prop
 
 noextract
+val lemma_p256_shared_call_result (sk pk shared:B.bytes) (ok:bool)
+  : Lemma (requires p256_shared_call sk pk shared ok)
+      (ensures B.length shared == 32 /\
+        (match C.p256_shared sk pk with | None -> not ok | Some value -> ok /\ value == shared))
+
 val lemma_p256_shared_call_success:
   sk:B.bytes ->
   pk:B.bytes ->

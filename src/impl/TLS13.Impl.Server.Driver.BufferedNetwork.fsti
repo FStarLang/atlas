@@ -129,7 +129,7 @@ let local_event_success_correct
        | None -> False)
     | None -> False)) /\
   (kind == ST.LocalDeriveSharedSecret /\
-   TLS13.Impl.ConnectionState.LocalHandshake.server_x25519_derivable st0 payload ==>
+   TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable st0 payload ==>
    resp.ST.status == ST.StepOk)
 
 fn process_local_event_indexed

@@ -563,10 +563,13 @@ let size_to_u64_fits (x:SZ.t)
   = SZ.fits_lte (SZ.v x % pow2 64) (SZ.v x)
 
 let validate_into_checked (hostname:B.bytes) (t:nat) (anchors:B.bytes)
-  (chain:list B.bytes) (output_length:nat) : GTot bool =
+  (chain:list B.bytes) (output_length:nat)
+  : GTot (ok:bool{ok ==> accepted hostname t anchors chain /\ B.length (L.hd chain) == output_length}) =
   t < pow2 64 &&
   validate_checked hostname t anchors chain &&
-  (match chain with [] -> false | leaf::_ -> B.length leaf = output_length)
+  (match chain with [] -> false | leaf::_ -> B.length leaf = output_length &&
+    XS.validate_chain hostname {XS.seconds_since_epoch=t} {XS.anchors=anchors} chain =
+      Some {XS.validated_hostname=hostname;leaf_public_key=leaf;permitted_signature_schemes=[]})
 
 #push-options "--z3rlimit 10"
 private let time_rejected (t:SZ.t)

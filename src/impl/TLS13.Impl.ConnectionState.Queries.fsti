@@ -699,23 +699,21 @@ fn can_send_server_hello_runtime
 (* The X25519MLKEM768 (RFC 10024) counterpart of [can_send_server_hello_runtime]:
    no (EC)DH private is required, and the transcript must have room for the
    1120-byte share. *)
+let hybrid_server_hello_send_ready (st:CS.connection_state) : prop =
+  st.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+  st.cs_model.model_config.config_role == CS.ServerEndpoint /\
+  Some? st.cs_model.model_handshake.hs_keys.ks_shared_secret /\
+  st.cs_model.model_handshake.hs_server_hello == None /\
+  Some? st.cs_model.model_handshake.hs_server_selection /\
+  B.length st.cs_model.model_handshake.hs_transcript + 1210 <= max_transcript_len
+
 fn can_send_hybrid_server_hello_runtime
   (c:connection_state)
   (#st0:erased CS.connection_state)
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
-            st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsClientHelloReceived /\
-            st0.CS.cs_model.CS.model_config.CS.config_role ==
-              CS.ServerEndpoint /\
-            Some?
-              st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret /\
-            st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
-            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-            B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 1210 <=
-              max_transcript_len)
+          pure (ok <==> hybrid_server_hello_send_ready st0)
 
 
 fn can_receive_application_data
@@ -1141,7 +1139,7 @@ fn server_finished_verify_data_matches
                   st0.CS.cs_model.CS.model_handshake.CS.hs_server_finished_verified == false)
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             (match st0.CS.cs_model.CS.model_handshake.CS.hs_server_finished,
                    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_handshake_traffic with
              | Some fin, Some server_hs ->

@@ -22,7 +22,8 @@ let accepted (hostname:B.bytes) (t:nat) (anchors:B.bytes) (chain:list B.bytes) :
           XS.permitted_signature_schemes = [] })
 
 val validate_into_checked (hostname:B.bytes) (t:nat) (anchors:B.bytes)
-  (chain:list B.bytes) (output_length:nat) : GTot bool
+  (chain:list B.bytes) (output_length:nat)
+  : GTot (ok:bool{ok ==> accepted hostname t anchors chain /\ B.length (L.hd chain) == output_length})
 
 fn validate_into
   (st:array U8.t) (st_len:SZ.t) (offsets lens:array SZ.t) (count:SZ.t)

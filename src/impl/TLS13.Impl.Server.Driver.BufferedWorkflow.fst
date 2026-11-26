@@ -120,6 +120,15 @@ let iteration (steps:list HT.step) : prop =
      | _, _ -> False)
   | _ -> False
 
+private let replay_stopped_flight (fuel:pos) (before after:CS.connection_state)
+  (r:BH.server_flight_result{r <> BH.ServerFlightOk}) (steps:list HT.step)
+  : Lemma (requires entry_active before /\ flight_fragment before r steps)
+    (ensures replay_status fuel after steps == Some
+      (if r = BH.ServerFlightTransportFailed then HandshakeTransportFailed else HandshakeStepFailed)) =
+  let [s] = steps in
+  let HT.Flight actual _ _ = s.action in
+  match actual with | BH.ServerFlightTransportFailed | BH.ServerFlightDeriveFailed | BH.ServerFlightSendNotReady -> ()
+
 let replay_iteration (fuel:nat{fuel > 0}) (after:CS.connection_state)
   (prefix rest:list HT.step)
   : Lemma
@@ -471,6 +480,8 @@ ghost fn join_draws
   forget_journal_condition #log d read_fuel budget last (fun _ -> True);
 }
 
+private let fuel_pred (fuel:SZ.t{SZ.v fuel > 0}) : Lemma (SZ.v (SZ.sub fuel 1sz) + 1 == SZ.v fuel) = ()
+
 ghost fn record_flight
   (d:DS.buffered_driver)
   (#before:CS.connection_state) (#after:CS.connection_state)
@@ -479,6 +490,8 @@ ghost fn record_flight
   requires BH.current_flight_indexed d 'model 'received 'committed before after 'certificate_chain identity 'buffered 'buffered_len flight **
     pure (BH.selection_payload_transition before after material /\ Sig.same before after /\
       BH.server_hello_produced before after material flight /\
+      (if BH.uses_hybrid_flight before then BH.hybrid_flight_correct before after material flight
+       else BH.classical_flight_correct before after material flight) /\
       CQ.server_parameters_ready before /\
       before.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
       event == { RT.width = 128; RT.value = Some material })
@@ -844,6 +857,7 @@ fn rec drive_handshake
                     BH.ServerFlightOk -> {
                       let prefix = resume_outputs d 1;
                       let next_fuel = SZ.sub fuel 1sz;
+                      fuel_pred fuel;
                       assert (pure (SZ.v next_fuel < SZ.v fuel));
                       let result = drive_handshake #log
                         d
@@ -867,6 +881,7 @@ fn rec drive_handshake
                       result
                     }
                     BH.ServerFlightTransportFailed -> {
+                      replay_stopped_flight (SZ.v fuel) 'st0 st_flight flight flight_steps;
                       close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeTransportFailed;
                       ({
@@ -875,6 +890,7 @@ fn rec drive_handshake
                       })
                     }
                     _ -> {
+                      replay_stopped_flight (SZ.v fuel) 'st0 st_flight flight flight_steps;
                       close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeStepFailed;
                       ({
@@ -910,6 +926,7 @@ fn rec drive_handshake
                     BH.ServerFlightOk -> {
                       let prefix = resume_outputs d 1;
                       let next_fuel = SZ.sub fuel 1sz;
+                      fuel_pred fuel;
                       assert (pure (SZ.v next_fuel < SZ.v fuel));
                       let result = drive_handshake #log
                         d
@@ -933,6 +950,7 @@ fn rec drive_handshake
                       result
                     }
                     BH.ServerFlightTransportFailed -> {
+                      replay_stopped_flight (SZ.v fuel) 'st0 st_flight flight flight_steps;
                       close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeTransportFailed;
                       ({
@@ -941,6 +959,7 @@ fn rec drive_handshake
                       })
                     }
                     _ -> {
+                      replay_stopped_flight (SZ.v fuel) 'st0 st_flight flight flight_steps;
                       close_draws d (SZ.v local_fuel) #log #'credential_identity #(O.private_material d.DS.buffered_driver_credentials) #(Ghost.reveal 'history)
                         #[Ghost.reveal draw] #'st0 #st_flight 1 (SZ.v fuel) HandshakeStepFailed;
                       ({

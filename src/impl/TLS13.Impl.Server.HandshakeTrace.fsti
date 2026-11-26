@@ -55,6 +55,8 @@ let valid (identity secret:B.bytes) (s:step) : prop =
     Q.server_parameters_ready s.before /\
     BH.flight_output_correct s.before s.after status output /\
     BH.server_hello_produced s.before s.after material status /\
+    (if BH.uses_hybrid_flight s.before then BH.hybrid_flight_correct s.before s.after material status
+     else BH.classical_flight_correct s.before s.after material status) /\
     BH.selection_payload_transition s.before s.after material /\ Sig.same s.before s.after
   | Network old_network network old_application application result ->
     not (Schedule.local_available s.before) /\

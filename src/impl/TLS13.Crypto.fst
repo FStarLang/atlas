@@ -526,6 +526,7 @@ let p256_shared_call sk pk shared ok =
   (ok ==> Some? (C.p256_shared sk pk) /\ Some?.v (C.p256_shared sk pk) == shared) /\
   (not ok ==> None? (C.p256_shared sk pk))
 
+let lemma_p256_shared_call_result sk pk shared ok = ()
 let lemma_p256_shared_call_success sk pk shared ok = ()
 
 fn p256_shared_runtime (sk: array U8.t) (pk: array U8.t) (out: array U8.t)

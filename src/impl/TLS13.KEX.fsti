@@ -66,6 +66,11 @@ val lemma_kex_shared_call_success
                Some?.v (C.kex_shared g sk pk) == shared)
 
 noextract
+val lemma_kex_shared_call_result (g:C.dh_group) (sk pk shared:B.bytes) (ok:bool)
+  : Lemma (requires kex_shared_call g sk pk shared ok)
+      (ensures B.length shared == 32 /\
+        (match C.kex_shared g sk pk with | None -> not ok | Some value -> ok /\ value == shared))
+
 val lemma_kex_shared_call_x25519 (sk pk shared:B.bytes) (ok:bool)
   : Lemma
       (requires kex_shared_call C.KexX25519 sk pk shared ok)

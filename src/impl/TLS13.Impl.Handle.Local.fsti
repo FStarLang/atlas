@@ -109,6 +109,22 @@ let signature_ready (before:CS.connection_state) : prop =
   Some? hs.CS.hs_buffers.CS.hb_certificate_verify_input /\
   hs.CS.hs_certificate_verify_verified == false
 
+let server_finished_result (before:CS.connection_state)
+  : GTot (CT.client_status & CS.connection_state) =
+  let model = before.CS.cs_model in
+  let hs = model.CS.model_handshake in
+  let unready = CT.IllegalTransition, CM.local_fail_state before CM.tls_unexpected_message_error in
+  match model.CS.model_control, model.CS.model_config.CS.config_role,
+        hs.CS.hs_server_finished, hs.CS.hs_keys.CS.ks_server_handshake_traffic with
+  | CS.ControlHandshaking CS.HsServerFinishedReceived, CS.ClientEndpoint, Some fin, Some key ->
+    if hs.CS.hs_server_finished_verified ||
+       B.length hs.CS.hs_transcript + 36 > Bounds.max_transcript_len then unready
+    else if TLS13.Handshake.Spec.verify_finished key.CS.traffic_secret
+         (TLS13.Transcript.hash hs.CS.hs_transcript) fin then
+      CT.StepOk, CM.verified_server_finished_state before fin
+    else CT.ConnectionFailed, CM.local_fail_state before CM.tls_bad_finished_error
+  | _ -> unready
+
 let local_execution_result
   (before after:CS.connection_state) (kind:CT.local_event_kind)
   (resp:CT.client_response) (network_len:nat) : prop =
@@ -138,9 +154,12 @@ let local_execution_result
      else
        resp.CT.status == CT.IllegalTransition /\ resp.CT.network_out_len == 0sz /\
        after == CM.local_fail_state before CM.tls_unexpected_message_error)
+  else if kind = CT.LocalVerifyFinished then
+    resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
+    (resp.CT.status, after) == server_finished_result before
   else if kind = CT.LocalDeriveSharedSecret then
     resp.CT.network_out_len == 0sz /\ resp.CT.app_out_len == 0sz /\
-    (CLH.client_x25519_derivable before ==> resp.CT.status == CT.StepOk) /\
+    (CLH.client_dh_derivable before ==> resp.CT.status == CT.StepOk) /\
     (if resp.CT.status == CT.StepOk then
        exists shared.
          after == CM.derived_shared_secret_state before shared /\

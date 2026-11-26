@@ -1233,7 +1233,7 @@ fn process_derive_shared_secret_from_private_array
                             ch_ks == Some shared
                         | None -> False)
                      | None -> False))) /\
-                (TLS13.Impl.ConnectionState.LocalHandshake.server_x25519_derivable
+                (TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable
                   'st0 (Ghost.reveal 'server_private_key_bytes) ==> resp.ST.status == ST.StepOk) /\
                 (resp.ST.status == ST.IllegalTransition ==>
                   ST.unexpected_message_response

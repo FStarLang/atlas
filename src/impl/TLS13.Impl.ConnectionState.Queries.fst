@@ -3331,17 +3331,7 @@ fn can_send_hybrid_server_hello_runtime
   requires connection_exactly c st0
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
-            st0.CS.cs_model.CS.model_control ==
-              CS.ControlHandshaking CS.HsClientHelloReceived /\
-            st0.CS.cs_model.CS.model_config.CS.config_role ==
-              CS.ServerEndpoint /\
-            Some?
-              st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_shared_secret /\
-            st0.CS.cs_model.CS.model_handshake.CS.hs_server_hello == None /\
-            Some? st0.CS.cs_model.CS.model_handshake.CS.hs_server_selection /\
-            B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 1210 <=
-              max_transcript_len)
+          pure (ok <==> hybrid_server_hello_send_ready st0)
 {
   unfold (connection_exactly c st0);
   unfold (connection_model_exactly c st0.CS.cs_model);
@@ -3426,6 +3416,7 @@ fn can_send_hybrid_server_hello_runtime
   assert (pure (ok ==>
     B.length st0.CS.cs_model.CS.model_handshake.CS.hs_transcript + 1210 <=
       max_transcript_len));
+  assert (pure (hybrid_server_hello_send_ready st0 ==> ok));
   if ok {
     fold (optional_shared_secret_exactly
       c.handshake.keys.shared_secret
@@ -6019,7 +6010,7 @@ fn server_finished_verify_data_matches
                   st0.CS.cs_model.CS.model_handshake.CS.hs_server_finished_verified == false)
   returns ok: bool
   ensures connection_exactly c st0 **
-          pure (ok ==>
+          pure (ok <==>
             (match st0.CS.cs_model.CS.model_handshake.CS.hs_server_finished,
                    st0.CS.cs_model.CS.model_handshake.CS.hs_keys.CS.ks_server_handshake_traffic with
              | Some fin, Some server_hs ->
@@ -6130,13 +6121,13 @@ fn server_finished_verify_data_matches
   V.to_array_pts_to lfin.IM.finished_verify_data;
   let ok = Crypto.equal32 expected_verify_data (V.vec_to_array lfin.IM.finished_verify_data);
   V.to_vec_pts_to lfin.IM.finished_verify_data;
-  assert (pure (ok ==> Seq.equal expected_verify_data_bytes stored_verify_data));
-  assert (pure (ok ==> Seq.equal
+  assert (pure (ok <==> Seq.equal expected_verify_data_bytes stored_verify_data));
+  assert (pure (ok <==> Seq.equal
     (Sem.finished_verify_data (Ghost.reveal fin))
     (K.finished_verify_data
       server_hs_secret
       (Tr.hash st0.CS.cs_model.CS.model_handshake.CS.hs_transcript))));
-  assert (pure (ok ==> H.verify_finished
+  assert (pure (ok <==> H.verify_finished
     (Ghost.reveal server_hs).CS.traffic_secret
     (Tr.hash st0.CS.cs_model.CS.model_handshake.CS.hs_transcript)
     (Ghost.reveal fin)));
