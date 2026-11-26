@@ -178,7 +178,7 @@ let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pro
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub})
   (residual:B.costs e (replay keys bs f clock tail profile e)) : B.costs e (replay keys bs f clock tail profile e) =
   fun z a -> let pc = F.control e z in
-    if Some? (chosen f clock e.index pc a) then 0.0R else
+    if Some? (chosen f clock e.index pc a) then (if SZ.v clock > 0 then CD.risk f clock e z a else 0.0R) else
     R.charge f.x f.policy pc (snd (fst z)) (route keys bs f clock e.index pc a)
       (if handled keys bs f clock pc a then 0.0R else residual z a)
 

@@ -121,7 +121,7 @@ let from_writer (p:U.profile) (x:W.local) (ep:Ep.local{U.aligned p x ep})
     F.frame slot l.shared bit db after;
     TLS.StateExtension.lookup db after (H.name_of h) h (HS.stored (Enc.encode l.shared) bit))
 
-private let primary_state (p:U.profile) (x:W.local{Some? (coordinates x)}) (ep:Ep.local{U.aligned p x ep})
+let primary_state (p:U.profile) (x:W.local{Some? (coordinates x)}) (ep:Ep.local{U.aligned p x ep})
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (f:X.functions) :
   Lemma (Derive.selected ep /\ (let Some (a,b) = coordinates x in let Some s = ep.conn.cs_model.model_handshake.hs_start in
     s.start_client_key_share_public == a /\ Derive.shared flight f ep ==
