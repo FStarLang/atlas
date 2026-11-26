@@ -2,6 +2,10 @@
 
 Date: 2026-11-19.
 
+**Current handoff:** [Active TLS 1.3 theorems: implementation handoff
+(2026-11-25)](ACTIVE_THEOREMS_HANDOFF.md). Start there to resume the active
+proof; this document preserves the earlier baseline.
+
 Follow-up: [Active handshake experiment and proof status](ACTIVE_HANDSHAKE.md)
 records the subsequent design choices, checked authentication results and
 remaining reductions. The publication state and recommendations below describe
