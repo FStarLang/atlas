@@ -40,7 +40,8 @@ let aligned (cfg:CS.connection_config) (network:nat) (v:W.local) (x:E.local) =
      x.conn.cs_model.model_handshake.hs_keys == (CS.initial cfg).cs_model.model_handshake.hs_keys /\
      x.conn.cs_model.model_config == cfg /\ x.conn.cs_model.model_record.record_read == Rec.initial_direction_state /\
      (match x.conn.cs_model.model_handshake.hs_start with | None -> False | Some s ->
-       Start.erase s == offer /\ CS.handshake_start_key_share_consistent s /\ s.start_server_name == cfg.config_server_name /\
+       Start.erase s == offer /\ Some? s.start_client_key_share_private /\
+       CS.handshake_start_key_share_consistent s /\ s.start_server_name == cfg.config_server_name /\
        s.start_cipher_suites == cfg.config_cipher_suites /\ s.start_signature_schemes == cfg.config_signature_schemes /\
        s.start_client_hybrid_private == None /\ s.start_client_hybrid_public == CS.start_hybrid_absent /\
        (match v.progress with | W.Prefix (O.Live phase ticks _) ->

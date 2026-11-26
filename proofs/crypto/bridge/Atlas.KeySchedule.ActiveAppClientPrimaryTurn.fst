@@ -97,23 +97,46 @@ let reached (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.
   let ok = decided f.hello f.x (fst (fst z)).world id in
   Reg.frame e f.profiles clock z id offered cap u B.empty (if ok then N.Running else N.Failure); u
 
-// The public probe gives the native bit for every share in the curve class
-// once the client holds its sampled scalar. Outside this class, a
-// disagreement is an explicit charged event, not an excluded run.
-let agrees (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
+// A tracked client at its ServerHello cursor holds its sampled scalar
+// (`ActivePairOfferSteps.aligned`), so the native bit is the spec's
+// rejection bit for that scalar and the server share.
+private let native_bit (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
   (_:unit{X.realizes f.x}) (e:C.setup) (clock:SZ.t{SZ.v clock > 0})
   (z:OW.state e{Reg.tracks e f.profiles clock z}) (id:N.sid) (pk:Cr.x25519_public) :
-  Lemma (requires peer f.profiles clock id (F.control e z).base == Some pk /\ Guard.classified pk /\
-    (match (fst (fst z)).world.at id with | None -> False | Some c ->
-      (match c.local.conn.cs_model.model_handshake.hs_start with | None -> False | Some s ->
-        Some? s.start_client_key_share_private)))
-    (ensures decided f.hello f.x (fst (fst z)).world id == Guard.public_check f.x pk) =
+  Lemma (requires peer f.profiles clock id (F.control e z).base == Some pk)
+    (ensures (match (fst (fst z)).world.at id with | None -> False | Some c ->
+      (match c.local.conn.cs_model.model_handshake.hs_start with | None -> False | Some st ->
+        (match st.start_client_key_share_private with | None -> False | Some own ->
+          decided f.hello f.x (fst (fst z)).world id == Some? (Cr.x25519_shared own pk))))) =
   let s = (F.control e z).base in let Some (c,img) = Reg.registration clock id s in
   let p = f.profiles c.name in
   let Some v = Turn.replay p id c.start (Some img) s.log in
   let w = (fst (fst z)).world in
   assert (Turn.agrees p (Some v) (w.at id)); let Some cell = w.at id in
-  Primary.primary_state p v.cursor cell.local f.hello f.x;
+  assert (P.aligned p v.cursor cell.local);
+  Primary.primary_state p v.cursor cell.local f.hello f.x
+
+// The public probe gives the native bit for every share in the curve class.
+// Outside this class, a disagreement is an explicit charged event, not an
+// excluded run, unless `Guard.scalar_blind` holds (see `blind`).
+let agrees (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
+  (_:unit{X.realizes f.x}) (e:C.setup) (clock:SZ.t{SZ.v clock > 0})
+  (z:OW.state e{Reg.tracks e f.profiles clock z}) (id:N.sid) (pk:Cr.x25519_public) :
+  Lemma (requires peer f.profiles clock id (F.control e z).base == Some pk /\ Guard.classified pk)
+    (ensures decided f.hello f.x (fst (fst z)).world id == Guard.public_check f.x pk) =
+  native_bit f () e clock z id pk;
+  let Some cell = (fst (fst z)).world.at id in
   let Some st = cell.local.conn.cs_model.model_handshake.hs_start in
   let Some own = st.start_client_key_share_private in
   Guard.check f.x own pk
+
+let blind (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
+  (_:unit{X.realizes f.x}) (e:C.setup) (clock:SZ.t{SZ.v clock > 0})
+  (z:OW.state e{Reg.tracks e f.profiles clock z}) (id:N.sid) (pk:Cr.x25519_public) :
+  Lemma (requires peer f.profiles clock id (F.control e z).base == Some pk /\ Guard.scalar_blind)
+    (ensures decided f.hello f.x (fst (fst z)).world id == Guard.public_check f.x pk) =
+  native_bit f () e clock z id pk;
+  let Some cell = (fst (fst z)).world.at id in
+  let Some st = cell.local.conn.cs_model.model_handshake.hs_start in
+  let Some own = st.start_client_key_share_private in
+  Guard.blind_check f.x own pk

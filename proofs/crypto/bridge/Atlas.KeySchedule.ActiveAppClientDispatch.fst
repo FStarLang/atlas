@@ -167,9 +167,21 @@ let quiet_risk (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub
   (_:unit{Atlas.KeySchedule.X25519.realizes f.x}) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup)
   (z:W.state e{Reg.tracks e f.profiles clock z}) (id offered cap:nat) (pk:TLS13.Crypto.Spec.x25519_public) :
   Lemma (requires PT.peer f.profiles clock id (F.control e z).base == Some pk /\
-    Atlas.KeySchedule.X25519CurveGuard.classified pk /\
-    (match (fst (fst z)).world.at id with | None -> False | Some c ->
-      (match c.local.conn.cs_model.model_handshake.hs_start with | None -> False | Some s ->
-        Some? s.TLS13.Spec.StateMachine.start_client_key_share_private)))
+    Atlas.KeySchedule.X25519CurveGuard.classified pk)
     (ensures risk f clock e z (N.Drive id offered cap) == 0.0R) =
   PT.agrees f () e clock z id pk
+
+// Under the curve fact `scalar_blind`, the X25519 mismatch is never charged:
+// every registered client holds its sampled scalar, and rejection does not
+// depend on it.
+let no_risk (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
+  (_:unit{Atlas.KeySchedule.X25519.realizes f.x}) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup)
+  (z:W.state e{Reg.tracks e f.profiles clock z}) (a:N.action) :
+  Lemma (requires Atlas.KeySchedule.X25519CurveGuard.scalar_blind)
+    (ensures risk f clock e z a == 0.0R) =
+  match a with
+  | N.Drive id offered cap ->
+    (match PT.peer f.profiles clock id (F.control e z).base with
+     | Some pk -> PT.blind f () e clock z id pk
+     | None -> ())
+  | _ -> ()

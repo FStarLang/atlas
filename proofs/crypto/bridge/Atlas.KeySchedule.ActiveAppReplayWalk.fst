@@ -325,6 +325,22 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
       fallthrough keys bs f clock expand limit e rest pc a;
       d
 
+// Under the curve fact `scalar_blind`, the selected client turns (offer,
+// P-256, X25519 DH) cost nothing: the X25519 probe mismatch never occurs.
+let blind_cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
+    Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256})
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub})
+  (residual:B.costs e (replay keys bs f clock tail profile e))
+  (z:B.state e (replay keys bs f clock tail profile e)) (a:N.action) :
+  Lemma (requires Atlas.KeySchedule.X25519CurveGuard.scalar_blind /\
+      Some? (chosen f clock e.index (F.control e z) a))
+    (ensures cost keys bs f clock tail profile e residual z a == 0.0R) =
+  if SZ.v clock > 0 then (
+    Tracks.registration e f.profiles clock z;
+    CD.no_risk f () clock e z a)
+
 private let bypass (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock == 0}) (expand:Write.expansions)
   (limit:nat) (e:C.setup) (rest:CW.drive e) (pc:F.state) (a:N.action{CW.enabled e pc a}) :

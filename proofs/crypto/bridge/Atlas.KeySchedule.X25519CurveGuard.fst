@@ -111,3 +111,7 @@ let torsion_class wire p =
   introduce exists v. represents wire v /\ G.on_curve v /\
     Ed.point_equal (SM.smul Ed.q (SM.smul 8 v)) Ed.point_at_infinity with p and ();
   FStar.Classical.forall_intro (fun (sk:C.x25519_private) -> on_point sk wire p)
+
+let blind_check f sk wire =
+  let z : C.x25519_private = B.zeros 32 in
+  assert (Some? (C.x25519_shared z wire) == Some? (C.x25519_shared sk wire))

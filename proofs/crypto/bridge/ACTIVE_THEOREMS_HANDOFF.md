@@ -1,6 +1,6 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**2026-11-26 | `keyschedule_crypto_proof` | proofs as of `7945c3a2`, no uncommitted proof files.**
+**2026-11-27 | `keyschedule_crypto_proof` | see `git log` for the latest proof commit; no uncommitted proof files.**
 The full `verify-classical` target passes through `ClassicalBuild` and
 `ClassicalSecurity`. **None of the three end-to-end theorems is closed.**
 The checked server path reaches production of Finished and derives both
@@ -42,13 +42,85 @@ There is no ephemeral/session-state reveal or client identity authentication.
 | Joint application-key secrecy | Stop before either application key is used. After observing the history, nominate one client and distinguish its **pair** of epoch-zero traffic secrets from two independent uniform 32-byte strings. Both worlds use the same unavailable result for ineligible IDs. No matching-partner eligibility test; later disclosure or disconnect does not undo freshness at first acceptance. |
 | Installed duplex records | Bound confidentiality and integrity for the actual installed directions with adversarial scheduling and buffered I/O. A direction can carry traffic before nomination or installation of the opposite direction. Reinstalling the same address/direction must not create a fresh nonce or replay history. The unused-key experiment alone cannot justify this theorem. |
 
+## Relation to Brzuska et al.
+
+The reference is Brzuska, Delignat-Lavaud, Egger, Fournet, Kohbrok and
+Kohlweiss, *Key-schedule security for the TLS 1.3 standard*
+([ePrint 2021/467](https://eprint.iacr.org/2021/467),
+[published PDF](https://static.siccegge.de/pdfs/BDEFKK22.pdf), "BDEFKK").
+When a modeling question comes up, follow their analysis. Our guarantees must
+be at least as strong as theirs on the profile we cover.
+
+**What they prove.** Theorem 1 shows that the key schedule's real game
+`Gks0` is indistinguishable from the ideal `Gks1(S)`, where output keys are
+unique and uniformly random. The bound sums collision resistance,
+xtr/xpd PRF, SODH and pre-image terms. The adversary drives `XTR`/`XPD`,
+registers dishonest PSKs, sends arbitrary DH shares, and gets honest shares
+from `DHGEN`. `DHGEN` stores the exponent `E[X]`. `DHEXP(X,Y)` requires `X`
+to be honest and computes `Y^x` inside the package. `Check` forces each
+derivation to use the shares and binder in its transcript. `Log`/`UNQ`
+aborts charge collisions between honest values. The group is an abstract
+prime-order group. Key-exchange security, including key-based
+authentication, comes from a companion paper (Brzuska–Egger, ref. [25]),
+which reduces it to this theorem. BDEFKK note that their authentication "is
+based on keys and does not capture binding between keys and identities". The
+record layer is out of scope.
+
+**Correspondence.**
+- [`TLS.Core`/`TLS.Check`](../tls/README.md) are their Key/Log/Dh/Check
+  packages, and `TLS.Security.bound` is a conservative (not tight) version of
+  Theorem 1.
+- The native client's sampled scalar (`start_client_key_share_private`) plays
+  the role of `E[X]`. `ActivePairOfferSteps.aligned` now requires it to be
+  `Some` on every tracked client cursor. That is the DHGEN invariant ("every
+  honest share has its exponent"), and it is proved from the startup draw,
+  not assumed.
+- Core `Combine` is `DHEXP`.
+- `ActiveAppClientRegistration.locate`/`matched` check both shares and the
+  exact hello transcript, playing the role of `Check`'s `hdh = <X,Y>`
+  assertion.
+
+**Where we are stronger.**
+- The adversary schedules real native endpoints over a byte network instead
+  of calling the key-schedule interface. Both native and Core marginals are
+  kept exactly, and no run is conditioned on success.
+- Authentication is explicit: a server Finished matching the full transcript
+  and traffic secrets must have been produced strictly earlier, with
+  certificate-based identity binding and signing-key disclosure.
+- Secrecy is joint: the pair of epoch-zero application secrets, not one key
+  per query.
+- Installed duplex records are covered.
+- X25519 is the concrete RFC 7748 function, not an ideal group. The one
+  place where the curve structure matters is stated as an explicit
+  *mathematical* premise, [`X25519CurveGuard.scalar_blind`](Atlas.KeySchedule.X25519CurveGuard.fsti).
+  It says rejection (all-zero output) depends only on the share, not on the
+  clamped scalar. It follows because the curve has order 8·ℓ and the twist
+  4·p′, with ℓ and p′ prime, and no multiple of ℓ or p′ is twice a clamped
+  scalar. This was checked numerically; it is not a hardness assumption.
+  BDEFKK's prime-order abstraction implies it. Without the premise, the
+  mismatch stays an explicit charged cost (`ActiveAppClientDispatch.risk`),
+  which is zero on `Guard.classified` shares.
+
+**Where we cover less.** Only one negotiated profile: classical, no
+PSK/resumption/0-RTT/HRR, X25519 plus P-256. BDEFKK cover all key-schedule
+modes and levels.
+
+**Decisions taken from BDEFKK.**
+1. Honest shares always have exponents. This is the `aligned` invariant
+   above (DHGEN).
+2. Shares outside the prime-order group: use `scalar_blind` (implied by
+   their model), so `CD.risk = 0` (`ActiveAppReplayWalk.blind_cost`).
+3. A later honest share equal to an earlier one (slot overwrite) is charged
+   as a collision of honest values, like their `UNQdh` aborts. It is not
+   excluded. Still to do.
+
 ## Where the checked proof stops
 
 | Component | What can be reused | What it does **not** establish |
 | --- | --- | --- |
 | Server | [`ActiveAppReplayWalk.turns`](Atlas.KeySchedule.ActiveAppReplayWalk.fst) and [`ActiveAppOriginFinished`](Atlas.KeySchedule.ActiveAppOriginFinished.fst) cover selected refresh, both handshake installs, EncryptedExtensions, Certificate, actual randomized signing, CertificateVerify, and Finished production. The writer receipt survives interleaving; production is recorded even on a short write or the last tick. | Not every drive is covered. A resident row or a server production is not evidence that a client accepted. |
 | Client startup and offer | [`ActiveAppClientRegistration.sampled`](Atlas.KeySchedule.ActiveAppClientRegistration.fst) recovers the per-session registration from the actual joint startup draw, including failed startups and bytes queued before startup. `quiet` and `reached` preserve registrations, and [`ActiveAppClientTracks.round`](Atlas.KeySchedule.ActiveAppClientTracks.fst) establishes them for every live client on every tick, including other sessions' turns; `ActiveAppReplayWalk.replay` carries `Tracks.ok` in its domain. [`ActiveAppClientDispatch.selected`](Atlas.KeySchedule.ActiveAppClientDispatch.fst) gives the exact native and Core marginals and zero additional divergence for selected offer and P-256 turns. | The dispatcher delegates misses to `rest`. The auxiliary P-256 scalar stays in the controller receipt, not the strategy log. |
-| Client X25519 | `ActiveAppClientRegistration.locate` checks both shares and the exact hello transcript against a current writer entry. On a hit, `matched` and [`ActiveAppClientPrimaryDH`](Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst) connect successful native DH to the client-oriented Core `Combine` and honest cached rows. [`ActiveAppClientPrimaryTurn`](Atlas.KeySchedule.ActiveAppClientPrimaryTurn.fst) executes the native DH drive for **every** registered client at a ServerHello cursor with an X25519 share (hit, miss or malformed). `ClientDispatch.select` replies with the public probe `X25519CurveGuard.public_check` (no Core call, db unchanged); the native marginal is exact, and a disagreement with the native accept bit is charged as `ClientDispatch.risk`. `PT.agrees`/`CD.quiet_risk`: the risk is 0 when the share is `Guard.classified` and the client holds its sampled private scalar. | No Core `Combine` or successor cursor is produced yet; after this turn the session falls to `rest`. The risk is not bounded for shares outside `classified` (twist points), and "registered clients hold `Some` private scalar" is not a walk invariant: `ReplayWalk.tail` is unconstrained, so it needs a `Guard.implements` premise on `tail` or an aligned-state version of `ActiveStartupOrigin.changed`. Agreement on a DH row is not Finished authentication. |
+| Client X25519 | `ActiveAppClientRegistration.locate` checks both shares and the exact hello transcript against a current writer entry. On a hit, `matched` and [`ActiveAppClientPrimaryDH`](Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst) connect successful native DH to the client-oriented Core `Combine` and honest cached rows. [`ActiveAppClientPrimaryTurn`](Atlas.KeySchedule.ActiveAppClientPrimaryTurn.fst) executes the native DH drive for **every** registered client at a ServerHello cursor with an X25519 share (hit, miss or malformed). `ClientDispatch.select` replies with the public probe `X25519CurveGuard.public_check` (no Core call, db unchanged); the native marginal is exact, and a disagreement with the native accept bit is charged as `ClientDispatch.risk`. Every tracked client holds its sampled scalar: `ActivePairOfferSteps.aligned` requires `Some` private, which `started` proves from the startup draw (the DHGEN invariant). So `PT.agrees`/`CD.quiet_risk` give risk 0 on `Guard.classified` shares, and under the curve fact `Guard.scalar_blind` `PT.blind`/`CD.no_risk`/`ReplayWalk.blind_cost` give risk 0 for every share. | No Core `Combine` or successor cursor is produced yet; after this turn the session falls to `rest`. Agreement on a DH row is not Finished authentication. |
 | Query and reduction bounds | [`ActiveAppControllerBudget.program`](Atlas.KeySchedule.ActiveAppControllerBudget.fst) bounds the server controller plus nomination by `fuel * calls`, for `calls >= 11` and a separately bounded remaining handler. [`ClassicalSecurity`](profiles/Atlas.KeySchedule.ClassicalSecurity.fst) exports conditional authentication, application, and nominated-record bounds. | The budget bounds reduction work, not the attacker. It does not prove issuance order, unreadness, residual loss, or refinement of the entire Pulse driver. A green profile checks implications with these premises intact. |
 
 ## Finish in this order
@@ -60,8 +132,9 @@ There is no ephemeral/session-state reveal or client identity authentication.
    `CD.risk` for X25519). Next: give the X25519 turn a Core-backed
    transition with a successor cursor (use `locate`/`matched` on a hit,
    `ActiveDH.public_command` otherwise) so that `OfferTurn.update` keeps
-   tracking the session after DH; bound or eliminate `CD.risk` (private-
-   scalar invariant, twist shares). Then follow native clocks, FIFO
+   tracking the session after DH (`CD.risk` is done: see `blind_cost`);
+   charge honest-share collisions on slot overwrite as an `UNQdh`-style
+   event. Then follow native clocks, FIFO
    consumption, both handshake installs, protected reads, certificate and
    signature checks, and Finished verification. Reuse
    [`ActivePairReaderDispatch`](Atlas.KeySchedule.ActivePairReaderDispatch.fst)
