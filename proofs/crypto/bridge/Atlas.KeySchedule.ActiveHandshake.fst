@@ -286,17 +286,32 @@ let signing_bound (#s:Type0) (b:limits) (k:kernel s) (a:strategy) : Lemma
 let auth_probability (#s:Type0) (b:limits) (k:kernel s) (a:strategy) =
   D.probability (real b k a) (fun w -> w.bad)
 
+let nominated_keys (#s:Type0) (w:world s) (i:sid) =
+  if L.mem i w.eligible then w.first_keys i else None
+
+let supplied_pair (test:history -> sid -> option app_keys -> law bool) (h:history) (i:sid) (c s:C.secret) =
+  test h i (Some {client_app=c;server_app=s})
+
+let random_server (test:history -> sid -> option app_keys -> law bool) (h:history) (i:sid) (c:C.secret)
+  : d:law bool{d == D.bind (Atlas.KeySchedule.Entropy.sample 32) (supplied_pair test h i c)} =
+  Atlas.KeySchedule.Entropy.normalized 32;
+  bind (Atlas.KeySchedule.Entropy.sample 32) (supplied_pair test h i c)
+
+let random_pair (test:history -> sid -> option app_keys -> law bool) (h:history) (i:sid)
+  : d:law bool{d == D.bind (Atlas.KeySchedule.Entropy.sample 32) (random_server test h i)} =
+  Atlas.KeySchedule.Entropy.normalized 32;
+  bind (Atlas.KeySchedule.Entropy.sample 32) (random_server test h i)
+
+let answer (#s:Type0) (test:history -> sid -> option app_keys -> law bool)
+  (ideal:bool) (w:world s) (i:sid) : law bool =
+  match nominated_keys w i with
+  | Some keys -> if ideal then random_pair test w.public_log i else test w.public_log i (Some keys)
+  | None -> test w.public_log i None
+
 let terminal (#s:Type0)
   (choose:history -> law sid) (test:history -> sid -> option app_keys -> law bool)
-  (ideal:bool) (w:world s) : law bool =
-  Atlas.KeySchedule.Entropy.normalized 32;
-  bind (choose w.public_log) (fun i ->
-      match (if L.mem i w.eligible then w.first_keys i else None) with
-      | Some keys -> if ideal then bind (Atlas.KeySchedule.Entropy.sample 32)
-          (fun c -> bind (Atlas.KeySchedule.Entropy.sample 32)
-            (fun s -> test w.public_log i (Some {client_app=c; server_app=s})))
-        else test w.public_log i (Some keys)
-      | None -> test w.public_log i None)
+  (ideal:bool) (w:world s) : d:law bool{d == D.bind (choose w.public_log) (answer test ideal w)} =
+  bind (choose w.public_log) (answer test ideal w)
 
 let challenge (#s:Type0) (b:limits) (k:kernel s) (a:strategy)
   (choose:history -> law sid) (test:history -> sid -> option app_keys -> law bool)

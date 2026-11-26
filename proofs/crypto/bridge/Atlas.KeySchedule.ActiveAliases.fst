@@ -25,6 +25,11 @@ let credential (#count:pos) (#s:U.provisioning count) (b:binding s) : N.credenti
 let rec directory (#count:pos) (#s:U.provisioning count) (bs:list (binding s)) : N.directory =
   match bs with | [] -> [] | b::tl -> (b.name,credential b)::directory tl
 
+let rec registered (#c:pos) (prov:U.provisioning c) (bs:list (binding prov)) (nm:T.hostname)
+  (cr:N.credential{N.lookup nm (directory bs) == Some cr}) : Ghost (binding prov)
+  (requires True) (ensures fun b -> L.memP b bs /\ b.name == nm /\ credential b == cr) (decreases bs) =
+  match bs with | [] -> false_elim () | b::tl -> if b.name = nm then b else registered prov tl nm cr
+
 let rec resolve (#count:pos) (#s:U.provisioning count) (name:T.hostname) (bs:list (binding s))
   : Tot (option (P.index count & B.bytes)) (decreases bs) =
   match bs with | [] -> None | b::tl -> if name = b.name then Some (b.slot,b.leaf) else resolve name tl

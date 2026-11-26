@@ -32,7 +32,7 @@ type material = {
   server_application:W.word 256
 }
 
-let no_psk (p:P.primitives) (shared:W.word 256) (hello finished:bytes) : material =
+let no_psk (p:P.primitives) (shared:S.secret) (hello finished:bytes) : material =
   let early = extract p [false] (S.zeros 256) in
   let early_salt = derive p ESALT early [] in
   let handshake = extract p early_salt shared in

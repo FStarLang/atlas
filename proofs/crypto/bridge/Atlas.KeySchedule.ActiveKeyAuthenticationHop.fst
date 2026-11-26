@@ -37,7 +37,7 @@ private let local_loss (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.adversary)
   D.expect_map_as d (fun (w:N.world s) -> w.bad) (D.indicator Filter.accepts) (D.indicator bad);
   Filter.lost d bad (N.terminal a.nominate a.distinguish (g = N.App0Random))
 
-private let good_at (#s #t:Type0) (b:N.limits) (coins:N.law t)
+let good_at (#s #t:Type0) (b:N.limits) (coins:N.law t)
   (strategy:N.public_setup -> t -> N.adversary) (ideal:bool) (z:N.setup s) =
   let (|pub,k|) = z in D.bind coins (fun rho -> filtered b k (strategy pub rho) ideal)
 

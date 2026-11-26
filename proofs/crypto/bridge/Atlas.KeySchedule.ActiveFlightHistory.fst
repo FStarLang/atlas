@@ -99,6 +99,9 @@ let witness (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c
   H.valid c.identity c.scalar step /\ H.valid c.identity c.scalar earlier /\
   L.memP (J.Attempt a.transcript a.result ds) (J.quantum c f step) /\
   earlier.action == H.Flight BH.ServerFlightOk material output /\
+  Server.profile earlier.before /\
+  (match earlier.after.cs_model.model_handshake.hs_server_selection with
+   | Some sel -> sel.server_key_share_private == Some (CL.raw_slice material 32 64) | None -> False) /\
   earlier.before.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\
   earlier.after.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\
   earlier.after.cs_model.model_handshake.hs_server_hello == Some sh /\

@@ -35,10 +35,12 @@ private let rec frame (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point) (#r:
     | N.ProducedServerFinished _ | N.VerifiedClientFinished | N.VerifiedServerFinished _ | N.VerifiedOutsideProfile _ ->
       frame (N.record w i p (Some e)) i p rest)
 
-private let driven (#s:Type0) (k:N.kernel s) (st:state s) (i:N.sid) (c:N.cell s)
+let driven (#s:Type0) (k:N.kernel s) (st:state s) (i:N.sid) (c:N.cell s)
   (n:nat{n<=B.length c.pending /\ st.world.at i == Some c /\ c.live}) (cap:nat{cap<=st.world.output_left})
   (fuel:nat{fuel<=st.world.work_left}) (a:N.action) (q:N.quantum s c.side n cap)
   : out:state s{out.past == Ran i c (B.take n c.pending) cap fuel q::st.past /\
+      (let u = N.finish_drive st.world i c n cap fuel q in
+       out.world == {u with public_log=(a,N.Output q.emitted q.outcome)::u.public_log}) /\
       (Start.tracks k st.world st.past ==> Start.tracks k out.world out.past)} =
   let w = st.world in
   let sigs = match c.side,c.intended with
@@ -61,14 +63,19 @@ let enabled (#s:Type0) (b:N.limits) (w:N.world s) (a:N.action) : bool =
     | None -> false)
   | _ -> false
 
-private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
+let disclosure (#s:Type0) (k:N.kernel s) (a:N.action) : option N.point = match a with
+  | N.CorruptSigningKey name -> (match N.lookup name k.credentials with
+    | Some c -> Some c.verification_point | None -> None) | _ -> None
+
+let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
   (a:N.action{not (enabled b st.world a)})
   : Tot (e:N.law (state s){D.map (fun x -> x.world) e == N.step b k st.world a /\
-      D.supported e (fun x -> invariant k st ==> invariant k x)}) =
+      D.supported e (fun x -> invariant k st ==> invariant k x) /\
+      D.supported e (fun x -> L.length x.past == 1 + L.length st.past) /\
+      D.supported e (fun x -> x.past == Quiet (disclosure k a)::st.past)}) =
   let w = st.world in
   let d = N.step b k w a in
-  let leak = match a with | N.CorruptSigningKey name -> (match N.lookup name k.credentials with
-    | Some c -> Some c.verification_point | None -> None) | _ -> None in
+  let leak = disclosure k a in
   let unchanged (u:N.world s) = u.rng == w.rng /\ u.signatures == w.signatures /\ u.first_keys == w.first_keys /\
     u.eligible == w.eligible /\
     u.events == w.events /\ u.bad == w.bad /\
@@ -86,7 +93,9 @@ private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
   let rec lift (d:D.dist (N.world s){D.supported d unchanged /\ D.supported d (Chain.quiet_frame w) /\
       D.supported d (Start.frame k w)})
     : Tot (e:D.dist (state s){D.map (fun x -> x.world) e == d /\
-        D.supported e (fun x -> invariant k st ==> invariant k x)}) (decreases d) =
+        D.supported e (fun x -> invariant k st ==> invariant k x) /\
+        D.supported e (fun x -> L.length x.past == 1 + L.length st.past) /\
+        D.supported e (fun x -> x.past == Quiet leak::st.past)}) (decreases d) =
     match d with
     | D.Return u -> Cut.silent w u st.past leak; Chain.idle w u st.past leak;
       (if Start.tracks k w st.past then Start.quiet k w u st.past leak);
@@ -98,18 +107,26 @@ private let quiet (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
   D.expect_map e (fun x -> x.world) (fun _ -> 1.0R);
   e
 
-let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
-  : Tot (d:N.law (state s){D.map (fun x -> x.world) d == N.step b k st.world a /\
-      D.supported d (fun x -> invariant k st ==> invariant k x)}) =
-  let w = st.world in
-  if not (enabled b w a) then quiet b k st a else
-  match a with
-  | N.Drive i offered cap -> (match w.at i with
-    | Some c ->
+let drive_result (#s:Type0) (k:N.kernel s) (st:state s) (i:N.sid) (c:N.cell s)
+  (n:nat{n<=B.length c.pending /\ st.world.at i == Some c /\ c.live}) (cap:nat{cap<=st.world.output_left})
+  (fuel:nat{fuel<=st.world.work_left}) (a:N.action) (q:N.quantum s c.side n cap) : N.law (state s) =
+  D.Return (driven k st i c n cap fuel a q)
+
+private let drive_step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (i:N.sid)
+  (offered cap:nat) (c:N.cell s{st.world.at i == Some c /\ c.live /\ cap <= st.world.output_left /\ st.world.work_left > 0})
+  : Tot (d:N.law (state s){let a = N.Drive i offered cap in
+      D.map (fun x -> x.world) d == N.step b k st.world a /\
+      D.supported d (fun x -> invariant k st ==> invariant k x) /\
+      D.supported d (fun x -> L.length x.past == 1 + L.length st.past) /\
+      (let n = min offered (B.length c.pending) in let fuel = min b.per_drive st.world.work_left in
+       d == D.bind (k.drive c.side c.local st.world.rng (B.take n c.pending) cap fuel)
+         (drive_result k st i c n cap fuel a))}) =
+      let a = N.Drive i offered cap in
+      let w = st.world in
       let n = min offered (B.length c.pending) in
       let fuel = min b.per_drive w.work_left in
       let d = k.drive c.side c.local w.rng (B.take n c.pending) cap fuel in
-      let finish (q:N.quantum s c.side n cap) : N.law (state s) = D.Return (driven k st i c n cap fuel a q) in
+      let finish = drive_result k st i c n cap fuel a in
       let project (x:state s) : D.dist (N.world s) = D.Return x.world in
       let real = N.drive_answer w i c n cap fuel a in
       N.scheduled_drive b k w i c offered cap;
@@ -124,11 +141,33 @@ let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
       branches d;
       D.supported_mono d (branch d) (fun q -> D.supported (finish q) ok);
       D.supported_bind d finish ok;
+      let counted (x:state s) = L.length x.past == 1 + L.length st.past in
+      D.supported_all d (fun q -> D.supported (finish q) counted);
+      D.supported_bind d finish counted;
       bind d finish
+
+let step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (a:N.action)
+  : Tot (d:N.law (state s){D.map (fun x -> x.world) d == N.step b k st.world a /\
+      D.supported d (fun x -> invariant k st ==> invariant k x) /\
+      D.supported d (fun x -> L.length x.past == 1 + L.length st.past)}) =
+  let w = st.world in
+  if not (enabled b w a) then quiet b k st a else
+  match a with
+  | N.Drive i offered cap -> (match w.at i with
+    | Some c -> drive_step b k st i offered cap c
     | None -> false_elim ())
   | _ -> false_elim ()
 
-private let follow (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
+let driven_step (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s) (i:N.sid)
+  (offered cap:nat) (c:N.cell s{st.world.at i == Some c /\ c.live /\ cap <= st.world.output_left /\ st.world.work_left > 0})
+  : Lemma (let n = min offered (B.length c.pending) in let fuel = min b.per_drive st.world.work_left in
+    let a = N.Drive i offered cap in
+    step b k st a == D.bind (k.drive c.side c.local st.world.rng (B.take n c.pending) cap fuel)
+      (drive_result k st i c n cap fuel a)) =
+  let Some cell = st.world.at i in
+  assert (enabled b st.world (N.Drive i offered cap))
+
+let follow (#s:Type0) (b:N.limits) (k:N.kernel s) (st:state s)
   (next:state s -> N.law (state s)) (choice:option N.action) : N.law (state s) =
   match choice with | None -> D.Return st | Some act -> bind (step b k st act) next
 
@@ -136,6 +175,12 @@ let rec run (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat) (st
   : Tot (N.law (state s)) (decreases fuel) =
   if fuel = 0 then D.Return st else
   bind (a st.world.public_log) (follow b k st (run b k a (fuel-1)))
+
+let unfold_run (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (steps:pos) (st:state s)
+  : Lemma (run b k a steps st ==
+    D.bind (a st.world.public_log) (follow b k st (run b k a (steps-1)))) =
+  assert_norm (run b k a steps st == (if steps = 0 then D.Return st else
+    bind (a st.world.public_log) (follow b k st (run b k a (steps-1)))))
 
 let rec erase (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) (fuel:nat) (st:state s)
   : Lemma (D.map (fun x -> x.world) (run b k a fuel st) == N.interact b k a fuel st.world)
@@ -195,6 +240,31 @@ let experiment (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy)
   run b k a b.actions init
 
 let bad (#s:Type0) (st:state s) = Cut.alarm st.past
+
+let rec bounded (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy)
+  (limit fuel:nat) (st:state s{L.length st.past + fuel <= limit})
+  : Lemma (D.supported (run b k a fuel st) (fun x -> L.length x.past <= limit)) (decreases fuel) =
+  if fuel > 0 then (
+    let ok (x:state s) : prop = L.length x.past <= limit in
+    let next = run b k a (fuel-1) in
+    let cont = follow b k st next in
+    let one choice : Lemma (D.supported (cont choice) ok) =
+      match choice with | None -> () | Some act ->
+        let d = step b k st act in
+        let sub (u:state s) : Lemma (L.length u.past == 1 + L.length st.past ==> D.supported (next u) ok) =
+          if L.length u.past == 1 + L.length st.past then bounded b k a limit (fuel-1) u in
+        FStar.Classical.forall_intro sub;
+        D.supported_mono d (fun x -> L.length x.past == 1 + L.length st.past) (fun u -> D.supported (next u) ok);
+        D.supported_bind d next ok in
+    FStar.Classical.forall_intro one;
+    let choices = a st.world.public_log in
+    D.supported_all choices (fun choice -> D.supported (cont choice) ok);
+    D.supported_bind choices cont ok;
+    assert_norm (run b k a fuel st == (if fuel = 0 then D.Return st else bind choices cont)))
+
+let action_bound (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) : Lemma
+  (D.supported (experiment b k a) (fun x -> L.length x.past <= b.actions)) =
+  bounded b k a b.actions b.actions {past=[];world=N.initial b}
 
 let authentication (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.strategy) : Lemma
   (N.auth_probability b k a == D.probability (experiment b k a) bad) =

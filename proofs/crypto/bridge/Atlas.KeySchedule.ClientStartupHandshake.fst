@@ -224,15 +224,20 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
     plan.write plan.write_index in
   unique history actual sample steps;
   let prefix = Entry.observe x p256 config serialize fuel plan.write plan.write_index (Some? last) sample in
+  let observed = observe p x p256 config serialize fuel (Some? last) plan peer server_sent sample in
+  let suffix = Send.startup_tail sample steps in
+  assert (HT.sent B.empty steps == HT.sent B.empty suffix /\
+          HT.received B.empty steps == HT.received B.empty suffix);
   sent_sample x p256 config serialize fuel (Some? last) plan sample;
   (match prefix with
    | Send.Stopped _ stopped ->
      encoded_empty ();
-     assert (stopped == (match last with | None -> status | Some inner -> inner))
+     assert (stopped == (match last with | None -> status | Some inner -> inner));
+     assert (E.to_bytes observed.client_sent == HT.sent B.empty suffix /\
+             E.to_bytes observed.client_received == HT.received B.empty suffix)
    | Send.Sent sent remaining ->
      let startup = Some?.v sample in
      let inner = Some?.v last in
-     let suffix = Send.startup_tail sample steps in
      (match suffix with
       | send::drained::tail ->
         assert (Output.read_free [send;drained])
@@ -248,6 +253,8 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
         E.bytes_inverse (W.serialize_handshake (M.ServerHello hello));
         Receiving.replay config p x startup peer hello flight plan server_sent sent remaining
           send drained tail after (Send.startup_history history sample) final_history inner;
-        assert ((observe p x p256 config serialize fuel (Some? last) plan peer server_sent sample).client_status == inner)
+        assert (observed.client_status == inner);
+        assert (E.to_bytes observed.client_sent == HT.sent B.empty suffix /\
+                E.to_bytes observed.client_received == HT.received B.empty suffix)
       | _ -> false_elim ()));
   program_trace p x p256 config serialize fuel (Some? last) plan peer server_sent sample

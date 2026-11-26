@@ -240,6 +240,7 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
         (match first.HT.action with
          | HT.Flight status material _ ->
            assert (HT.step_draws first.action == [(hello.draw <: RT.event)]);
+           assert (hello.draw.value == Some material);
            if status = BH.ServerFlightOk then (
              Server.actual chain identity secret signer config f write index receive.after r.server_after
                (first::tail) (Receive.received receive) (r.server_fuel-2) (Some?.v r.server_last);
@@ -258,6 +259,8 @@ let actual (p:P.primitives{Primitives.agrees 16762 p}) (x:X.functions{X.realizes
              assert (flight_receipt identity secret r result)
                by (FStar.Tactics.norm [delta_only [`%flight_receipt]; iota; zeta]; FStar.Tactics.smt ());
              assert (result == observed control initial.startup refresh sample);
+             assert (r.server_draws == hello.draw::flight.draws);
+             assert (Handshake.draws result == L.append start.draws (hello.draw::flight.draws));
              assert (receipt control r initial refresh result)
                by (FStar.Tactics.norm [delta_only [`%receipt; `%startup_draws; `%Handshake.draws];
                  iota; zeta]; FStar.Tactics.smt ());

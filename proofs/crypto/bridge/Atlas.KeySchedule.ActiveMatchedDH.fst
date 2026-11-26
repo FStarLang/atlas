@@ -77,6 +77,10 @@ let verifies_from (client server:CS.connection_model) : GTot prop =
     HS.verify_finished (K.server_handshake_traffic_secret hs (C.sha256 hellos)) (C.sha256 transcript) fin
   | _,_,_,_ -> False
 
+let same_hellos (client server:CS.connection_model) =
+  client.model_handshake.hs_client_hello == server.model_handshake.hs_client_hello /\
+  client.model_handshake.hs_server_hello == server.model_handshake.hs_server_hello
+
 let accepted_tag (st:CS.connection_state) (shared:C.secret) (hello:B.bytes)
   : Lemma (requires (
       let m = st.cs_model in let h = m.model_handshake in
@@ -180,13 +184,12 @@ let before_first (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_stat
 // Point aliases may use different certificates. Use the client's own trusted
 // binding to identify its milestone, not the signing server's DER.
 let protected (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
-  (k:N.kernel CS.connection_state{Obs.faithful k /\ Cut.valid k st.past})
   (client server:N.sid) (r:Cut.cut CS.connection_state) (index:nat) (m:CS.connection_model)
   (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
   (trusted:N.credential{trusted.verification_point == c.verification_point})
   (cfg:CS.connection_config) (a:N.signing_attempt)
   (start:CS.handshake_start{CM.valid_start start /\ start.start_client_hybrid_private == None})
-  : Lemma (requires Cut.first client st.past == Some r /\
+  : Lemma (requires Cut.first client st.past == Some r /\ Obs.recorded r.after r.keys r.observed /\
       CJ.journal r.after == Some (r.after.cs_model,Some (index,m)) /\
       r.intended == Some trusted.verification_point /\ AC.binds_name m.model_config trusted.identity /\
       F.projects server c f (CS.initial cfg) st.past /\
@@ -199,10 +202,10 @@ let protected (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
       (exists obs sh ss pre step post earlier material output ds.
         r.observed == Some obs /\ r.keys == obs.N.app /\
         Mil.milestone h == N.VerifiedServerFinished obs /\ obs.N.leaf_point == trusted.verification_point /\
+        same_hellos m earlier.H.after.cs_model /\
         Flight.witness c f ss start sh a pre step post earlier material output ds /\
         F.aligned server c f r.prior (L.rev ss) /\ same_bases m earlier.H.after.cs_model /\
         verifies_from m earlier.H.after.cs_model))) =
-  Obs.first k st.past client r;
   before_first st client server r index m c f cfg a start;
   let past = ID.indefinite_description_ghost CS.connection_state (fun past ->
     R.connection_state_consistent past /\ past.cs_model == m) in
@@ -220,6 +223,7 @@ let protected (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
     let _,sk,shared = accepted_snapshot past (CM.client_hello_of_start start) sh peer in
     Hellos.reachable past;
     let suite = Some?.v (Sem.serverHello_cipher_suite sh) in
+    assert_norm (Atlas.KeySchedule.ActiveLedger.legitimate []);
     let l,fin = Origin.accepted_flight past (Some?.v h.hs_start) (CM.client_hello_of_start start)
       sh sk shared peer suite trusted [] in
     Mil.agrees past l fin trusted;
@@ -227,6 +231,7 @@ let protected (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
     introduce exists v msg xs p s q e mat out d.
       r.observed == Some v /\ r.keys == v.N.app /\
       Mil.milestone h == N.VerifiedServerFinished v /\ v.N.leaf_point == trusted.verification_point /\
+      same_hellos m e.H.after.cs_model /\
       Flight.witness c f xs start msg a p s q e mat out d /\
       F.aligned server c f r.prior (L.rev xs) /\ same_bases m e.H.after.cs_model /\ verifies_from m e.H.after.cs_model
     with obs sh ss pre step post earlier material output ds and ())

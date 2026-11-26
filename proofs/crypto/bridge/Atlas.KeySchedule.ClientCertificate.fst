@@ -88,7 +88,7 @@ private let installed_projection (before:CS.connection_state) (identity:X.peer_i
         advance (Receive.project before) true)
   = ()
 
-private let zero_write (written requested:SZ.t)
+let zero_write (written requested:SZ.t)
   : Lemma
       (requires requested == 0sz /\ SZ.v written <= SZ.v requested)
       (ensures written == 0sz)

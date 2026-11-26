@@ -38,13 +38,23 @@ let cv_transcript (t:B.bytes) (cv:CV.certificateVerify) : GTot B.bytes =
 let origin (m:connection_model) : prop =
   let h = m.model_handshake in
   match m.model_control with
+  | ControlNew | ControlHandshaking HsStarted | ControlHandshaking HsClientHelloSent
+  | ControlHandshaking HsServerHelloReceived | ControlHandshaking HsEncryptedExtensionsReceived ->
+    h.hs_validated_peer == None /\ not h.hs_certificate_verify_verified
   | ControlHandshaking HsServerFinishedReceived -> False
+  | ControlHandshaking HsCertificateReceived ->
+    h.hs_validated_peer == None /\ not h.hs_certificate_verify_verified /\
+    (match h.hs_certificate with
+     | Some cert -> (match Sem.certificate_entries cert with
+       | leaf::_ -> h.hs_buffers.hb_certificate_leaf_der == Some leaf | [] -> False)
+     | None -> False)
   | ControlHandshaking HsCertificateValidated ->
-    exists p. h.hs_validated_peer == Some p /\ validated m.model_config p
+    not h.hs_certificate_verify_verified /\ (exists p. h.hs_validated_peer == Some p /\ validated m.model_config p)
   | ControlHandshaking HsCertificateVerifyReceived ->
-    exists p t cv. h.hs_validated_peer == Some p /\ validated m.model_config p /\
+    not h.hs_certificate_verify_verified /\
+    (exists p t cv. h.hs_validated_peer == Some p /\ validated m.model_config p /\
       h.hs_certificate_verify == Some cv /\ h.hs_transcript == cv_transcript t cv /\
-      h.hs_buffers.hb_certificate_verify_input == Some (A.input_spec t <: B.bytes)
+      h.hs_buffers.hb_certificate_verify_input == Some (A.input_spec t <: B.bytes))
   | ControlHandshaking HsCertificateVerifyVerified ->
     exists p t cv. h.hs_validated_peer == Some p /\ validated m.model_config p /\
       h.hs_certificate_verify == Some cv /\ h.hs_transcript == cv_transcript t cv /\ signature p t cv
@@ -87,9 +97,10 @@ private let handshake (m after:connection_model) (d:direction) (msg:M.handshake_
   | CL.Sent,M.CertificateVerify _,ControlHandshaking HsServerEncryptedFlightSent
   | CL.Sent,M.Finished _,ControlHandshaking HsServerEncryptedFlightSent
   | CL.Received,M.EncryptedExtensions _,ControlHandshaking HsServerHelloReceived
-  | CL.Received,M.Certificate _,ControlHandshaking HsEncryptedExtensionsReceived
   | CL.Sent,M.Finished _,ControlHandshaking HsServerFinishedVerified
   | CL.Received,M.HelloRetryRequest,ControlHandshaking HsClientHelloSent -> ()
+  | CL.Received,M.Certificate cert,ControlHandshaking HsEncryptedExtensionsReceived ->
+    (match Sem.certificate_entries cert with | [] -> false_elim () | _::_ -> ())
   | _ -> false_elim ()
 private let local (m after:connection_model) (e:local_event)
   : Lemma (requires origin m /\ legal_local_event m e /\ step_local_event m e == Some after)

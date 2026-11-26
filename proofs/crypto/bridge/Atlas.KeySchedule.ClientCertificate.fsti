@@ -60,6 +60,10 @@ let advance (before:Receive.state) (accepted:bool) : Receive.state =
       Input.peer_validated=true}}
   else before
 
+val zero_write (written requested:FStar.SizeT.t)
+  : Lemma (requires requested == 0sz /\ FStar.SizeT.v written <= FStar.SizeT.v requested)
+    (ensures written == 0sz)
+
 val selected (count_limit item_limit:nat) (hostname anchors:B.bytes)
   (time:nat) (capacity:nat{capacity <= Bounds.max_public_key_len})
   (verify:verifier{realizes count_limit item_limit hostname anchors time capacity verify})

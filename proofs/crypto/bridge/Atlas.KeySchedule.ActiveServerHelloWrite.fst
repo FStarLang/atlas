@@ -36,8 +36,7 @@ let selection (st:CS.connection_state) (payload:B.bytes_of_len 128) : GTot (opti
       server_hybrid_share=CS.server_hybrid_absent; server_selected_credential=cfg.CS.server_credential_identity}
   | _ -> None
 
-let produce (before:CS.connection_state) (payload:B.bytes_of_len 128)
-  : GTot (option (CS.connection_state & B.bytes)) =
+let derive (before:CS.connection_state) (payload:B.bytes_of_len 128) : GTot (option CS.connection_state) =
   match selection before payload with
   | None -> None
   | Some sel ->
@@ -48,8 +47,14 @@ let produce (before:CS.connection_state) (payload:B.bytes_of_len 128)
     | None -> None
     | Some peer -> match C.kex_shared group seed peer with
       | None -> None
-      | Some shared ->
-        let derived = CM.derived_shared_secret_state (CM.selected_server_parameters_state before sel) shared in
+      | Some shared -> Some (CM.derived_shared_secret_state (CM.selected_server_parameters_state before sel) shared)
+
+let produce (before:CS.connection_state) (payload:B.bytes_of_len 128)
+  : GTot (option (CS.connection_state & B.bytes)) =
+  match derive before payload with
+  | None -> None
+  | Some derived ->
+        let seed = CL.raw_slice payload 32 64 in
         let sh = Send.mk_server_hello_witness (CM.stored_client_hello_named_group derived)
           (CL.raw_slice payload 0 32) (C.kex_public_from_private (CM.stored_client_hello_kex_group derived) seed)
           (CM.stored_client_hello_session_id derived) (CM.server_selected_suite derived) in
@@ -92,8 +97,8 @@ let quantum (before:CS.connection_state) (payload:B.bytes_of_len 128) (fuel:pos)
 let native (identity secret:B.bytes) (s:H.step{H.valid identity secret s}) (payload:B.bytes_of_len 128)
   (status:BH.server_flight_result) (out:BH.flight_output) (fuel:pos) (available cap:nat)
   : Lemma (requires s.action == H.Flight status payload out /\
-      not (CR.client_hello_offers_hybrid s.before.cs_model.model_handshake.hs_client_hello) /\
-      (BH.classical_flight_ready s.before payload \/ status == BH.ServerFlightOk \/ status == BH.ServerFlightTransportFailed) /\
+      not (BH.uses_hybrid_flight s.before) /\
+      (BH.classical_send_possible s.before payload \/ status == BH.ServerFlightOk \/ status == BH.ServerFlightTransportFailed) /\
       SZ.v out.written == min cap (SZ.v out.requested))
     (ensures (match quantum s.before payload fuel available cap with
       | Some (pc,q) -> K.advance (K.Tick fuel) s == Some pc /\ q.local' == s.after /\
@@ -114,11 +119,58 @@ let native (identity secret:B.bytes) (s:H.step{H.valid identity secret s}) (payl
 let rejected_share (identity secret:B.bytes) (s:H.step{H.valid identity secret s}) (payload:B.bytes_of_len 128)
   (status:BH.server_flight_result) (out:BH.flight_output) (fuel:pos)
   : Lemma (requires s.action == H.Flight status payload out /\ produce s.before payload == None /\
-      not (CR.client_hello_offers_hybrid s.before.cs_model.model_handshake.hs_client_hello))
+      not (BH.uses_hybrid_flight s.before))
     (ensures status <> BH.ServerFlightOk /\ status <> BH.ServerFlightTransportFailed /\
       SZ.v out.requested == 0 /\ SZ.v out.written == 0 /\ K.advance (K.Tick fuel) s == Some (K.Stop W.HandshakeStepFailed)) =
   reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced;
   if status = BH.ServerFlightOk || status = BH.ServerFlightTransportFailed then exact s.before s.after payload
+
+let derivable (before:CS.connection_state{Q.server_parameters_ready before}) (payload:B.bytes_of_len 128) :
+  Lemma (Some? (produce before payload) <==>
+    TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable before (CL.raw_slice payload 32 64)) =
+  let Some ch = before.cs_model.model_handshake.hs_client_hello in
+  let group = CM.client_hello_kex_group_for ch in
+  match CS.client_hello_kex ch group with
+  | None -> ()
+  | Some peer -> (match C.kex_shared group (CL.raw_slice payload 32 64) peer with | None | Some _ -> ())
+
+let rejected (st:CS.connection_state) (payload:B.bytes_of_len 128) (available cap:nat)
+  : GTot (option (K.cursor & N.quantum CS.connection_state N.Server available cap)) =
+  match selection st payload with
+  | None -> None
+  | Some sel ->
+    let selected = CM.selected_server_parameters_state st sel in
+    Some (K.Stop W.HandshakeStepFailed,{N.local'=CM.local_fail_state selected CM.tls_unexpected_message_error;
+      consumed=0; emitted=B.empty;outcome=N.Failure;draws=[(128,true)];attempts=[];milestones=[]})
+
+let rejected_native (identity secret:B.bytes) (s:H.step{H.valid identity secret s})
+  (payload:B.bytes_of_len 128) (status:BH.server_flight_result) (out:BH.flight_output) (fuel:pos) (available cap:nat)
+  : Lemma (requires s.action == H.Flight status payload out /\ produce s.before payload == None /\
+      ~(BH.uses_hybrid_flight s.before))
+    (ensures (match rejected s.before payload available cap with
+      | Some (pc,q) -> status == BH.ServerFlightDeriveFailed /\ q.local' == s.after /\
+        K.advance (K.Tick fuel) s == Some pc /\ q.emitted == CPI.output_prefix out.network out.written
+      | None -> False)) =
+  let st = s.before in
+  rejected_share identity secret s payload status out fuel;
+  derivable st payload;
+  reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced;
+  let Some sel = selection st payload in let selected = CM.selected_server_parameters_state st sel in
+  (match status with
+   | BH.ServerFlightDeriveFailed ->
+     eliminate exists t. BH.selection_from_payload_correct st t payload /\
+       ~(TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable t (CL.raw_slice payload 32 64)) /\
+       s.after == CM.local_fail_state t CM.tls_unexpected_message_error
+     with (assert (t == selected))
+   | BH.ServerFlightSendNotReady ->
+     eliminate exists t r. BH.selection_from_payload_correct st t payload /\ r.ST.status == ST.StepOk /\
+       BH.derive_shared_secret_from_payload_correct t s.after r payload /\ ~(Q.server_hello_send_ready s.after)
+     with (
+       assert (t == selected);
+       assert (TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable t (CL.raw_slice payload 32 64));
+       false_elim ())
+   | _ -> false_elim ());
+  Seq.lemma_eq_intro (CPI.output_prefix out.network out.written) B.empty
 
 private let rec offered (xs:list T.signature_scheme) (scheme:T.signature_scheme)
   : Tot (b:bool{b <==> CS.signature_scheme_offered xs scheme}) (decreases xs) =
@@ -145,19 +197,71 @@ let stopped (reason:H.refresh_stop) : K.cursor =
   K.Stop (match reason with | H.RefreshRandomFailed -> W.HandshakeRandomFailed
     | H.RefreshSelectionNotReady -> W.HandshakeSelectionNotReady | H.RefreshSentinelCollision -> W.HandshakeSentinelCollision)
 
+let send_room (st:CS.connection_state) =
+  None? st.cs_model.model_handshake.hs_server_hello &&
+  B.length st.cs_model.model_handshake.hs_transcript + 155 <= TLS13.Impl.ConnectionState.Bounds.max_transcript_len
+
+let flight (before:CS.connection_state) (material:B.bytes_of_len 128) (fuel:pos) (available cap:nat)
+  : GTot (option (K.cursor & N.quantum CS.connection_state N.Server available cap)) =
+  if BH.uses_hybrid_flight before then
+    None
+  else match derive before material with
+  | None -> rejected before material available cap
+  | Some after -> if send_room before then quantum before material fuel available cap else
+    Some (K.Stop W.HandshakeStepFailed,{N.local'=after; consumed=0; emitted=B.empty; outcome=N.Failure;
+      draws=[(128,true)]; attempts=[]; milestones=[]})
+
+let flight_native (identity secret:B.bytes) (s:H.step{H.valid identity secret s})
+  (material:B.bytes_of_len 128) (status:BH.server_flight_result) (out:BH.flight_output)
+  (fuel:pos) (available cap:nat)
+  : Lemma (requires s.action == H.Flight status material out /\
+      ~(BH.uses_hybrid_flight s.before) /\
+      SZ.v out.written == min cap (SZ.v out.requested))
+    (ensures (match flight s.before material fuel available cap with | Some (pc,q) ->
+      q.local' == s.after /\ K.advance (K.Tick fuel) s == Some pc /\ q.draws == [(128,true)] /\
+      q.consumed == 0 /\ q.emitted == CPI.output_prefix out.network out.written /\
+      q.outcome == K.public_status pc /\ q.milestones == [] /\ q.attempts == []
+    | None -> False)) =
+  let st = s.before in derivable st material;
+  reveal_opaque (`%BH.server_hello_produced) BH.server_hello_produced;
+  match derive st material with
+  | None -> rejected_native identity secret s material status out fuel available cap
+  | Some after ->
+    if send_room st then (
+      assert (BH.classical_send_possible st material);
+      native identity secret s material status out fuel available cap)
+    else (
+      (match status with
+       | BH.ServerFlightDeriveFailed ->
+         eliminate exists t. BH.selection_from_payload_correct st t material /\
+           ~(TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable t (CL.raw_slice material 32 64)) /\
+           s.after == CM.local_fail_state t CM.tls_unexpected_message_error
+         with (let Some sel = selection st material in assert (t == CM.selected_server_parameters_state st sel);
+           assert (TLS13.Impl.ConnectionState.LocalHandshake.server_dh_derivable t (CL.raw_slice material 32 64));
+           false_elim ())
+       | BH.ServerFlightSendNotReady -> ()
+       | _ -> false_elim ());
+      eliminate exists selected r. BH.selection_from_payload_correct st selected material /\ r.ST.status == ST.StepOk /\
+        BH.derive_shared_secret_from_payload_correct selected s.after r material /\ ~(Q.server_hello_send_ready s.after)
+      with (let Some sel = selection st material in assert (selected == CM.selected_server_parameters_state st sel);
+        let g = CM.client_hello_kex_group_for sel.server_selected_client_hello in
+        let Some pk = CS.client_hello_kex sel.server_selected_client_hello g in
+        let Some shared = C.kex_shared g (CL.raw_slice material 32 64) pk in
+        assert (s.after == CM.derived_shared_secret_state selected shared));
+      Seq.lemma_eq_intro (CPI.output_prefix out.network out.written) B.empty)
+
 let refresh (before:CS.connection_state) (draw:option (B.bytes_of_len 128)) (fuel:pos) (available cap:nat)
   : GTot (option (K.cursor & N.quantum CS.connection_state N.Server available cap)) =
   match Refresh.decide (ready before) draw with
   | Some reason -> Some (stopped reason,{N.local'=before; consumed=0; emitted=B.empty; outcome=N.Failure;
       draws=[(128,Some? draw)]; attempts=[]; milestones=[]})
-  | None -> quantum before (Some?.v draw) fuel available cap
+  | None -> flight before (Some?.v draw) fuel available cap
 
 let refresh_native (identity secret:B.bytes) (s:H.step{H.valid identity secret s}) (fuel:pos) (available cap:nat)
   : Lemma (requires (match s.action with
        | H.StoppedRefresh _ _ -> True
        | H.Flight status material out ->
-         not (CR.client_hello_offers_hybrid s.before.cs_model.model_handshake.hs_client_hello) /\
-         (BH.classical_flight_ready s.before material \/ status == BH.ServerFlightOk \/ status == BH.ServerFlightTransportFailed) /\
+         not (BH.uses_hybrid_flight s.before) /\
          SZ.v out.written == min cap (SZ.v out.requested)
        | _ -> False))
     (ensures (match H.step_draws s.action with
@@ -172,5 +276,16 @@ let refresh_native (identity secret:B.bytes) (s:H.step{H.valid identity secret s
   let _ = Refresh.actual identity secret s (ready s.before) in
   match s.action with
   | H.StoppedRefresh reason e -> (match reason with | H.RefreshRandomFailed | H.RefreshSelectionNotReady | H.RefreshSentinelCollision -> ())
-  | H.Flight status material out -> native identity secret s material status out fuel available cap
+  | H.Flight status material out -> flight_native identity secret s material status out fuel available cap
   | _ -> false_elim ()
+
+let classical_total (st:CS.connection_state{~(BH.uses_hybrid_flight st)})
+  (draw:option (B.bytes_of_len 128)) (fuel:pos) (available cap:nat)
+  : Lemma (Some? (refresh st draw fuel available cap)) =
+  match Refresh.decide (ready st) draw with
+  | Some _ -> ()
+  | None ->
+    let Some material = draw in
+    assert (Q.server_parameters_ready st);
+    let Some _ = selection st material in
+    match derive st material with | None | Some _ -> ()

@@ -93,7 +93,7 @@ let unpack (o:S.outcome{not TLS13.KEX.client_offers_hybrid}) : v:(draw & draw & 
   match o.draws with
   | [r;x;p] -> r.value,x.value,p.value
 
-private let rec representative (h:N.rng_history) : Tot (t:RT.trace{RT.public_history t == h}) (decreases h) =
+let rec representative (h:N.rng_history) : Tot (t:RT.trace{RT.public_history t == h}) (decreases h) =
   match h with
   | [] -> []
   | (width,ok)::tl -> {RT.width=width;value=if ok then Some (B.zeros width) else None}::representative tl

@@ -49,29 +49,32 @@ let structural (st:CS.connection_state) : metadata =
    traffic_present=Some? hs.hs_keys.ks_server_handshake_traffic;
    master_present=Some? hs.hs_keys.ks_master_secret}
 
-let ready (finished:Finished.builder) (state:metadata) (sequence:nat)
-  (transcript:TLS.Types.bytes) (traffic:TLS.Secrets.secret) (msg:M.handshake_msg) (consumed:nat) : bool =
+let structurally_ready (state:metadata) (sequence length:nat) (msg:M.handshake_msg) (consumed:nat) : bool =
   state.client && sequence < 18446744073709551615 &&
   (match msg with
    | M.EncryptedExtensions _ ->
      state.control = CS.ControlHandshaking CS.HsServerHelloReceived &&
      not state.extensions_seen && state.traffic_present &&
-     L.length transcript + consumed <= Bounds.max_transcript_len
+     length + consumed <= Bounds.max_transcript_len
    | M.Certificate cert ->
      state.control = CS.ControlHandshaking CS.HsEncryptedExtensionsReceived &&
      not state.certificate_seen && not state.leaf_present &&
      not (L.isEmpty (Sem.certificate_entries cert)) &&
-     L.length transcript + consumed <= Bounds.max_transcript_len
+     length + consumed <= Bounds.max_transcript_len
    | M.CertificateVerify _ ->
      state.control = CS.ControlHandshaking CS.HsCertificateValidated &&
      not state.certificate_verify_seen && not state.verify_input_present && state.peer_validated &&
-     L.length transcript + consumed <= Bounds.max_transcript_len
-   | M.Finished fin ->
+     length + consumed <= Bounds.max_transcript_len
+   | M.Finished _ ->
      state.control = CS.ControlHandshaking CS.HsCertificateVerifyVerified &&
      not state.finished_seen && state.traffic_present && state.master_present &&
-     L.length transcript + 36 <= Bounds.max_transcript_len &&
-     Finished.check finished transcript traffic (Finished.wire fin)
+     length + 36 <= Bounds.max_transcript_len
    | _ -> false)
+
+let ready (finished:Finished.builder) (state:metadata) (sequence:nat)
+  (transcript:TLS.Types.bytes) (traffic:TLS.Secrets.secret) (msg:M.handshake_msg) (consumed:nat) : bool =
+  structurally_ready state sequence (L.length transcript) msg consumed &&
+  (match msg with | M.Finished fin -> Finished.check finished transcript traffic (Finished.wire fin) | _ -> true)
 
 val guard (limit:nat) (finished:Finished.builder{Finished.realizes limit finished})
   (st:CS.connection_state) (traffic:C.secret) (msg:M.handshake_msg) (consumed:nat)

@@ -56,20 +56,30 @@ let rec prior_values (#n:TLS.Types.name) (es:list (Log.entry n)) (w:nat)
     D.expect_add d a b;
     point w e.value; prior_values tl w
 
-let cost (h:A.app_handle) (s:F.state) =
+let cost (h:A.output0) (s:F.state) =
   of_int (L.length (s (H.name_of h)).log.entries) *. Word.point_mass 256
+
+let membership_bound (#n:TLS.Types.name) (es:list (Log.entry n)) (w:nat) :
+  Lemma (D.probability (Sec.uniform w) (fun v -> Some? (Log.find_collision v false es)) <=.
+    of_int (L.length es) *. Word.point_mass w) =
+  let rec same (v:Sec.secret) (entries:list (Log.entry n)) :
+    Lemma (ensures hits entries v == Some? (Log.find_collision v false entries)) (decreases entries) =
+    match entries with | [] -> () | e::tl -> if e.value <> v then same v tl in
+  FStar.Classical.forall_intro (fun v -> same v es);
+  prior_values es w;
+  D.expect_ext (Sec.uniform w) (D.indicator (hits es)) (D.indicator (fun v -> Some? (Log.find_collision v false es)))
 
 let observe (test:F.state -> Tot real) (v:E.result (unit & F.state)) =
   match v with | E.Normal (_,next) -> test next | E.Win -> 0.0R
 
-let installed (h:A.app_handle) (s:F.state) (test:F.state -> Tot real) (key:Sec.secret) =
+let installed (h:A.output0) (s:F.state) (test:F.state -> Tot real) (key:Sec.secret) =
   test (A.install h s key)
 
-let outcome (h:A.app_handle) (s:F.state) (k:Sec.secret) : D.dist (E.result (unit & F.state)) =
+let outcome (h:A.output0) (s:F.state) (k:Sec.secret) : D.dist (E.result (unit & F.state)) =
   match Log.collision_action Log.F 0 true k (s (H.name_of h)).log.entries with
   | Log.Allow -> D.Return (E.Normal ((),A.install h s k)) | Log.Abort -> D.Abort | Log.Win -> D.Return E.Win
 
-private let law (h:A.app_handle) (s:F.state{Log.query h (s (H.name_of h)).log == None})
+let law (h:A.output0) (s:F.state{Log.query h (s (H.name_of h)).log == None})
   : Lemma (F.step (F.Fresh h) s == D.bind (Sec.uniform 256) (outcome h s)) =
   A.fresh h s;
   D.bind_ext (Sec.uniform 256) (fun k ->
@@ -79,7 +89,7 @@ private let law (h:A.app_handle) (s:F.state{Log.query h (s (H.name_of h)).log ==
 
 // Compare the functionality's actual Fresh call against unconditional uniform
 // installation, for an arbitrary bounded observation of the resulting state.
-let fresh (h:A.app_handle) (s:F.state) (test:F.state -> Tot real)
+let fresh (h:A.output0) (s:F.state) (test:F.state -> Tot real)
   : Lemma (requires Log.query h (s (H.name_of h)).log == None /\
       (forall st. 0.0R <=. test st /\ test st <=. 1.0R))
     (ensures (let actual = D.expect (F.step (F.Fresh h) s) (observe test) in

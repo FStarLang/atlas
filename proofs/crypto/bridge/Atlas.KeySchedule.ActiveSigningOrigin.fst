@@ -162,6 +162,7 @@ let matched (start:CS.handshake_start{start.start_client_hybrid_private == None}
       earlier.action == H.Flight BH.ServerFlightOk material output)
     (ensures earlier.before.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start) /\
       Server.profile earlier.before /\ Server.derived earlier.before earlier.after material /\
+      sel.server_key_share_private == Some (CL.raw_slice material 32 64) /\
       st.cs_model.model_handshake.hs_server_hello == Some sh /\
       CS.server_hello_kex sh == Some (| C.KexX25519, C.x25519_public_from_private (CL.raw_slice material 32 64) |)) =
   Offer.reachable st;

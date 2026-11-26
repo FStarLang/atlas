@@ -8,7 +8,7 @@ let win (d:D.dist bool) = D.probability d accepts
 let drop (#s:Type0) (bad:s -> bool) (f:s -> D.dist bool) (x:s) =
   if bad x then D.Return false else f x
 
-private let bind_score (#s:Type0) (d:D.dist s) (f:s -> D.dist bool) (score:s -> real)
+let bind_score (#s:Type0) (d:D.dist s) (f:s -> D.dist bool) (score:s -> real)
   : Lemma (requires forall x. score x == win (f x))
     (ensures win (D.bind d f) == D.expect d score) =
   D.expect_bind d f (D.indicator accepts);

@@ -9,11 +9,13 @@ module R = TLS13.Spec.StateMachine.Reachability
 module Lem = TLS13.ConnectionState.Lemmas
 module ID = FStar.IndefiniteDescription
 module RTC = FStar.ReflexiveTransitiveClosure
+module W = TLS13.Wire.Spec
 
 let shape (m:connection_model) : prop =
   let h = m.model_handshake in
   m.model_config.config_role == ServerEndpoint ==>
-  ((match h.hs_client_hello with | None -> True | Some ch -> CP.parseback (M.ClientHello ch)) /\
+  ((match h.hs_client_hello with | None -> True | Some ch -> CP.parseback (M.ClientHello ch) /\
+      B.length (W.serialize_handshake (M.ClientHello ch)) <= 16640) /\
    (match h.hs_server_selection with | None -> True | Some sel ->
      h.hs_client_hello == Some sel.server_selected_client_hello /\ server_selection_key_share_consistent sel) /\
    (match m.model_control with
@@ -40,7 +42,14 @@ private let delta (st next:connection_state) (d:connection_delta)
     | ConnNetworkEvent msg ->
       (match msg.message_direction,msg.message_value,m.model_control with
        | CL.Received,M.TlsHandshake (M.ClientHello ch),ControlHandshaking HsAwaitingClientHello ->
-         CP.received_client d.delta_raw_received ch
+         let raw = d.delta_raw_received in
+         CP.received_client raw ch;
+         eliminate exists (fragment:B.bytes).
+           W.parse_record_wire raw == Some (TLS13.Types.Handshake,fragment,B.length raw) /\
+           W.parse_tls_message TLS13.Types.Handshake fragment == Some (M.TlsHandshake (M.ClientHello ch))
+         with (W.lemma_parse_record_wire_fragment_bound raw;
+           W.lemma_parse_tls_message_round_trip TLS13.Types.Handshake fragment;
+           FStar.Seq.lemma_eq_elim fragment (W.serialize_handshake (M.ClientHello ch)))
        | CL.Sent,M.TlsHandshake (M.ClientHello _),ControlHandshaking HsStarted -> false_elim ()
        | _,_,_ ->
          assert (next.cs_model.model_handshake.hs_client_hello == m.model_handshake.hs_client_hello);
@@ -58,7 +67,6 @@ let reachable (st:connection_state) : Lemma (requires R.connection_state_consist
 module Corr = TLS13.Spec.StateMachine.Correspondence
 module Id = TLS13.Spec.StateMachine.KeyIdentifiers
 module Tr = Atlas.KeySchedule.Transcript
-module W = TLS13.Wire.Spec
 module Link = TLS13.ConnectionState.ServerHelloSelectionLink
 
 // Parse both messages from the actual signing checkpoint before specializing

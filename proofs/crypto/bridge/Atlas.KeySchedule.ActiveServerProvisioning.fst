@@ -65,7 +65,13 @@ let rec derive (k:N.kernel CS.connection_state{initializes k}) (ts:list F.tick)
       let one (i:N.sid) : Lemma (stable i ts) = if i <> j then assert (stable i prior) in
       FStar.Classical.forall_intro one
 
-private let rec prefix (i:N.sid) (ts:list F.tick{F.native ts}) (r:C.cut CS.connection_state)
+let resumed (k:N.kernel CS.connection_state{initializes k}) (ts:list F.tick) (i:N.sid)
+  (pt:option N.point) (st:CS.connection_state) :
+  Lemma (requires Start.firsts k ts /\ Chain.chain ts /\ steps ts /\ Chain.last i ts == Some (N.Server,pt,st,true))
+    (ensures Some? pt /\ F.provisioned st (Some?.v pt)) =
+  derive k ts; assert (stable i ts); match pt with | Some _ -> () | None -> false_elim ()
+
+let rec prefix (i:N.sid) (ts:list F.tick{F.native ts}) (r:C.cut CS.connection_state)
   : Lemma (requires C.first i ts == Some r) (ensures F.native r.prior) (decreases ts) =
   match ts with
   | [] -> false_elim ()

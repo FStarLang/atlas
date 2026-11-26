@@ -14,7 +14,7 @@ module V = Atlas.KeySchedule.ClientSignature
 // The credential interpreter adds a transcript even when the returned
 // signature is None. Its seen-list is most recent first; the global ledger
 // to which the scheduler appends a batch of attempts is oldest first.
-private let rec append (n:nat) (p:N.point) (xs ys:list Cut.stamped) (acc:A.calls n)
+let rec append (n:nat) (p:N.point) (xs ys:list Cut.stamped) (acc:A.calls n)
   : Lemma (requires R.fits n (L.append xs ys))
     (ensures R.fits n xs /\ R.fits n ys /\
       R.seen n p (L.append xs ys) acc == R.seen n p ys (R.seen n p xs acc)) (decreases xs) =

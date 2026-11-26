@@ -65,6 +65,17 @@ val received_append (prefix pending:B.bytes) (chunks:list B.bytes)
       B.append prefix (BS.received_after pending chunks))
       (decreases chunks)
 
+val generate (fuel:nat) (more:classifier{realizes more}) (read:reader) (index:nat)
+  (received pending:TLS.Types.bytes)
+  : Lemma (let r = run fuel more read index received pending in
+      let cs = L.map E.to_bytes r.chunks in
+      policy read index received pending cs /\
+      BS.reads_authorized W.record_prefix_incomplete (E.to_bytes pending) cs /\
+      BS.received_after (E.to_bytes received) cs == E.to_bytes r.received /\
+      BS.received_after (E.to_bytes pending) cs == E.to_bytes r.pending /\
+      L.length cs + r.fuel_left == fuel)
+      (decreases fuel)
+
 val bounded (fuel:nat) (more:classifier) (read:reader) (index:nat)
   (received pending:TLS.Types.bytes)
   : Lemma

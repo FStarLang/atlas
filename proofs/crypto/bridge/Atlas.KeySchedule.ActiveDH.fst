@@ -12,6 +12,8 @@ module K = TLS.Store
 module Backend = TLS.Components
 module O = SSProve.Oracle
 module Run = SSProve.Stopped
+module Wire = Atlas.KeySchedule.X25519Wire
+module Guard = Atlas.KeySchedule.X25519CurveGuard
 
 // Local REAL adapter only. It can access this endpoint's sampled secret;
 // an SODH adversary with only a Generate handle cannot implement this guard.
@@ -53,3 +55,30 @@ let combine (p:P.primitives) (policy:Backend.policy) (f:X.functions{X.realizes f
     assert (guarded f sk peer == Some (Core.combine (DH.completion f) x y));
     Run.run_invoke (Backend.Set TLS.Types.DH None (H.dh_handle x y) (Some? (s.exponents y))
       {K.algorithm=None; K.value=E.encode v}) (Backend.step p policy) s
+
+// Candidate reduction command. Neither the exponent nor a point witness is
+// an input. Its correspondence below does not yet cover the twist.
+let public_command (f:X.functions) (own:C.x25519_public) (wire:B.bytes) : option Core.request =
+  if B.length wire <> 32 then None
+  else if Guard.public_check f wire then Some (Core.Combine (DH.encode own) (DH.encode (Wire.canonical wire)))
+  else None
+
+let public_combine (p:P.primitives) (policy:Backend.policy) (f:X.functions{X.realizes f})
+  (sk:C.x25519_private) (wire:B.bytes) (s:Backend.state)
+  : Lemma (requires s.exponents (DH.encode (f.public sk)) == Some (DH.encode sk) /\
+      (if B.length wire = 32 then Guard.classified wire else True))
+    (ensures (let x = DH.encode (f.public sk) in
+      match public_command f (f.public sk) wire,C.x25519_shared sk wire with
+      | None,None -> True
+      | Some (Core.Combine l r),Some secret -> B.length wire == 32 /\
+        l == x /\ r == DH.encode (Wire.canonical wire) /\
+        Run.run (Core.combine (DH.completion f) l r) (Backend.step p policy) s ==
+          Backend.step p policy (Backend.Set TLS.Types.DH None (H.dh_handle l r)
+            (Some? (s.exponents r)) {K.algorithm=None; K.value=E.encode secret}) s
+      | _,_ -> False)) =
+  if B.length wire = 32 then (
+    Guard.check f sk wire;
+    Wire.shared sk wire;
+    combine p policy f sk (Wire.canonical wire) s;
+    match f.shared sk (Wire.canonical wire) with | Some _ | None -> ())
+  else Guard.wrong_width sk wire

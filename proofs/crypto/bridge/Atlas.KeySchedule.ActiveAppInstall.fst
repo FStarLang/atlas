@@ -17,8 +17,8 @@ module D = SSProve.Distribution
 module Hoare = SSProve.Hoare
 
 type direction = | ClientWrite | ServerWrite
-type app_handle = h:H.output_handle{(H.name_of h == CAT \/ H.name_of h == SAT) /\
-  H.level h == 0 /\ H.algorithm h == Some SHA256}
+type output0 = h:H.output_handle{H.level h == 0 /\ H.algorithm h == Some SHA256}
+type app_handle = h:output0{H.name_of h == CAT \/ H.name_of h == SAT}
 
 let address (d:direction) (l:G.local) (fin:TLS13.Wire.Generated.Finished.finished)
   : GTot (h:app_handle{H.name_of h == (if d = ClientWrite then CAT else SAT)}) =
@@ -40,28 +40,28 @@ let partners (point:Atlas.KeySchedule.ActiveHandshake.point) (c s:G.local)
   assert (a.early == b.early /\ a.early_salt == b.early_salt);
   assert (a.handshake == b.handshake /\ a.handshake_salt == b.handshake_salt /\ a.master == b.master)
 
-let stored (h:app_handle) (value:S.secret) (state:F.state) : prop =
+let stored (h:output0) (value:S.secret) (state:F.state) : prop =
   let slot = state (H.name_of h) in
   Log.query h slot.log == Some h /\ slot.keys h == Some {K.value=value; honest=true}
 
-let read (h:app_handle) (value:S.secret) (state:F.state)
+let read (h:output0) (value:S.secret) (state:F.state)
   : Lemma (requires stored h value state)
     (ensures F.step (F.Read h) state ==
       D.Return (E.Normal (({K.algorithm=Some SHA256; value=value},true),state))) = ()
 
-let install (h:app_handle) (s:F.state) (key:S.secret) : F.state =
+let install (h:output0) (s:F.state) (key:S.secret) : F.state =
   let n = H.name_of h in
   let slot = s n in
   let log = Log.put {Log.source=h; target=h; honest=true; value=key} slot.log in
   F.put s n (K.install slot h h true key log)
 
-let installed (h:app_handle) (s:F.state) (key:S.secret)
+let installed (h:output0) (s:F.state) (key:S.secret)
   : Lemma (stored h key (install h s key)) =
   Log.lookup_put {Log.source=h; target=h; honest=true; value=key} (s (H.name_of h)).log
 
 // Exact law, not just a support statement. A collision with an earlier value
 // has Abort mass in this functionality; do not silently condition it away.
-let fresh (h:app_handle) (s:F.state)
+let fresh (h:output0) (s:F.state)
   : Lemma (requires Log.query h (s (H.name_of h)).log == None)
     (ensures F.step (F.Fresh h) s ==
       D.bind (S.uniform (S.width SHA256)) (fun k ->
@@ -101,7 +101,7 @@ private let commit_preserves (#n:TLS.Dependencies.output_name)
   | Log.Logged dest log ->
     Log.lookup_put_other {Log.source=target; target=dest; honest=hon; value=value} h s.log
 
-private let issue_at (h:app_handle) (value:S.secret) (s:F.state{stored h value s})
+private let issue_at (h:output0) (value:S.secret) (s:F.state{stored h value s})
   (n:TLS.Dependencies.output_name) (target:H.output_handle{H.name_of target == n}) (hon:bool) (new_key:S.secret)
   : Lemma (D.supported (D.map (F.finish s n) (K.set true Log.F Log.NoMap (Some (H.level target))
     target hon {K.algorithm=H.algorithm target; value=new_key} (s n)))
@@ -141,12 +141,12 @@ private let issue_at (h:app_handle) (value:S.secret) (s:F.state{stored h value s
   assert (D.supported d preserves);
   D.supported_map d (F.finish s n) (Hoare.outcome #unit (fun _ next -> stored h value next))
 
-private let issue (h:app_handle) (value:S.secret) (s:F.state{stored h value s})
+private let issue (h:output0) (value:S.secret) (s:F.state{stored h value s})
   (target:H.output_handle) (hon:bool) (new_key:S.secret)
   : Lemma (D.supported (F.issue target hon new_key s) (Hoare.outcome #unit (fun _ next -> stored h value next))) =
   issue_at h value s (H.name_of target) target hon new_key
 
-let step (h:app_handle) (value:S.secret) (s:F.state{stored h value s}) (q:F.request)
+let step (h:output0) (value:S.secret) (s:F.state{stored h value s}) (q:F.request)
   : Lemma (D.supported (F.step q s) (Hoare.outcome #(F.response q) (fun _ next -> stored h value next))) =
   match q as q' returns squash (D.supported (F.step q' s)
     (Hoare.outcome #(F.response q') (fun _ next -> stored h value next))) with
@@ -159,7 +159,7 @@ let step (h:app_handle) (value:S.secret) (s:F.state{stored h value s}) (q:F.requ
     let post = Hoare.outcome #(K.tagged & bool) (fun _ next -> stored h value next) in
     D.supported_all d (fun x -> post (wrap x)); D.supported_map d wrap post
 
-let persistent (#a:Type0) (h:app_handle) (key:S.secret) (s:F.state{stored h key s})
+let persistent (#a:Type0) (h:output0) (key:S.secret) (s:F.state{stored h key s})
   (p:O.code F.request F.response a)
   : Lemma (D.supported (E.run p F.step s) (Hoare.outcome #a (fun _ next -> stored h key next))) =
   Hoare.invariant p F.step (stored h key) (fun q s -> step h key s q) s;

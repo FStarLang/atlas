@@ -117,8 +117,32 @@ let witnessed (before:CS.connection_state) (h:RT.trace) (fuel:pos) (#available #
   exists (s:H.step) ds. H.valid s /\ H.write_complete s.action /\ s.before == before /\ s.history == h /\
     s.after == q.local' /\ K.advance (K.Tick fuel) s == Some pc /\
     s.final_history == L.append h ds /\ q.draws == RT.public_history ds /\
+    R.connection_state_consistent s.after /\ s.after.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
+    q.outcome == K.public_status pc /\ q.attempts == [] /\
     J.exact before /\ J.exact s.after /\ Mil.new_milestones s == q.milestones /\
     q.consumed == 0 /\ q.emitted == B.empty
+
+let per_draw (x:X.functions{X.realizes x})
+  (p:Hello.p256_public_function{Hello.realizes_p256 p}) (before:CS.connection_state{
+    not TLS13.KEX.client_offers_hybrid /\ R.connection_state_consistent before /\ Q.client_start_ready before})
+  (h:RT.trace) (network:B.bytes) (fuel:pos) (available cap:nat) (r sk aux:S.draw)
+  : Lemma (witnessed before h fuel (S.issue x p before fuel available cap r sk aux)) =
+    generates x p before h r sk aux network fuel available cap;
+    J.reachable before;
+    let s = step x p before h r sk aux network in let ds = Sampling.classical_samples r sk aux in
+    let pc,q = S.issue x p before fuel available cap r sk aux in
+    FStar.Seq.append_empty_r before.cs_wire_log.raw_received;
+    (match r,sk,aux with
+     | Some a,Some b,Some c -> S.response x p before r sk aux;
+       CM.lemma_started_handshake_state_evolves before (S.start x p before.cs_model.model_config a b c)
+     | _,_,_ -> CM.lemma_local_fail_state_evolves before CM.tls_unexpected_message_error);
+    introduce exists (a:H.step) t. H.valid a /\ H.write_complete a.action /\ a.before == before /\ a.history == h /\
+      a.after == q.local' /\ K.advance (K.Tick fuel) a == Some pc /\
+      a.final_history == L.append h t /\ q.draws == RT.public_history t /\
+      R.connection_state_consistent a.after /\ a.after.cs_wire_log.raw_received == before.cs_wire_log.raw_received /\
+      q.outcome == K.public_status pc /\ q.attempts == [] /\
+      J.exact before /\ J.exact a.after /\ Mil.new_milestones a == q.milestones /\
+      q.consumed == 0 /\ q.emitted == B.empty with s ds and ()
 
 let sampled (policy:Atlas.KeySchedule.RandomTrace.failure_policy) (x:X.functions{X.realizes x})
   (p:Hello.p256_public_function{Hello.realizes_p256 p}) (before:CS.connection_state{
@@ -126,16 +150,7 @@ let sampled (policy:Atlas.KeySchedule.RandomTrace.failure_policy) (x:X.functions
   (h:RT.trace) (network:B.bytes) (fuel:pos) (available cap:nat)
   : Lemma (D.supported (S.run policy (RT.public_history h) x p before fuel available cap) (witnessed before h fuel)) =
   let one (o:Sampling.outcome) : Lemma (witnessed before h fuel (S.emit x p before fuel available cap o)) =
-    let r,sk,aux = S.unpack o in
-    generates x p before h r sk aux network fuel available cap;
-    J.reachable before;
-    let s = step x p before h r sk aux network in let ds = Sampling.classical_samples r sk aux in
-    let pc,q = S.emit x p before fuel available cap o in
-    introduce exists (a:H.step) t. H.valid a /\ H.write_complete a.action /\ a.before == before /\ a.history == h /\
-      a.after == q.local' /\ K.advance (K.Tick fuel) a == Some pc /\
-      a.final_history == L.append h t /\ q.draws == RT.public_history t /\
-      J.exact before /\ J.exact a.after /\ Mil.new_milestones a == q.milestones /\
-      q.consumed == 0 /\ q.emitted == B.empty with s ds and () in
+    let r,sk,aux = S.unpack o in per_draw x p before h network fuel available cap r sk aux in
   FStar.Classical.forall_intro one;
   D.supported_all (S.sample policy (RT.public_history h))
     (fun o -> witnessed before h fuel (S.emit x p before fuel available cap o));

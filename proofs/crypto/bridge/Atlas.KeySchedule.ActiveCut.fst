@@ -55,7 +55,7 @@ let rec valid (#s:Type0) (k:N.kernel s) (ts:list (tick s)) : prop =
   | [] -> True
   | Quiet _::prior -> valid k prior
   | Ran _ c input cap fuel q::prior ->
-    valid k prior /\
+    valid k prior /\ fuel > 0 /\
     branch (k.drive c.side c.local (rng prior) input cap fuel) q
 
 let accepts (ms:list (N.milestone N.Client)) : option (N.app_keys & option N.agreement) =

@@ -53,6 +53,7 @@ let matched (r:Cut.cut CS.connection_state) (p:N.point) (m:CS.connection_model)
   exists sid a (src:source) (obs:N.agreement) sh ss pre step post earlier material output ds.
     L.memP (sid,p,a) (Cut.ledger r.prior) /\ a.N.transcript == t /\ src.cred.verification_point == p /\
     r.observed == Some obs /\ r.keys == obs.N.app /\ obs.leaf_point == p /\
+    DH.same_hellos m earlier.H.after.cs_model /\
     Sessions.aligned sid src.cred src.signer r.prior (L.rev ss) /\
     Flight.witness src.cred src.signer ss start sh a pre step post earlier material output ds /\
     DH.same_bases m earlier.H.after.cs_model /\ DH.verifies_from m earlier.H.after.cs_model
@@ -72,15 +73,13 @@ let sources (ts:list (Cut.tick CS.connection_state)) (r:Cut.cut CS.connection_st
     (exists (src:source). src.cred.verification_point == p /\
       Sessions.projects sid src.cred src.signer (CS.initial src.cfg) ts)
 
-private let partition (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
-  (k:N.kernel CS.connection_state{Obs.faithful k /\ Cut.valid k st.past})
+let partition (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
   (client:N.sid) (r:Cut.cut CS.connection_state{Cut.first client st.past == Some r})
   (trusted:N.credential{r.intended == Some trusted.verification_point})
   : Ghost (B.bytes & CV.certificateVerify)
-    (requires Client.binds_name r.after.cs_model.model_config trusted.identity /\
+    (requires Obs.recorded r.after r.keys r.observed /\ Client.binds_name r.after.cs_model.model_config trusted.identity /\
       Offer.history r.after.cs_event_log /\ sources st.past r trusted.verification_point)
     (ensures fun (t,cv) -> classified r trusted t cv) =
-  Obs.first k st.past client r;
   let i,m = ID.indefinite_description_ghost (nat & CS.connection_model) (fun (i,m) ->
     J.journal r.after == Some (r.after.cs_model,Some (i,m))) in
   let past = ID.indefinite_description_ghost CS.connection_state (fun past ->
@@ -97,17 +96,19 @@ private let partition (st:Atlas.KeySchedule.ActiveChronology.state CS.connection
      else (
        let src = ID.indefinite_description_ghost source (fun src -> src.cred.verification_point == p /\
          Sessions.projects sid src.cred src.signer (CS.initial src.cfg) st.past) in
-       DH.protected st k client sid r i m src.cred src.signer trusted src.cfg a start;
+       DH.protected st client sid r i m src.cred src.signer trusted src.cfg a start;
        let h = m.CS.model_handshake in
        eliminate exists (obs:N.agreement) sh ss pre step post earlier material output ds.
          r.observed == Some obs /\ r.keys == obs.N.app /\
          Atlas.KeySchedule.ActiveClientMilestone.milestone h == N.VerifiedServerFinished obs /\ obs.leaf_point == p /\
+         DH.same_hellos m earlier.H.after.cs_model /\
          Flight.witness src.cred src.signer ss start sh a pre step post earlier material output ds /\
          Sessions.aligned sid src.cred src.signer r.prior (L.rev ss) /\ DH.same_bases m earlier.H.after.cs_model /\
          DH.verifies_from m earlier.H.after.cs_model
        with (introduce exists j b (s:source) (v:N.agreement) msg ys u v0 w e mat out d.
          L.memP (j,p,b) xs /\ b.N.transcript == t /\ s.cred.verification_point == p /\
          r.observed == Some v /\ r.keys == v.N.app /\ v.leaf_point == p /\
+         DH.same_hellos m e.H.after.cs_model /\
          Sessions.aligned j s.cred s.signer r.prior (L.rev ys) /\
          Flight.witness s.cred s.signer ys start msg b u v0 w e mat out d /\
          DH.same_bases m e.H.after.cs_model /\ DH.verifies_from m e.H.after.cs_model
@@ -134,4 +135,5 @@ let classify (st:Atlas.KeySchedule.ActiveChronology.state CS.connection_state)
     (ensures fun (t,cv) -> classified r trusted t cv) =
   Native.faithful k;
   Native.first k client st.past;
-  partition st k client r trusted
+  Obs.first k st.past client r;
+  partition st client r trusted

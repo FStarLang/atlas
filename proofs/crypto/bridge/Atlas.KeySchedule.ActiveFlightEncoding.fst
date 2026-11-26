@@ -22,6 +22,13 @@ let raw (m:G.handshake) = LP.serialize G.handshake_serializer m
 let rec wire (ms:list G.handshake) : GTot B.bytes =
   match ms with | [] -> B.empty | m::tl -> B.append (raw m) (wire tl)
 
+let wire_nil () = ()
+let wire_cons h tl = ()
+let parse_head h tail =
+  SP.append_slices (raw h) tail;
+  LP.parse_serialize G.handshake_serializer h;
+  LP.parse_strong_prefix G.handshake_parser (raw h) (B.append (raw h) tail)
+
 private let head (m:G.handshake) (tl:list G.handshake) : Lemma (
   let n = B.length (raw m) in LP.parse G.handshake_parser (wire (m::tl)) == Some (m,n) /\
   B.drop n (wire (m::tl)) == wire tl) =
@@ -43,6 +50,20 @@ let rec unique (xs ys:list G.handshake)
     | G.Body_client_hello _ | G.Body_server_hello _ | G.Body_encrypted_extensions _ | G.Body_certificate _
     | G.Body_certificate_verify _ | G.Body_finished _ | G.Body_key_update _ -> ())
   | x::tl,y::rest -> head x tl; head y rest; unique tl rest
+
+private let hello_frames (h:CS.handshake_state) (ch:TLS13.Wire.Generated.ClientHello.clientHello)
+  (sh:TLS13.Wire.Generated.ServerHello.serverHello) :
+  Lemma (requires h.hs_client_hello == Some ch /\ h.hs_server_hello == Some sh)
+    (ensures Corr.transcript_checkpoint_bytes Id.TH_SH h == Some (wire [G.Body_client_hello ch;G.Body_server_hello sh])) =
+  RH.lemma_serialize_handshake_client_hello ch; RH.lemma_serialize_handshake_server_hello sh;
+  Seq.lemma_eq_elim (B.append (raw (G.Body_server_hello sh)) B.empty) (raw (G.Body_server_hello sh));
+  wire_nil (); wire_cons (G.Body_server_hello sh) []; wire_cons (G.Body_client_hello ch) [G.Body_server_hello sh]
+
+let hello_agreement x y =
+  let Some ch = x.hs_client_hello in let Some sh = x.hs_server_hello in
+  let Some ch' = y.hs_client_hello in let Some sh' = y.hs_server_hello in
+  hello_frames x ch sh; hello_frames y ch' sh';
+  unique [G.Body_client_hello ch;G.Body_server_hello sh] [G.Body_client_hello ch';G.Body_server_hello sh']
 
 let messages (h:CS.handshake_state) : GTot (option (list M.handshake_msg)) =
   match h.hs_client_hello,h.hs_server_hello,h.hs_encrypted_extensions,h.hs_certificate,h.hs_certificate_verify with
@@ -89,6 +110,33 @@ private let packed (h:CS.handshake_state{Some? (messages h)}) : Lemma
       let tail = encode [M.CertificateVerify cv] in
       Seq.lemma_eq_elim (B.append B.empty tail) tail)
   | _,_,_,_,_ -> false_elim ()
+
+private let rec snoc (ms:list G.handshake) (x:G.handshake) : Lemma
+  (wire (FStar.List.Tot.append ms [x]) == B.append (wire ms) (raw x)) (decreases ms) =
+  match ms with
+  | [] -> Seq.lemma_eq_elim (B.append (raw x) B.empty) (raw x);
+    Seq.lemma_eq_elim (B.append B.empty (raw x)) (raw x)
+  | h::tl -> snoc tl x; Seq.append_assoc (raw h) (wire tl) (raw x)
+
+let cv_frames h t sf cv =
+  match h.hs_client_hello,h.hs_server_hello,h.hs_encrypted_extensions,h.hs_certificate with
+  | Some ch,Some sh,Some ee,Some cert ->
+    let ms = G.Body_client_hello ch::G.Body_server_hello sh::G.Body_encrypted_extensions ee::
+      (if Cert.certificate_bytesize cert <= 16777215 then [G.Body_certificate cert] else []) in
+    packed h; checkpoint h;
+    let x = G.Body_certificate_verify cv in
+    snoc ms x;
+    (if Cert.certificate_bytesize cert <= 16777215 then () else ());
+    assert (packet_list h == FStar.List.Tot.append ms [x]);
+    RH.lemma_serialize_handshake_certificate_verify cv;
+    assert (sf == B.append t (raw x));
+    assert (sf == B.append (wire ms) (raw x));
+    assert (B.length t == B.length (wire ms));
+    SP.append_slices t (raw x); SP.append_slices (wire ms) (raw x);
+    introduce exists frames. FStar.List.Tot.length frames <= 4 /\
+      (forall m. FStar.List.Tot.memP m frames ==> not (G.Body_certificate_verify? m)) /\
+      t == wire frames /\ sf == B.append t (raw (G.Body_certificate_verify cv)) with ms and ()
+  | _,_,_,_ -> false_elim ()
 
 let agrees x y =
   checkpoint x; checkpoint y;

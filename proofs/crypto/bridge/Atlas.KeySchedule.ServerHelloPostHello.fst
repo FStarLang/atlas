@@ -150,12 +150,18 @@ let wire_prefix (template:ClientFlight.server_flight) (identity secret:B.bytes)
     let flight = Peer.sampled_flight template signer 4096 sample (traffic first.after) in
     let output = Server.observed (f alg) fuel write index initial
       (E.from_bytes template.hello) (E.encode (traffic first.after)) sample in
-    (if output.output.status = Write.Finished then (if fuel <= 7 then () else ()) else ());
+    let same () : Lemma ((Server.with_application fuel output).output.sent == output.output.sent) =
+      if output.output.status = Write.Finished then (if fuel <= 7 then () else ()) else () in
+    same ();
+    assert ((observed template.certificate_chain signer f fuel write index first.after sample).output.sent ==
+      output.output.sent);
     Paired.observed_prefix flight signer alg (traffic first.after) (f alg)
       fuel write index initial sample;
     E.bytes_inverse first.after.cs_wire_log.raw_sent;
     let packet = Wire.packet (Production.message first.before material) in
     let protected = Stream.wire_prefix flight alg (traffic first.after) 4 in
+    assert (History.bytes_exact_prefix (E.to_bytes output.output.sent)
+      (B.append (B.append first.before.cs_wire_log.raw_sent packet) protected));
     Seq.append_assoc first.before.cs_wire_log.raw_sent packet protected;
     Seq.lemma_eq_elim (B.append (B.append first.before.cs_wire_log.raw_sent packet) protected)
       (B.append first.before.cs_wire_log.raw_sent (B.append packet protected))

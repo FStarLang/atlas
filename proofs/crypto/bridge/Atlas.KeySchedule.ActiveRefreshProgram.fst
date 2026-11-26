@@ -44,6 +44,30 @@ let rec score (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_
     score setup input v st test l k;
     score setup input v st test r k
 
+// An arbitrary normalized strategy may have an Abort on a zero-weight edge.
+// Unlike the distribution, Fail in the credential game retains the old state.
+private let mix (w x y:real) = w *. x +. (1.0R -. w) *. y
+private let corrected (v m t:real) = v +. (1.0R -. m) *. t
+private let mix_correction (w x y l r t:real) : Lemma
+  (mix w (corrected x l t) (corrected y r t) == corrected (mix w x y) (mix w l r) t) = ()
+
+let rec score_with_abort (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_input n)
+  (v:V.verifier) (st:U.state n c) (test:U.state n c -> Tot real) (d:D.dist a) (k:a -> I.program n c)
+  : Lemma (D.expect (I.play setup input v (coins d k) st) test ==
+      D.expect d (fun x -> D.expect (I.play setup input v (k x) st) test) +.
+      (1.0R -. D.mass d) *. test st) (decreases d) =
+  let value x = D.expect (I.play setup input v (k x) st) test in
+  match d with
+  | D.Return _ | D.Abort -> ()
+  | D.Choice l r | D.Weighted _ l r ->
+    score_with_abort setup input v st test l k;
+    score_with_abort setup input v st test r k;
+    (match d with
+     | D.Weighted w _ _ -> mix_correction (D.weight_value w) (D.expect l value) (D.expect r value)
+         (D.mass l) (D.mass r) (test st)
+     | D.Choice _ _ -> mix_correction 0.5R (D.expect l value) (D.expect r value) (D.mass l) (D.mass r) (test st)
+     | _ -> false_elim ())
+
 type result (available cap:nat) = option (K.cursor & N.quantum CS.connection_state N.Server available cap)
 type draw = option (B.bytes_of_len 128)
 type replay (available cap:nat) = draw -> Tot (result available cap)
@@ -64,7 +88,7 @@ let instruction (#n:nat) (#c:pos) (#available #cap:nat) (policy:Random.failure_p
   (history:N.rng_history) (r:replay available cap) (next:result available cap -> I.program n c) =
   coins (Entropy.attempt 128 (policy history 128)) (fun x -> next (r x))
 
-private let compiled (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_input n)
+let compiled (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_input n)
   (v:V.verifier) (st:U.state n c) (test:U.state n c -> Tot real)
   (d:D.dist a{P.abort_free d}) (k:a -> I.program n c) (q:nat{forall x. Q.bounded (k x) q}) :
   Lemma (let p = coins d k in Q.bounded (I.compile p) q /\
@@ -92,3 +116,54 @@ let online (#n:nat) (#c:pos) (#available #cap:nat) (setup:U.provisioning c) (inp
     D.equivalent (rng h width) (Random.ideal_source policy h width) with history 128;
   eliminate forall f. D.expect (rng history 128) f == D.expect d f
     with (fun x -> D.expect (I.play setup input v (next (r x)) st) test)
+
+type classical_result (available cap:nat) = K.cursor & N.quantum CS.connection_state N.Server available cap
+
+let classical (before:CS.connection_state{
+    ~(TLS13.Impl.ConnectionState.Repr.client_hello_offers_hybrid before.cs_model.model_handshake.hs_client_hello)})
+  (fuel:pos) (available cap:nat) :
+  GTot (r:(draw -> Tot (classical_result available cap)){forall d. SH.refresh before d fuel available cap == Some (r d)}) =
+  let replay = concrete before fuel available cap in
+  let r (d:draw) : classical_result available cap =
+    SH.classical_total before d fuel available cap;
+    Some?.v (replay d) in
+  FStar.Classical.forall_intro (fun (d:draw) -> SH.classical_total before d fuel available cap;
+    assert (SH.refresh before d fuel available cap == Some (r d)));
+  r
+
+let draw_law (#a:Type0) (r:draw -> Tot a)
+  (rng:Random.source) (policy:Random.failure_policy{Random.per_call rng policy}) (history:RT.trace)
+  : d:N.law a{d == D.map r (rng history 128)} =
+  let ideal = Random.ideal_source policy history 128 in
+  eliminate forall (h:RT.trace) (width:nat).
+    D.equivalent (rng h width) (Random.ideal_source policy h width) with history 128;
+  eliminate forall f. D.expect (rng history 128) f == D.expect ideal f with (fun _ -> 1.0R);
+  Entropy.attempt_normalized 128 (policy (RT.public_history history) 128);
+  D.expect_map_as (rng history 128) r (fun _ -> 1.0R) (fun _ -> 1.0R);
+  D.map r (rng history 128)
+
+let classical_law (#av #cap:nat) (r:draw -> Tot (classical_result av cap)) = draw_law r
+
+let draw_online (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_input n)
+  (v:V.verifier) (st:U.state n c) (test:U.state n c -> Tot real)
+  (rng:Random.source) (policy:Random.failure_policy{Random.per_call rng policy}) (history:RT.trace)
+  (r:draw -> Tot a) (budget:nat)
+  (next:a -> Tot (p:I.program n c{Q.bounded p budget}))
+  : Lemma (let k d = next (r d) in let code = coins (Random.ideal_source policy history 128) k in
+    Q.bounded (I.compile code) budget /\
+    D.expect (U.run (U.oracle setup) (U.key setup) input (U.public setup) v (I.compile code) st) test ==
+    D.expect (draw_law r rng policy history) (fun q -> D.expect (I.play setup input v (next q) st) test)) =
+  let ideal = Random.ideal_source policy history 128 in let k d = next (r d) in
+  let score q = D.expect (I.play setup input v (next q) st) test in
+  P.attempt 128 (policy (RT.public_history history) 128);
+  compiled setup input v st test ideal k budget;
+  D.expect_ext ideal (fun d -> D.expect (I.play setup input v (k d) st) test) (fun d -> score (r d));
+  eliminate forall (h:RT.trace) (width:nat).
+    D.equivalent (rng h width) (Random.ideal_source policy h width) with history 128;
+  eliminate forall f. D.expect (rng history 128) f == D.expect ideal f with (fun d -> score (r d));
+  D.expect_map_as (rng history 128) r score (fun d -> score (r d))
+
+let classical_online (#n:nat) (#c:pos) (#av #cap:nat) (setup:U.provisioning c) (input:A.cv_input n)
+  (v:V.verifier) (st:U.state n c) (test:U.state n c -> Tot real)
+  (rng:Random.source) (policy:Random.failure_policy{Random.per_call rng policy}) (history:RT.trace)
+  (r:draw -> Tot (classical_result av cap)) = draw_online setup input v st test rng policy history r

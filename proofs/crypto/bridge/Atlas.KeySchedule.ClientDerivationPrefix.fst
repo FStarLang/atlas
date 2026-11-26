@@ -178,7 +178,7 @@ let x25519 (before:CS.connection_state{pending before})
 
 let succeeds (step:HT.step{HT.valid step /\ HT.Local? step.action /\ pending step.before})
   : Lemma
-      (requires CLH.client_x25519_derivable step.before)
+      (requires CLH.client_dh_derivable step.before)
       (ensures HT.continuing step.action /\ Some? (selected step))
   =
   let shared = selected step in
@@ -209,7 +209,7 @@ let honest (f:X.functions{X.realizes f})
         step.final_history == step.history))
   =
   X.accepts f own peer;
-  assert (CLH.client_x25519_derivable step.before);
+  assert (CLH.client_dh_derivable step.before);
   succeeds step;
   match selected step with
   | None -> false_elim ()

@@ -21,7 +21,7 @@ let app (master:C.secret) (h:CS.handshake_state) : GTot N.app_keys =
   { N.client_app=K.client_application_traffic_secret master digest;
     server_app=K.server_application_traffic_secret master digest }
 
-private let server_share (sh:TLS13.Wire.Generated.ServerHello.serverHello) : option C.x25519_public =
+let server_share (sh:TLS13.Wire.Generated.ServerHello.serverHello) : option C.x25519_public =
   match CS.server_hello_kex sh with
   | Some (| g,share |) -> if g = C.KexX25519 then Some share else None
   | None -> None

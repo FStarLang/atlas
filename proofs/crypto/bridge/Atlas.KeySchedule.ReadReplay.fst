@@ -22,6 +22,14 @@ let rec received_append prefix pending chunks =
     Seq.append_assoc prefix pending chunk;
     received_append prefix (B.append pending chunk) rest
 
+let rec generate fuel more read index received pending =
+  if fuel > 0 && more pending then (
+    let chunk = read index received pending in
+    E.bytes_roundtrip chunk;
+    E.bytes_inverse (B.append (E.to_bytes received) (E.to_bytes chunk));
+    E.bytes_inverse (B.append (E.to_bytes pending) (E.to_bytes chunk));
+    generate (fuel-1) more read (index+1) (Write.extend received chunk) (Write.extend pending chunk))
+
 let rec bounded fuel more read index received pending =
   if fuel > 0 && more pending then
     let chunk = read index received pending in

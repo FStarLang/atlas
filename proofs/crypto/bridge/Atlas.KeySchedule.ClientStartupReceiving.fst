@@ -52,6 +52,13 @@ module L = FStar.List.Tot
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
+private let cancel_received (raw suffix:B.bytes)
+  : Lemma (requires suffix == B.append raw suffix) (ensures raw == B.empty) =
+  Seq.lemma_len_append raw suffix;
+  assert (Seq.length raw == 0);
+  Seq.lemma_eq_intro raw B.empty;
+  Seq.lemma_eq_elim raw B.empty
+
 let entry (config:Initial.config) (sample:Sampling.outcome{sample.successful})
   (sent:TLS.Types.bytes) (remaining:nat) (send drained:HT.step) (tail:list HT.step)
   (after:CS.connection_state) (history final_history:RT.trace) (last:DS.driver_workflow_status)
@@ -72,8 +79,8 @@ let entry (config:Initial.config) (sample:Sampling.outcome{sample.successful})
   let start = Some?.v send.before.cs_model.model_handshake.hs_start in
   Metadata.seeds_match (CS.initial config) send.before sample.draws start;
   assert (Round.matches (Replay.initial (Transcript.payload sent)) send.after);
-  Seq.lemma_eq_intro send.after.cs_wire_log.raw_received B.empty;
-  Seq.lemma_eq_elim send.after.cs_wire_log.raw_received B.empty;
+  assert (E.to_bytes [] == B.append send.after.cs_wire_log.raw_received (E.to_bytes []));
+  cancel_received send.after.cs_wire_log.raw_received (E.to_bytes []);
   E.bytes_inverse send.after.cs_model.model_handshake.hs_transcript;
   Authentication.fresh flight send.after;
   start

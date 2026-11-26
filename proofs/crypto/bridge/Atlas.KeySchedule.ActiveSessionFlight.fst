@@ -28,7 +28,7 @@ let rec aligned (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.reali
       q.attempts == J.signing_attempts (J.quantum c f s) /\ aligned sid c f prior tail)
   | Cut.Quiet _::prior -> aligned sid c f prior ss
 
-private let rec tagged (sid i:N.sid) (p pt:N.point) (a:N.signing_attempt) (xs:list N.signing_attempt)
+let rec tagged (sid i:N.sid) (p pt:N.point) (a:N.signing_attempt) (xs:list N.signing_attempt)
   : Lemma (L.memP (sid,p,a) (N.tag_attempts i pt xs) <==> sid == i /\ p == pt /\ L.memP a xs)
     (decreases xs) =
   match xs with | [] -> () | _::tl -> tagged sid i p pt a tl
