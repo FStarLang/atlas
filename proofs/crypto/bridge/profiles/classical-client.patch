@@ -1,0 +1,7 @@
+--- TLS13.KEX.fst
++++ TLS13.KEX.fst
+@@ -295,3 +295,3 @@
+-let client_offers_hybrid = true
++let client_offers_hybrid = false
+ 
+ let server_prefers_hybrid = true

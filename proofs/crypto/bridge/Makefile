@@ -47,9 +47,157 @@ SOURCES := $(wildcard *.fst *.fsti) \
 
 include .depend
 
+# Set before dependencies are loaded: unrelated ambient SMT roots retain
+# discriminators without their projector declarations in the pinned verifier.
+_cache/Atlas.KeySchedule.ActivePairPendingScore.fst.checked _cache/Atlas.KeySchedule.ActivePairWriterTurns.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairJointState.fst.checked _cache/Atlas.KeySchedule.ActivePairJointEntry.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairReaderDispatch.fst.checked _cache/Atlas.KeySchedule.ActivePairReaderContinuation.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairJointRead.fst.checked _cache/Atlas.KeySchedule.ActivePairInstalledInduction.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairInstalledKernel.fst.checked _cache/Atlas.KeySchedule.ActivePairPendingKeys.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairPendingWriter.fst.checked _cache/Atlas.KeySchedule.ActivePairTailScore.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairIssuedComparison.fst.checked _cache/Atlas.KeySchedule.ActivePairStartupFlightScore.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairNativeSecurity.fst.checked _cache/Atlas.KeySchedule.ActiveAppNomination.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppHiddenPair.fst.checked _cache/Atlas.KeySchedule.ActiveAppIssueContinuation.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppAddressTest.fst.checked _cache/Atlas.KeySchedule.ActiveAppSimulatorFrame.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppSuffixLoss.fst.checked _cache/Atlas.KeySchedule.ActiveAppMasterPrefix.fst.checked \
+_cache/Atlas.KeySchedule.ActiveNativeStartupInstance.fst.checked _cache/Atlas.KeySchedule.ActiveAppCollisionCoupling.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppGuardedTest.fst.checked _cache/Atlas.KeySchedule.ActiveAppFirstIssue.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppChosenOrigin.fst.checked _cache/Atlas.KeySchedule.ActiveAppOriginBound.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOrderedIssue.fst.checked _cache/Atlas.KeySchedule.ActiveAppPlanBind.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPlanGame.fst.checked _cache/Atlas.KeySchedule.ActiveAppReportStore.fst.checked \
+_cache/Atlas.KeySchedule.ActiveNamedOfferLaw.fst.checked _cache/Atlas.KeySchedule.ActiveClassicalEndpoints.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalPreplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalRefreshCut.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalStartupCut.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferRefresh.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferRefreshNative.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferSchedule.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferRefreshStamp.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferRefreshCommit.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferBoundaryRoute.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferKeyBoundary.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferAcceptanceBoundary.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferReachability.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferIssuedEntry.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferIssuedProgram.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferRealBound.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferIdealWait.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferIdealPrefix.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferPublicPeer.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferChargedMass.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferProtectedBoundary.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferHandlers.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferCoverage.fst.checked \
+_cache/Atlas.KeySchedule.ActiveOfferValidity.fst.checked \
+_cache/Atlas.KeySchedule.ActiveRecordDirections.fst.checked \
+_cache/Atlas.KeySchedule.ActiveRecordAddressCommit.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalClientProjection.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalPendingDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalReaderDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalWriterDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalLiveWriter.fsti.checked _cache/Atlas.KeySchedule.ActiveClassicalLiveWriter.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalServerDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalPairDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalPairLocal.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalHandshakeBound.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalRecordBound.fst.checked \
+_cache/Atlas.KeySchedule.ActiveSharedFlight.fst.checked \
+_cache/Atlas.KeySchedule.ActiveServerFinishedInterpreter.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppReportBudget.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppCoreTest.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppAfterReads.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppIdealInstall.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppNominationJoint.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppQuiet.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientTicket.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppShareOrigin.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppShareRisk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppShareRounds.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppStartupLedger.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPeerCombine.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPeerHandshake.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPeerFlight.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppRefreshLedger.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppTurnRisk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPeerWriter.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPeerIdeal.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppDiverged.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppScheduler.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPeerHistory.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPrefixWalk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppPrefixTest.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppFlightPlan.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppController.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppFlightCache.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppCachedWalk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppCachedStartup.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientReplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppFlightWrite.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppProtectedWrite.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppWriterReplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppWriterSign.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppWriterAgreement.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginWalk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginStartup.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppDispatchNormal.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginIngress.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginRouting.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginWriter.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOriginFinished.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppControllerBudget.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientOfferTurn.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientOfferSeed.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientOfferDH.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientRegistration.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientDispatch.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppBackedRefresh.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppBackedCursor.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppBackedController.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppBackedWalk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppReplayDomain.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppReplayWalk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppReachableCells.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppFirstInstallReplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppIngressReplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppRefusalCommand.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppRefusedState.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppRefusedTurn.fst.checked \
+_cache/Atlas.KeySchedule.ActiveInstalledReaderBounds.fsti.checked _cache/Atlas.KeySchedule.ActiveInstalledReaderBounds.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalFirstReport.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalStartupBound.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalServerProjection.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalSampled.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClientInterpreter.fst.checked \
+_cache/Atlas.KeySchedule.ActiveEndpointInterpreter.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
+
 _cache/%.checked:
-	$(FSTAR) $<
+	$(FSTAR) $(MODULE_FLAGS) $<
 
 .PHONY: verify
 verify: $(ALL_CHECKED_FILES)
 	@$(FSTAR) --version >/dev/null
+
+# Only the client offer differs. Keep the KEX interface abstract for all
+# callers, and never write the alternative implementation to the default cache.
+CLASSICAL_DIR := _cache/classical
+CLASSICAL_KEX := $(CLASSICAL_DIR)/TLS13.KEX.fst
+CLASSICAL_FSTAR = $(subst --cache_dir _cache,--cache_dir $(CLASSICAL_DIR),$(FSTAR)) \
+	--include $(CLASSICAL_DIR) --ext context_pruning_no_ambients
+
+$(CLASSICAL_KEX): $(ATLAS_ROOT)/src/impl/TLS13.KEX.fst profiles/classical-client.patch
+	@mkdir -p $(CLASSICAL_DIR)
+	patch --batch --fuzz=0 -o $@.tmp $< profiles/classical-client.patch
+	mv $@.tmp $@
+
+.PHONY: verify-classical
+verify-classical: verify $(CLASSICAL_KEX)
+	@find _cache -maxdepth 1 -type f -name '*.checked' ! -name 'TLS13.KEX.fst.checked' \
+		-exec cp -p --reflink=auto -t $(CLASSICAL_DIR) -- {} +
+	$(CLASSICAL_FSTAR) $(CLASSICAL_KEX)
+	@test -s $(CLASSICAL_DIR)/TLS13.KEX.fst.checked
+	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.ClassicalBuild.fsti)
+	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.ClassicalBuild.fst)
+	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.ClassicalSecurity.fst)
