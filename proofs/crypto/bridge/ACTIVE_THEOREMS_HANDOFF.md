@@ -1,20 +1,22 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**2026-11-25 | `keyschedule_crypto_proof` | HEAD `74067261` plus working-tree changes.**
-The full `verify-classical` target passed through `ClassicalBuild` and
-`ClassicalSecurity`, including the new client dispatcher. **None of the three
-end-to-end theorems is closed.** The checked server path reaches production of
-Finished and derives both application secrets. The checked client path reaches
-ServerHello; selected DH cases now connect to native execution or the Core
-store. The next missing link is dispatching those results inside the *same*
-adaptive scheduler, through client verification of server Finished.
+**2026-11-26 | `keyschedule_crypto_proof` | proofs as of `7945c3a2`, no uncommitted proof files.**
+The full `verify-classical` target passes through `ClassicalBuild` and
+`ClassicalSecurity`. **None of the three end-to-end theorems is closed.**
+The checked server path reaches production of Finished and derives both
+application secrets. The global scheduler now carries `Registration.tracks`
+for every live client, and the registered client's offer, P-256 and X25519
+DH drives go through the verified dispatcher with exact native and Core
+marginals. After the X25519 DH turn the session leaves the tracked cursor
+and its later drives (handshake installs, protected reads, Finished
+verification) still fall to the `rest`/`other` premise.
 
-This snapshot includes many modified and untracked proof files. A checkout of
-the commit alone does not reproduce it. Preserve the working tree before
-moving machines or branches. The [November 19 handoff](ACTIVE_ATTACKER_HANDOFF.md)
-is historical; [the experiment and proof notes](ACTIVE_HANDSHAKE.md) give the
-detailed statements, prior-work comparison, assumptions, and individual lemmas.
-No new attacker-model decision is needed to resume.
+Earlier uncommitted work is now in commits `10fe2e7c`..`e73629c6`; later
+milestones are `bdd7fbe2`, `ff4be8a6` and `7945c3a2`. The [November 19
+handoff](ACTIVE_ATTACKER_HANDOFF.md) is historical; [the experiment and proof
+notes](ACTIVE_HANDSHAKE.md) give the detailed statements, prior-work
+comparison, assumptions, and individual lemmas. No new attacker-model
+decision is needed to resume.
 
 ## What the final theorems must say
 
@@ -45,21 +47,21 @@ There is no ephemeral/session-state reveal or client identity authentication.
 | Component | What can be reused | What it does **not** establish |
 | --- | --- | --- |
 | Server | [`ActiveAppReplayWalk.turns`](Atlas.KeySchedule.ActiveAppReplayWalk.fst) and [`ActiveAppOriginFinished`](Atlas.KeySchedule.ActiveAppOriginFinished.fst) cover selected refresh, both handshake installs, EncryptedExtensions, Certificate, actual randomized signing, CertificateVerify, and Finished production. The writer receipt survives interleaving; production is recorded even on a short write or the last tick. | Not every drive is covered. A resident row or a server production is not evidence that a client accepted. |
-| Client startup and offer | [`ActiveAppClientRegistration.sampled`](Atlas.KeySchedule.ActiveAppClientRegistration.fst) recovers the per-session registration from the actual joint startup draw, including failed startups and bytes queued before startup. `quiet` and `reached` preserve registrations; [`ActiveAppClientDispatch.selected`](Atlas.KeySchedule.ActiveAppClientDispatch.fst) gives the exact native and Core marginals and zero additional divergence for selected offer and P-256 turns. | The dispatcher delegates misses to `rest`. The global walk does not yet establish `Registration.tracks` at every turn. The auxiliary P-256 scalar stays in the controller receipt, not the strategy log. |
-| Client X25519 | `ActiveAppClientRegistration.locate` checks both shares and the exact hello transcript against a current writer entry. On a hit, `matched` and [`ActiveAppClientPrimaryDH`](Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst) connect successful native DH to the client-oriented Core `Combine` and honest cached rows, even after an exponent-slot replacement for the same public key. The missing-private-scalar failure case is explicit. | This is a lemma about a selected state, not an executable handler for every ServerHello. A cache miss is not rejection, and agreement on a DH row is not Finished authentication. |
+| Client startup and offer | [`ActiveAppClientRegistration.sampled`](Atlas.KeySchedule.ActiveAppClientRegistration.fst) recovers the per-session registration from the actual joint startup draw, including failed startups and bytes queued before startup. `quiet` and `reached` preserve registrations, and [`ActiveAppClientTracks.round`](Atlas.KeySchedule.ActiveAppClientTracks.fst) establishes them for every live client on every tick, including other sessions' turns; `ActiveAppReplayWalk.replay` carries `Tracks.ok` in its domain. [`ActiveAppClientDispatch.selected`](Atlas.KeySchedule.ActiveAppClientDispatch.fst) gives the exact native and Core marginals and zero additional divergence for selected offer and P-256 turns. | The dispatcher delegates misses to `rest`. The auxiliary P-256 scalar stays in the controller receipt, not the strategy log. |
+| Client X25519 | `ActiveAppClientRegistration.locate` checks both shares and the exact hello transcript against a current writer entry. On a hit, `matched` and [`ActiveAppClientPrimaryDH`](Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst) connect successful native DH to the client-oriented Core `Combine` and honest cached rows. [`ActiveAppClientPrimaryTurn`](Atlas.KeySchedule.ActiveAppClientPrimaryTurn.fst) executes the native DH drive for **every** registered client at a ServerHello cursor with an X25519 share (hit, miss or malformed). `ClientDispatch.select` replies with the public probe `X25519CurveGuard.public_check` (no Core call, db unchanged); the native marginal is exact, and a disagreement with the native accept bit is charged as `ClientDispatch.risk`. `PT.agrees`/`CD.quiet_risk`: the risk is 0 when the share is `Guard.classified` and the client holds its sampled private scalar. | No Core `Combine` or successor cursor is produced yet; after this turn the session falls to `rest`. The risk is not bounded for shares outside `classified` (twist points), and "registered clients hold `Some` private scalar" is not a walk invariant: `ReplayWalk.tail` is unconstrained, so it needs a `Guard.implements` premise on `tail` or an aligned-state version of `ActiveStartupOrigin.changed`. Agreement on a DH row is not Finished authentication. |
 | Query and reduction bounds | [`ActiveAppControllerBudget.program`](Atlas.KeySchedule.ActiveAppControllerBudget.fst) bounds the server controller plus nomination by `fuel * calls`, for `calls >= 11` and a separately bounded remaining handler. [`ClassicalSecurity`](profiles/Atlas.KeySchedule.ClassicalSecurity.fst) exports conditional authentication, application, and nominated-record bounds. | The budget bounds reduction work, not the attacker. It does not prove issuance order, unreadness, residual loss, or refinement of the entire Pulse driver. A green profile checks implications with these premises intact. |
 
 ## Finish in this order
 
-1. **Close the scheduler and handshake authentication.** Start in
-   `ActiveAppReplayWalk.replay` and `turns`. They carry the pre-start FIFO
-   invariant; extend the domain to carry all live client registrations.
-   Compose `Registration.sampled` at startup, preserve other clients on
-   server and administrative turns, and route registered turns through
-   `ActiveAppClientDispatch.dispatch`. Turn the `locate`/`matched` result
-   into a Core-backed X25519 transition with a successor cursor. Account
-   for arbitrary unmatched or malformed shares, P-256 continuations, and
-   failures rather than requiring a lookup hit. Follow native clocks, FIFO
+1. **Close the scheduler and handshake authentication.** Done: the domain
+   of `ActiveAppReplayWalk.replay` carries `Tracks.ok` (all live client
+   registrations), and registered offer, P-256 and X25519 DH drives route
+   through `ActiveAppClientDispatch.dispatch` (`ReplayWalk.cost` charges
+   `CD.risk` for X25519). Next: give the X25519 turn a Core-backed
+   transition with a successor cursor (use `locate`/`matched` on a hit,
+   `ActiveDH.public_command` otherwise) so that `OfferTurn.update` keeps
+   tracking the session after DH; bound or eliminate `CD.risk` (private-
+   scalar invariant, twist shares). Then follow native clocks, FIFO
    consumption, both handshake installs, protected reads, certificate and
    signature checks, and Finished verification. Reuse
    [`ActivePairReaderDispatch`](Atlas.KeySchedule.ActivePairReaderDispatch.fst)
