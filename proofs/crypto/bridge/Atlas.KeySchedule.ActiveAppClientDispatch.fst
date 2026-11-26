@@ -19,6 +19,7 @@ module D = SSProve.Distribution
 module P = Atlas.KeySchedule.ActivePairOfferCoupling
 module Oracle = SSProve.Oracle
 module T = Atlas.KeySchedule.ActiveChronology
+module E = SSProve.Stopped
 
 private let singleton (#s:Type0) (d:D.dist s{D.Return? d}) : x:s{d == D.Return x} =
   let D.Return x = d in x
@@ -70,3 +71,17 @@ let selected (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
   let u:W.state e = ((next,snd (fst z)),snd z) in
   exact e (dispatch f clock e rest) z u a;
   let d:D.dist (W.branch e) = D.Return (Inl u) in d
+
+let normal (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
+  (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e) (norm:CW.normalized e rest) :
+  CW.normalized e (dispatch f clock e rest) =
+  fun s a db -> match select f clock e.index s a with
+    | Some next -> assert (E.run (Oracle.Ret next) (C.step e) db == D.Return (E.Normal (next,db)))
+    | None -> norm s a db
+
+// A served drive only extends the public control record.
+let served (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
+  (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e) (s:F.state) (a:N.action{CW.enabled e s a}) :
+  Lemma (match select f clock e.index s a with
+    | Some next -> dispatch f clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights
+    | None -> dispatch f clock e rest s a == rest s a) = ()
