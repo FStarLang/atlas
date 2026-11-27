@@ -1,7 +1,8 @@
 module Atlas.KeySchedule.ActiveAppClientTracks
 
 // The native scheduler establishes ClientRegistration.tracks for every live
-// client, on every tick, including ticks of other sessions.
+// client, on every tick, including ticks of other sessions. The tracked stage
+// extends past the DH step into key installation (ActiveAppClientKeyed).
 
 module N = Atlas.KeySchedule.ActiveHandshake
 module T = Atlas.KeySchedule.ActiveChronology
@@ -16,6 +17,8 @@ module Client = Atlas.KeySchedule.ActiveAppClientReplay
 module Ledger = Atlas.KeySchedule.ActiveAppStartupLedger
 module Reg = Atlas.KeySchedule.ActiveAppClientRegistration
 module Turn = Atlas.KeySchedule.ActiveAppClientOfferTurn
+module Keyed = Atlas.KeySchedule.ActiveAppClientKeyed
+module Bound = Atlas.KeySchedule.ActiveTranscriptBounds
 module Seed = Atlas.KeySchedule.ActiveAppClientOfferSeed
 module P = Atlas.KeySchedule.ActivePairOfferCoupling
 module Q = Atlas.KeySchedule.ActiveAppQuiet
@@ -46,7 +49,7 @@ let clear (st:T.state Ep.local) : prop =
 let entry (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0}) (st:T.state Ep.local) (id:N.sid) : prop =
   match Reg.cut_at id st.world.public_log with | None -> True | Some c ->
     (match Reg.offer_at id (offers st) with | None -> False | Some v ->
-      Turn.tracks (profiles c.Reg.name) id c.Reg.start (Some (Reg.image clock c v)) st.world)
+      Keyed.tracks (profiles c.Reg.name) id c.Reg.start (Some (Keyed.Offering (Reg.image clock c v))) st.world)
 
 let registered (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (st:T.state Ep.local) : prop =
   if SZ.v clock > 0 then (forall (id:N.sid). entry profiles clock st id) else True
@@ -61,7 +64,7 @@ let initial (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (st:T.stat
 let before (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (st:T.state Ep.local) (id:N.sid)
   (w:N.world Ep.local) : prop =
   if SZ.v clock > 0 then (match Reg.cut_at id st.world.public_log,Reg.offer_at id (offers st) with
-    | Some c,Some v -> Turn.tracks (profiles c.Reg.name) id c.Reg.start (Some (Reg.image clock c v)) w
+    | Some c,Some v -> Keyed.tracks (profiles c.Reg.name) id c.Reg.start (Some (Keyed.Offering (Reg.image clock c v))) w
     | _,_ -> True)
   else True
 
@@ -76,7 +79,7 @@ private let rec supported_forall (#t #a:Type0) (d:D.dist a) (p:t -> a -> prop) :
   | _ -> ()
 
 let persist (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (b:N.limits)
-  (k:N.kernel Ep.local{forall name. P.dispatch (profiles name) k})
+  (k:N.kernel Ep.local{forall name. Keyed.law (profiles name) k})
   (st:T.state Ep.local{registered profiles clock st}) (a:N.action) :
   Lemma (D.supported (T.step b k st a) (fun x -> forall (id:N.sid). before profiles clock st id x.T.world)) =
   let d = T.step b k st a in
@@ -84,8 +87,8 @@ let persist (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (b:N.limit
     if SZ.v clock > 0 then (
       match Reg.cut_at id st.world.public_log,Reg.offer_at id (offers st) with
       | Some c,Some v ->
-        let ok = Turn.tracks (profiles c.Reg.name) id c.Reg.start (Some (Reg.image clock c v)) in
-        Turn.round (profiles c.Reg.name) k b id c.Reg.start (Some (Reg.image clock c v)) st.world a;
+        let ok = Keyed.tracks (profiles c.Reg.name) id c.Reg.start (Some (Keyed.Offering (Reg.image clock c v))) in
+        Keyed.round (profiles c.Reg.name) k b id c.Reg.start (Some (Keyed.Offering (Reg.image clock c v))) st.world a;
         Pull.pull d (fun x -> x.T.world) ok;
         D.supported_mono d (fun x -> ok x.T.world) (fun x -> before profiles clock st id x.T.world)
       | _,_ -> D.supported_all d (fun x -> before profiles clock st id x.T.world))
@@ -232,7 +235,8 @@ let startup_entry (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
   match Reg.cut_at i x.world.public_log with | None -> () | Some cc ->
     let Some v = rc.offer in
     fresh_offer (Cut.Ran i z.cell input z.cap fuel q) st.past i v;
-    assert (Turn.seed z rc == Some (Reg.image clock cc v))
+    assert (Turn.seed z rc == Some (Reg.image clock cc v));
+    Keyed.tracks_raise p i cc.Reg.start (Turn.seed z rc) x.world
 
 private let initial_select (cfg:CS.connection_config{cfg.config_role == CS.ClientEndpoint}) (clock:SZ.t{SZ.v clock > 0}) :
   Lemma (Atlas.KeySchedule.ActiveEndpointStartup.select (Ep.initial_client cfg clock)) =
@@ -278,13 +282,13 @@ let fresh_step (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
 
 let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
-  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ PC.realizes_p256 f.p256})
+  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ PC.realizes_p256 f.p256 /\ Bound.limit <= n})
   (b:N.limits) (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript)
   (st:T.state Ep.local{ok f.profiles clock st /\ Client.tracks (End.kernel keys bs f clock tail ()) st.world /\
     Seed.tracks st.world}) (a:N.action) :
   Lemma (D.supported (T.step b (End.kernel keys bs f clock tail ()) st a) (ok f.profiles clock)) =
   let k = End.kernel keys bs f clock tail () in
-  FStar.Classical.forall_intro (End.dispatch keys bs f clock tail ());
+  FStar.Classical.forall_intro (Keyed.kernel #pub #time #n keys bs f clock tail ());
   let d = T.step b k st a in
   let goal = ok f.profiles clock in
   let w = st.world in
@@ -373,5 +377,7 @@ let registration (e:C.setup) (profiles:TLS13.Types.hostname -> P.profile) (clock
   assert ((F.control e z).base == C.observed e.index st);
   let one (id:N.sid) : Lemma (match Reg.registration clock id (F.control e z).base with
     | None -> True | Some (c,img) -> Turn.tracks (profiles c.Reg.name) id c.Reg.start (Some img) st.world) =
-    assert (entry profiles clock st id) in
+    assert (entry profiles clock st id);
+    match Reg.registration clock id (F.control e z).base with | None -> () | Some (c,img) ->
+      Keyed.tracks_lower (profiles c.Reg.name) id c.Reg.start (Some img) st.world in
   FStar.Classical.forall_intro one
