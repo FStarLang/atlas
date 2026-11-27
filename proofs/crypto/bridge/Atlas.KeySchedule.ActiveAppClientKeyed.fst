@@ -49,7 +49,24 @@ let feed (s:stage) (bs:B.bytes) = match s with
 // public data (the ServerHello transcript and the cursor).
 let keyed (cfg:CS.connection_config) (raw:B.bytes) (pc:Ph.cursor) (ep:Ep.local) : prop =
   exists (origin:CS.connection_state{Prefix.pending origin}).
+    Some? origin.cs_model.model_handshake.hs_start /\
     Exact.projection cfg raw origin /\ Exact.next cfg raw origin pc ep N.Running
+
+private let start_frame (origin:CS.connection_state{Prefix.pending origin}) (phase:nat{phase <= 2}) :
+  Lemma ((Prefix.state origin phase).cs_model.model_handshake.hs_start == origin.cs_model.model_handshake.hs_start) =
+  reveal_opaque (`%Prefix.state) Prefix.state
+
+// A keyed client still holds its startup offer.
+let started (cfg:CS.connection_config) (raw:B.bytes) (pc:Ph.cursor) (ep:Ep.local) :
+  Lemma (requires keyed cfg raw pc ep /\ (Ph.Keys? pc \/ Ph.Installed? pc))
+    (ensures Some? ep.conn.cs_model.model_handshake.hs_start) =
+  eliminate exists (origin:CS.connection_state{Prefix.pending origin}).
+    Some? origin.cs_model.model_handshake.hs_start /\
+    Exact.projection cfg raw origin /\ Exact.next cfg raw origin pc ep N.Running
+  with (match pc with
+    | Ph.Keys (Ph.Install i) _ _ _ | Ph.Keys (Ph.DrainKeys i) _ _ _ -> start_frame origin i
+    | Ph.Keys Ph.Probe _ _ _ | Ph.Installed _ -> start_frame origin 2
+    | _ -> ())
 
 let derived (v:Turn.image) : option stage =
   match v.Turn.cursor.W.progress with
@@ -211,6 +228,7 @@ private let keys_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= 
   let av = min offered (B.length pnd) in let bs' = input s offered in
   take_length pnd av;
   eliminate exists (origin:CS.connection_state{Prefix.pending origin}).
+    Some? origin.cs_model.model_handshake.hs_start /\
     Exact.projection p.cfg raw origin /\ Exact.next p.cfg raw origin (Ph.Keys phase ticks physical ahead) ep N.Running
   with (
     room origin phase ticks physical ahead ep;
@@ -221,6 +239,35 @@ private let keys_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= 
     let q = Exact.run p.cfg raw origin phase ticks ep.physical ep.ahead ep [] B.empty av cap in
     let pc,status = Ph.key_next p.cfg raw phase ticks physical ahead in
     if q.outcome = N.Running then assert (keyed p.cfg raw pc q.local'))
+
+// The exact native key-installation drive, for every attacker input.
+let key_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= n}) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x})
+  (p:U.profile) (raw:B.bytes) (phase:Ph.phase) (ticks:pos) (physical:B.bytes)
+  (ahead:Atlas.KeySchedule.ActivePairReaderState.pending)
+  (ep:Ep.local{keyed p.cfg raw (Ph.Keys phase ticks physical ahead) ep}) (h:N.rng_history) (net:B.bytes) (cap:nat) (work:pos) :
+  Lemma (exists (q:N.quantum Ep.local N.Client (B.length net) cap).
+    (End.kernel keys bs f clock tail ()).drive N.Client ep h net cap work == D.Return q /\
+    q.consumed == 0 /\ q.emitted == B.empty /\ q.draws == [] /\ q.milestones == [] /\
+    (let pc,status = Ph.key_next p.cfg raw phase ticks physical ahead in
+      q.outcome == status /\ (status == N.Running ==> keyed p.cfg raw pc q.local'))) =
+  eliminate exists (origin:CS.connection_state{Prefix.pending origin}).
+    Some? origin.cs_model.model_handshake.hs_start /\
+    Exact.projection p.cfg raw origin /\ Exact.next p.cfg raw origin (Ph.Keys phase ticks physical ahead) ep N.Running
+  with (
+    room origin phase ticks physical ahead ep;
+    let p' = f.profiles ep.conn.cs_model.model_config.config_server_name in
+    End.client keys bs f clock tail () ep h net cap work;
+    Setup.installed p' f.hello f.x f.protected.installs (End.checks f tail) p.cfg raw origin phase ticks ep
+      h net cap work [] B.empty;
+    let q = Exact.run p.cfg raw origin phase ticks ep.physical ep.ahead ep [] B.empty (B.length net) cap in
+    let pc,status = Ph.key_next p.cfg raw phase ticks physical ahead in
+    (if q.outcome = N.Running then assert (keyed p.cfg raw pc q.local'));
+    introduce exists (q:N.quantum Ep.local N.Client (B.length net) cap).
+      (End.kernel keys bs f clock tail ()).drive N.Client ep h net cap work == D.Return q /\
+      q.consumed == 0 /\ q.emitted == B.empty /\ q.draws == [] /\ q.milestones == [] /\
+      (q.outcome == status /\ (status == N.Running ==> keyed p.cfg raw pc q.local')) with q and ())
 
 let kernel (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= n}) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
