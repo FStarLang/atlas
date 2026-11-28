@@ -374,6 +374,36 @@ let normalized (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
       | None,None -> inner s a db)
     else (bypass keys bs f clock expand limit e rest s a; inner s a db)
 
+module CU = Atlas.KeySchedule.ActiveAppControllerUnread
+module Budget = Atlas.KeySchedule.ActiveAppControllerBudget
+
+private let unfolded (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (expand:Write.expansions)
+  (limit:nat) (e:C.setup) (rest:CW.drive e) :
+  Lemma (controller keys bs f clock expand limit e rest == (if SZ.v clock > 0
+    then KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))
+    else Fin.controller keys bs f clock expand limit e rest)) =
+  assert (controller keys bs f clock expand limit e rest == (if SZ.v clock > 0
+    then KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))
+    else Fin.controller keys bs f clock expand limit e rest)) by
+    (FStar.Tactics.norm [delta_only [`%controller];zeta]; FStar.Tactics.trefl ())
+
+// The replay drive never reads a sealed application key.
+let reads (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (expand:Write.expansions)
+  (limit:nat) (e:C.setup) (rest:CW.drive e) (tail:CU.unread_drive e rest) (s:F.state) (a:N.action) :
+  Lemma (Atlas.KeySchedule.ActiveAppCoreTest.unread (CW.tick e (controller keys bs f clock expand limit e rest) s a)) =
+  unfolded keys bs f clock expand limit e rest;
+  CU.tick e (controller keys bs f clock expand limit e rest) (CU.drive keys bs f clock expand limit e rest tail) s a
+
+// ... and keeps the fallback's per-turn query budget.
+let budget (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (expand:Write.expansions)
+  (limit:nat) (e:C.setup) (rest:CW.drive e) (calls:nat{calls >= 11}) (tail:Budget.bounded e rest calls) (s:F.state) (a:N.action) :
+  Lemma (SSProve.QueryBound.bounded (CW.tick e (controller keys bs f clock expand limit e rest) s a) calls) =
+  unfolded keys bs f clock expand limit e rest;
+  Budget.tick e (controller keys bs f clock expand limit e rest) calls (Budget.drive keys bs f clock expand limit e rest calls tail) s a
+
 let application (#t:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
@@ -384,6 +414,7 @@ let application (#t:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
   (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
+  (rest_reads:CU.unread_drive e rest)
   (residual:B.costs e (replay keys bs f clock tail profile e))
   (other:(z:B.state e (replay keys bs f clock tail profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
@@ -394,4 +425,44 @@ let application (#t:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
   [@@FStar.Attributes.inline_let_vc] let normal = normalized keys bs f clock expand limit e rest norm in
   [@@FStar.Attributes.inline_let_vc] let cost = cost keys bs f clock tail profile e residual in
   [@@FStar.Attributes.inline_let_vc] let run = turns keys bs f clock tail profile e expand limit rest residual other in
-  B.application #t e dom go normal cost run
+  B.application #t e dom go normal cost run (reads keys bs f clock expand limit e rest rest_reads)
+
+// The closed form: no scheduler certificate; the query budget is `calls`
+// per turn for any `calls >= 11` that bounds the fallback drive.
+let closed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
+    Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
+    Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
+  (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
+  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
+  (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
+  (rest_reads:CU.unread_drive e rest) (calls:nat{calls >= 11}) (rest_calls:Budget.bounded e rest calls)
+  (residual:B.costs e (replay keys bs f clock tail profile e))
+  (other:(z:B.state e (replay keys bs f clock tail profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
+      R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
+      not (handled keys bs f clock (F.control e z) a) /\ chosen f clock e.index (F.control e z) a == None} ->
+    Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a (residual z a) d})))
+  (lim:nat{2*(e.limits.actions*calls+2) <= lim})
+  (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
+  (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
+  Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail profile e) (controller keys bs f clock expand limit e rest)
+      (normalized keys bs f clock expand limit e rest norm) (cost keys bs f clock tail profile e residual)
+      (turns keys bs f clock tail profile e expand limit rest residual other)
+      calls (budget keys bs f clock expand limit e rest calls rest_calls) e.pr lim adv preprocess
+      entry sodh xtr xpd hash endpoint_hash early outputs))
+    (ensures B.secure e (replay keys bs f clock tail profile e) (controller keys bs f clock expand limit e rest)
+      (normalized keys bs f clock expand limit e rest norm) (cost keys bs f clock tail profile e residual)
+      (turns keys bs f clock tail profile e expand limit rest residual other)
+      calls (budget keys bs f clock expand limit e rest calls rest_calls) e.pr lim adv preprocess
+      entry sodh xtr xpd hash endpoint_hash early outputs) =
+  [@@FStar.Attributes.inline_let_vc] let dom = replay #pub #time #n #count keys bs f clock tail profile e in
+  [@@FStar.Attributes.inline_let_vc] let go = controller keys bs f clock expand limit e rest in
+  [@@FStar.Attributes.inline_let_vc] let normal = normalized keys bs f clock expand limit e rest norm in
+  [@@FStar.Attributes.inline_let_vc] let cost = cost keys bs f clock tail profile e residual in
+  [@@FStar.Attributes.inline_let_vc] let run = turns keys bs f clock tail profile e expand limit rest residual other in
+  B.closed e dom go normal cost run (reads keys bs f clock expand limit e rest rest_reads)
+    calls (budget keys bs f clock expand limit e rest calls rest_calls) e.pr lim adv preprocess
+    entry sodh xtr xpd hash endpoint_hash early outputs

@@ -117,3 +117,29 @@ let program (#z:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) 
     if CW.enabled e pc act then drive pc act in
   FStar.Classical.forall_intro_2 tick;
   Test.program_budget m a CW.view fuel calls u
+
+module KT = Atlas.KeySchedule.ActiveAppClientKeyTurn
+module CD = Atlas.KeySchedule.ActiveAppClientDispatch
+
+// The client dispatchers (key installation, offer/DH) answer with a return,
+// so the full replay drive keeps the controller's per-turn budget.
+let dispatched (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (expand:Write.expansions)
+  (limit:nat) (e:C.setup) (rest:CW.drive e) (calls:nat{calls >= 11}) (tail:bounded e rest calls) :
+  bounded e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))) calls =
+  let inner = controller keys bs f clock expand limit e rest calls tail in
+  fun s a -> match KT.select f.profiles clock e.index s a,CD.select f clock e.index s a with
+    | Some _,_ | None,Some _ -> () | None,None -> inner s a
+
+let drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (expand:Write.expansions)
+  (limit:nat) (e:C.setup) (rest:CW.drive e) (calls:nat{calls >= 11}) (tail:bounded e rest calls) :
+  bounded e (if SZ.v clock > 0
+    then KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))
+    else Fin.controller keys bs f clock expand limit e rest) calls =
+  fun s a -> if SZ.v clock > 0 then dispatched keys bs f clock expand limit e rest calls tail s a
+    else controller keys bs f clock expand limit e rest calls tail s a
+
+let tick (e:C.setup) (go:CW.drive e) (calls:nat) (u:bounded e go calls) (s:F.state) (a:N.action) :
+  Lemma (Q.bounded (CW.tick e go s a) calls) =
+  if CW.enabled e s a then u s a

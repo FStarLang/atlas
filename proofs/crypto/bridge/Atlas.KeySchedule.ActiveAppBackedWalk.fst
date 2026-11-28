@@ -215,8 +215,22 @@ private let widen (p q k x y:real) : Lemma
   (requires SSProve.Game.gap_le p q (k +. 2.0R *. x) /\ x <=. y)
   (ensures SSProve.Game.gap_le p q (k +. 2.0R *. y)) = ()
 
+module Unread = Atlas.KeySchedule.ActiveAppUnread
+
+// The primitive (DR/RH/ER) part of `Core.certified`; the scheduler part
+// (`Core.unread`) is discharged from the drive.
+let primitive (#t:Type0) (r:Core.reduction t) =
+  forall random. let prog = Core.program_at r random in
+    TLS.DPatternReduction.assumptions r.pr r.parse r.dh 0 r.limit prog false r.preprocess /\
+    (forall bit. TLS.RealHybrid.assumptions (TLS.RealHybrid.context r.pr r.parse r.dh 0 r.limit prog false bit) r.entry r.sodh r.xtr r.xpd r.hash) /\
+    (forall bit. TLS.EndpointReduction.assumptions (TLS.RealHybrid.context r.pr r.parse r.dh 0 r.limit prog false bit) r.endpoint_hash r.early r.outputs)
+
+let certify (#t:Type0) (r:Core.reduction t) :
+  Lemma (requires primitive r /\ Core.unread (SSProve.Oracle.bind r.before r.after)) (ensures Core.certified r) = ()
+
 let application (#t:Type0) (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:costs e dom) (run:turns e dom go cost)
-  (red:Core.reduction t{Core.certified red /\ red.pr == e.pr /\ red.parse == e.parse /\
+  (reads:(s:F.state -> a:N.action -> Lemma (Core.unread (CW.tick e go s a))))
+  (red:Core.reduction t{primitive red /\ red.pr == e.pr /\ red.parse == e.parse /\
     red.dh == Atlas.KeySchedule.DH.completion e.dh /\ red.adversary.act == e.strategy /\
     SSProve.Oracle.bind red.before red.after == Test.program (model e dom go norm cost run) red.adversary CW.view e.limits.actions (initial e dom)}) :
   Lemma (let m = model e dom go norm cost run in let play = T.experiment e.limits e.kernel e.strategy in let track = Policy.policy Ep.project in
@@ -232,6 +246,8 @@ let application (#t:Type0) (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back
     local e dom go norm cost run u a (fun _ -> 0.0R) (fun _ -> 0.0R) in
   let clean (u:state e dom) : Lemma (Test.ready track e.index CW.view (W.aligned m u)) =
     assert (W.aligned m u == (fst (fst u),E.Normal (F.control e u,snd (fst u)))); CW.ready e u in
+  let tick (pc:F.state) (act:N.action) : Lemma (Core.unread (m.tick pc act)) = reads pc act in
+  FStar.Classical.forall_intro_2 tick; Unread.program m red.adversary CW.view fuel z; certify red;
   Test.application m red track e.index CW.view fuel z law clean;
   Test.charge_bound m track red.adversary e.index CW.view (risk e dom cost) bound fuel z;
   let play = T.run m.b m.k m.a fuel (m.native z) in
@@ -240,3 +256,51 @@ let application (#t:Type0) (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back
   let x = D.expect #(W.marked Ep.local F.state) d (Test.charge track red.adversary e.index CW.view) in
   let y = W.budget m (risk e dom cost) fuel z +. D.expect #(W.marked Ep.local F.state) d (Test.remainder track red.adversary e.index CW.view) in
   widen (Index.part play red.adversary false e.index) (Index.part play red.adversary true e.index) (Core.cost red) x y
+
+// The cut-route fields `pair`/`fuel` of a reduction are unused by the sealed
+// route; any well-formed pair fills them.
+private let unused_pair : Atlas.KeySchedule.ActiveAppFreshPair.client & Atlas.KeySchedule.ActiveAppFreshPair.server =
+  let r = Atlas.KeySchedule.NoPSKExecution.make_nodes 0 0 [] [] in
+  P.address r.Atlas.KeySchedule.NoPSKExecution.client_application, P.address r.Atlas.KeySchedule.NoPSKExecution.server_application
+
+// The closed form: the reduction is built from the experiment itself, so no
+// caller supplies a scheduler certificate. Its prefix is the whole scheduled
+// program (`before` is trivial); its query budget is `fuel * calls`; the only
+// remaining hypotheses are the primitive (DR/RH/ER) assumptions at that
+// program and the per-tick drive facts (`reads`, `calls`).
+let reduction (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:costs e dom) (run:turns e dom go cost)
+  (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.limits.actions*calls+2) <= limit})
+  (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
+  (entry sodh xtr xpd hash endpoint_hash early outputs:real) : Core.reduction unit =
+  let m = model e dom go norm cost run in let fuel = e.limits.actions in let z = initial e dom in
+  let tick (pc:F.state) (act:N.action) : Lemma (SSProve.QueryBound.bounded (m.tick pc act) calls) = bound pc act in
+  FStar.Classical.forall_intro_2 tick; Test.program_budget m adv CW.view fuel calls z;
+  {Core.pr=e.pr;dh=Atlas.KeySchedule.DH.completion e.dh;limit;parse=e.parse;
+   before=SSProve.Oracle.Ret ();after=(fun () -> Test.program m adv CW.view fuel z);queries=fuel*calls;
+   pair=(fun _ -> unused_pair);fuel=(fun _ -> 0);
+   adversary=adv;preprocess;entry;sodh;xtr;xpd;hash;endpoint_hash;early;outputs}
+
+let secure (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:costs e dom) (run:turns e dom go cost)
+  (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.limits.actions*calls+2) <= limit})
+  (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
+  (entry sodh xtr xpd hash endpoint_hash early outputs:real) : prop =
+  let red = reduction e dom go norm cost run calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
+  let m = model e dom go norm cost run in let play = T.experiment e.limits e.kernel e.strategy in let track = Policy.policy Ep.project in
+  let fuel = e.limits.actions in let z = initial e dom in
+  SSProve.Game.gap_le (Index.part play adv false e.index) (Index.part play adv true e.index)
+    (Core.cost red +. 2.0R *. (W.budget m (risk e dom cost) fuel z +.
+      D.expect (W.walk m fuel z) (Test.remainder track adv e.index CW.view)))
+
+let closed (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:costs e dom) (run:turns e dom go cost)
+  (reads:(s:F.state -> a:N.action -> Lemma (Core.unread (CW.tick e go s a))))
+  (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
+  (pr:TLS.Crypto.primitives{pr == e.pr}) (limit:nat{2*(e.limits.actions*calls+2) <= limit})
+  (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
+  (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
+  Lemma (requires primitive (reduction e dom go norm cost run calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs))
+    (ensures secure e dom go norm cost run calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs) =
+  let red = reduction e dom go norm cost run calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
+  assert (SSProve.Oracle.bind red.before red.after == Test.program (model e dom go norm cost run) adv CW.view e.limits.actions (initial e dom));
+  application e dom go norm cost run reads red
