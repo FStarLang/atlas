@@ -27,7 +27,7 @@ let pm : real = W.point_mass 256
 
 let uniform_mass () : Lemma (D.mass (S.uniform 256) == 1.0R) = S.uniform_mass 256
 
-private let rec zero (#a:Type0) (d:D.dist a) : Lemma (D.expect d (fun _ -> 0.0R) == 0.0R) (decreases d) =
+let rec zero (#a:Type0) (d:D.dist a) : Lemma (D.expect d (fun _ -> 0.0R) == 0.0R) (decreases d) =
   match d with | D.Return _ | D.Abort -> () | D.Choice l r | D.Weighted _ l r -> zero l; zero r
 
 private let equal (t k:S.secret) = k = t

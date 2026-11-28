@@ -26,11 +26,11 @@ let step (c:A.client) (s:A.server) (q:F.request) (db:F.state) : D.dist (E.result
 
 let size (db:F.state) = List.length (db CAT).log.entries + List.length (db SAT).log.entries
 
-private let rec remove_short (#n:name) (h:H.raw) (es:list (L.entry n)) :
+let rec remove_short (#n:name) (h:H.raw) (es:list (L.entry n)) :
   Lemma (ensures List.length (L.remove h es) <= List.length es) (decreases es) =
   match es with | [] -> () | _::tl -> remove_short h tl
 
-private let insert_size (db:F.state) (h:H.output_handle) (hon:bool) (v:S.secret) :
+let insert_size (db:F.state) (h:H.output_handle) (hon:bool) (v:S.secret) :
   Lemma (let n = H.name_of h in let st = db n in let e:L.entry n = {source=h;target=h;honest=hon;value=v} in
     size (F.put db n (K.install st h h hon v (L.put e st.log))) <= size db + 1) =
   remove_short h (db (H.name_of h)).log.entries;
@@ -67,7 +67,7 @@ let issue_rule (db:F.state) (h:H.output_handle) (hon:bool) (v:S.secret) (inv:F.s
        D.supported_bind draws commit ok) else each v);
   assert (D.supported d ok); D.supported_map d (F.finish db n) post
 
-private let issue_size (db:F.state) (h:H.output_handle) (hon:bool) (v:S.secret) :
+let issue_size (db:F.state) (h:H.output_handle) (hon:bool) (v:S.secret) :
   Lemma (D.supported (F.issue h hon v db) (Ho.outcome #unit (fun _ st -> size st <= size db + 1))) =
   FStar.Classical.forall_intro (insert_size db h hon);
   assert (size (F.put db (H.name_of h) (db (H.name_of h))) == size db);
