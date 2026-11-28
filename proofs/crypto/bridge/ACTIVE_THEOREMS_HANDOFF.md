@@ -1,8 +1,36 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**2026-11-27 | `keyschedule_crypto_proof` | see `git log` for the latest proof commit; no uncommitted proof files.**
-The full `verify-classical` target passes through `ClassicalBuild` and
-`ClassicalSecurity`. **None of the three end-to-end theorems is closed.**
+**`keyschedule_crypto_proof` at `dda3f424` | full `verify-classical` green.**
+
+Current status, newest first:
+- **Secrecy reduction closed, but its cost is not yet small.**
+  `ActiveAppReplayWalk.exhaustive` proves the joint real/random gap bound for
+  the actual native scheduler. Its only hypothesis is `BackedWalk.primitive`
+  (the DR/RH/ER primitive games). There is no scheduler certificate, no
+  `at_cut`/vacancy premise, and no caller-supplied `residual`/`other`/`rest`.
+  - `unread` is a syntactic discipline: `ActiveAppUnread` and
+    `ActiveAppControllerUnread`.
+  - The query budget comes from `ActiveAppControllerBudget.tick`.
+  - Every turn without an exact coupling is run apart
+    (`ActiveAppApart.apart`, an independent product) and charged 1 in
+    `W.budget` (`ReplayWalk.uncovered`).
+  - Uncovered turns: client protected reads and checks, the client's drives
+    after it accepts the server Finished, the server's post-Finished drives,
+    and client turns after an X25519 miss. Each of these costs 1, and honest
+    runs contain them, so **the bound is still vacuous**.
+- **Core secrecy.** `ActiveAppCoreTest.security` uses the sealed route: the
+  key stream is lazily sampled, and outputs stay sealed until nomination.
+- **Authentication.** `ClassicalSecurity.authentication` is the pair-model
+  bound under `Sec.usable`/`Sec.crypto`/`S.checked`. It is unchanged.
+- **Next:** an exact coupling for the client Reading drives on a `locate`
+  hit, to drive their cost to 0. Reuse the pair reader machine:
+  `ActivePairReaderState`, `ActivePairReadSuccessor.running`,
+  `ActivePairReaderContinuation`, and `J.installed`, keyed by the cached
+  SHT. Then cover misses by asking the Core for dishonest handshake secrets
+  (BDEFKK `DHEXP` with an adversarial share). Then cover the server's read of
+  the client Finished.
+
+Earlier status (kept for history):
 The checked server path reaches production of Finished and derives both
 application secrets. The global scheduler now carries `Registration.tracks`
 for every live client, and the registered client's offer, P-256 and X25519
