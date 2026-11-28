@@ -466,3 +466,68 @@ let closed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
   B.closed e dom go normal cost run (reads keys bs f clock expand limit e rest rest_reads)
     calls (budget keys bs f clock expand limit e rest calls rest_calls) e.pr lim adv preprocess
     entry sodh xtr xpd hash endpoint_hash early outputs
+
+module Apart = Atlas.KeySchedule.ActiveAppApart
+
+// Every turn no exact dispatcher covers yet is run apart and charged in full.
+let uncovered (e:C.setup) (dom:B.domain e) : B.costs e dom = fun _ _ -> 1.0R
+
+let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
+    Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
+    Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
+  (expand:Write.expansions) (limit:nat) (rest:CW.drive e)
+  (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
+  (z:B.state e (replay keys bs f clock tail profile e)) (a:N.action{CW.enabled e (F.control e z) a /\
+      R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
+      not (handled keys bs f clock (F.control e z) a) /\ chosen f clock e.index (F.control e z) a == None}) :
+  Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a
+    (uncovered e (replay keys bs f clock tail profile e) z a) d}) =
+  Apart.apart e (Fin.controller keys bs f clock expand limit e rest)
+    (Atlas.KeySchedule.ActiveAppBackedController.controller keys bs f clock expand limit () e rest norm) z a
+
+// Fully closed: no residual-coupling premise remains; uncovered turns are an
+// explicit cost inside `W.budget`.
+let exhaustive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
+    Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
+    Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
+  (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
+  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
+  (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
+  (rest_reads:CU.unread_drive e rest) (calls:nat{calls >= 11}) (rest_calls:Budget.bounded e rest calls)
+  (lim:nat{2*(e.limits.actions*calls+2) <= lim})
+  (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
+  (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
+  Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail profile e) (controller keys bs f clock expand limit e rest)
+      (normalized keys bs f clock expand limit e rest norm) (cost keys bs f clock tail profile e (uncovered e (replay keys bs f clock tail profile e)))
+      (turns keys bs f clock tail profile e expand limit rest (uncovered e (replay keys bs f clock tail profile e))
+        (apart keys bs f clock tail profile e expand limit rest norm))
+      calls (budget keys bs f clock expand limit e rest calls rest_calls) e.pr lim adv preprocess
+      entry sodh xtr xpd hash endpoint_hash early outputs))
+    (ensures B.secure e (replay keys bs f clock tail profile e) (controller keys bs f clock expand limit e rest)
+      (normalized keys bs f clock expand limit e rest norm) (cost keys bs f clock tail profile e (uncovered e (replay keys bs f clock tail profile e)))
+      (turns keys bs f clock tail profile e expand limit rest (uncovered e (replay keys bs f clock tail profile e))
+        (apart keys bs f clock tail profile e expand limit rest norm))
+      calls (budget keys bs f clock expand limit e rest calls rest_calls) e.pr lim adv preprocess
+      entry sodh xtr xpd hash endpoint_hash early outputs) =
+  closed keys bs f clock tail profile e expand limit rest norm rest_reads calls rest_calls
+    (uncovered e (replay keys bs f clock tail profile e)) (apart keys bs f clock tail profile e expand limit rest norm)
+    lim adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs
+
+// The fallback for uncovered turns is irrelevant to soundness (they are run
+// apart and charged), so an idle drive suffices: no drive premise remains.
+let idle (e:C.setup) : CW.drive e = fun s _ -> SSProve.Oracle.Ret s
+
+let idle_normal (e:C.setup) : Atlas.KeySchedule.ActiveAppBackedController.normalized e (idle e) =
+  fun s a db -> assert (E.run (SSProve.Oracle.Ret #TLS.Core.request #TLS.Core.response s) (C.step e) db == D.Return (E.Normal (s,db)))
+
+let idle_reads (e:C.setup) : CU.unread_drive e (idle e) = fun s a -> ()
+
+let idle_calls (e:C.setup) (calls:nat) : Budget.bounded e (idle e) calls = fun s a -> ()
