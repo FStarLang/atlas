@@ -126,6 +126,8 @@ _cache/Atlas.KeySchedule.ActiveAppScheduler.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppPeerHistory.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppPrefixWalk.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppPrefixTest.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppUnread.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppControllerUnread.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppFlightPlan.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppController.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppFlightCache.fst.checked \
