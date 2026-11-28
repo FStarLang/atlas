@@ -71,3 +71,42 @@ let later (origin:CS.connection_model) (st:CS.connection_state) (v:F.entry) (key
         CS.traffic_key_material_for_secret (CS.negotiated_aead_alg hs) (secret v key))) =
   checkpoint origin st.cs_model;
   read st v key bit db
+
+module Derive = Atlas.KeySchedule.ActiveClientDerivationLaw
+module Flight = Atlas.KeySchedule.ActiveClassicalFlight
+module X25519 = Atlas.KeySchedule.X25519
+module Ep = Atlas.KeySchedule.ActiveBufferedEndpoint
+module Lem = TLS13.ConnectionState.Lemmas
+
+// A consistent client's shared secret is its own DH value on the startup
+// scalar and the ServerHello share; both are fixed after the ServerHello.
+// So the value Derive.shared predicts at the ServerHello cursor (and that
+// ActiveAppClientRegistration.matched installs in the cache on a locate hit)
+// is the shared secret at every later state that keeps the hellos.
+let own (f:Flight.functions) (x:X25519.functions{X25519.realizes x}) (c0:Ep.local{Derive.selected c0})
+  (st:CS.connection_state) (key:Cr.x25519_shared_secret)
+  : Lemma (requires (let h = c0.conn.cs_model.model_handshake in
+      Derive.shared f x c0 == Some key /\
+      dfst (Some?.v (CS.server_hello_kex (Some?.v h.hs_server_hello))) == Cr.KexX25519 /\
+      Stable.fixed c0.conn.cs_model st.cs_model /\
+      Reach.connection_state_consistent st /\ st.cs_model.model_config.config_role == CS.ClientEndpoint /\
+      Some? st.cs_model.model_handshake.hs_keys.ks_shared_secret))
+    (ensures st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some key) =
+  Lem.lemma_consistent_shared_secret_stable_client_x25519_projection st
+
+let located (f:Flight.functions) (x:X25519.functions{X25519.realizes x}) (c0:Ep.local{Derive.selected c0})
+  (st:CS.connection_state) (v:F.entry) (key:Cr.x25519_shared_secret) (bit:bool) (db:DB.state)
+  : Lemma (requires (let h = c0.conn.cs_model.model_handshake in let hs = st.cs_model.model_handshake in
+      Derive.shared f x c0 == Some key /\ F.resident v key bit db /\
+      dfst (Some?.v (CS.server_hello_kex (Some?.v h.hs_server_hello))) == Cr.KexX25519 /\
+      Some? h.hs_client_hello /\ Corr.transcript_checkpoint_bytes Id.TH_SH h == Some v.transcript /\
+      Stable.fixed c0.conn.cs_model st.cs_model /\
+      Reach.connection_state_consistent st /\ st.cs_model.model_config.config_role == CS.ClientEndpoint /\
+      Some? hs.hs_keys.ks_shared_secret /\ Some? hs.hs_keys.ks_server_handshake_traffic))
+    (ensures (let hs = st.cs_model.model_handshake in
+      X.decode v.server.value == secret v key /\
+      Some?.v hs.hs_keys.ks_server_handshake_traffic ==
+        CS.traffic_key_material_for_secret (CS.negotiated_aead_alg hs) (secret v key))) =
+  own f x c0 st key;
+  checkpoint c0.conn.cs_model st.cs_model;
+  read st v key bit db
