@@ -34,16 +34,32 @@ module CM = TLS13.Impl.ConnectionState.Model
 module B = TLS13.Bytes
 module SZ = FStar.SizeT
 module D = SSProve.Distribution
+module Hello = Atlas.KeySchedule.ClientHelloSampling
+module HS = Atlas.KeySchedule.ActiveClientHelloStable
+module CP = Atlas.KeySchedule.ActiveClientOfferProjection
+module Check = Atlas.KeySchedule.ActiveClientCheckProjection
+module Guard = Atlas.KeySchedule.ActiveInitializedProjection
+module Proj = Atlas.KeySchedule.ActiveTraceProjection
 
 noeq type stage =
   | Offering : Turn.image -> stage
   | Keyed : raw:B.bytes -> pc:Ph.cursor -> pending:B.bytes -> stage
+  // Protected reads: the reply and the consumed prefix depend on the
+  // handshake traffic key, so the public replay keeps only the transcript.
+  | Reading : raw:B.bytes -> stage
 
-let pending_of (s:stage) = match s with | Offering v -> v.Turn.pending | Keyed _ _ q -> q
+let pending_of (s:stage) = match s with | Offering v -> v.Turn.pending | Keyed _ _ q -> q | Reading _ -> B.empty
+
+let pinned (s:stage) = not (Reading? s)
+
+// Stages whose next drive is a protected read (or later).
+let reads (s:stage) : option B.bytes = match s with
+  | Keyed raw (Ph.Installed _) _ | Reading raw -> Some raw | _ -> None
 
 let feed (s:stage) (bs:B.bytes) = match s with
   | Offering v -> Offering ({v with Turn.pending=B.append v.Turn.pending bs})
   | Keyed raw pc q -> Keyed raw pc (B.append q bs)
+  | Reading raw -> Reading raw
 
 // The installed key-schedule origin is existential: the stage records only
 // public data (the ServerHello transcript and the cursor).
@@ -68,6 +84,14 @@ let started (cfg:CS.connection_config) (raw:B.bytes) (pc:Ph.cursor) (ep:Ep.local
     | Ph.Keys Ph.Probe _ _ _ | Ph.Installed _ -> start_frame origin 2
     | _ -> ())
 
+// After installation the client keeps its ServerHello transcript, offer and
+// shared secret (HS.fixed relative to the installed origin), hence its
+// handshake-key address (HS.address) and traffic secret (ActiveTargetMaterial).
+let reading (cfg:CS.connection_config) (raw:B.bytes) (ep:Ep.local) : prop =
+  HS.entered ep.conn.cs_model /\
+  (exists (origin:CS.connection_state{Prefix.pending origin}).
+    Exact.projection cfg raw origin /\ HS.fixed (Prefix.state origin 2).cs_model ep.conn.cs_model)
+
 let derived (v:Turn.image) : option stage =
   match v.Turn.cursor.W.progress with
   | W.Received sh raw ticks _ -> if Some? (CS.server_hello_kex sh) then
@@ -84,7 +108,7 @@ let advance (p:U.profile) (s:stage) (offered cap:nat) : option (N.reply & stage)
   | Keyed raw (Ph.Keys phase ticks physical ahead) q ->
     let pc,status = Ph.key_next p.cfg raw phase ticks physical ahead in
     Some (N.Output B.empty status,Keyed raw pc (B.drop 0 q))
-  | Keyed _ _ _ -> None
+  | Keyed _ _ _ | Reading _ -> None
 
 let update (p:U.profile) (id:N.sid) (old:option stage) (a:N.action) (r:N.reply) : option stage =
   match old with | None -> None | Some s ->
@@ -92,7 +116,8 @@ let update (p:U.profile) (id:N.sid) (old:option stage) (a:N.action) (r:N.reply) 
   | N.Start _ _,N.Started i | N.Disconnect i,N.Ok -> if id = i then None else old
   | N.Feed i bs,N.Ok -> if id = i then Some (feed s bs) else old
   | N.Drive i offered cap,N.Output _ status -> if i <> id then old else
-    (match advance p s offered cap with | Some (expected,next) ->
+    (match reads s with Some raw -> if status = N.Running then Some (Reading raw) else None | None ->
+    match advance p s offered cap with | Some (expected,next) ->
       if r = expected && status = N.Running then Some next else None | None -> None)
   | _ -> old
 
@@ -103,10 +128,12 @@ let rec replay (p:U.profile) (id:N.sid) (start:nat) (seed:option stage) (h:N.his
 let local_agrees (p:U.profile) (s:stage) (ep:Ep.local) : prop = match s with
   | Offering v -> U.aligned p v.Turn.cursor ep
   | Keyed raw pc _ -> keyed p.cfg raw pc ep
+  | Reading raw -> reading p.cfg raw ep
 
 let agrees (p:U.profile) (s:option stage) (slot:option (N.cell Ep.local)) : prop =
   match s with | None -> True | Some s -> match slot with | None -> False | Some c ->
-    c.side == N.Client /\ c.live /\ local_agrees p s c.local /\ c.pending == pending_of s
+    c.side == N.Client /\ c.live /\ CP.domain N.Client c.local /\ local_agrees p s c.local /\
+    (pinned s ==> c.pending == pending_of s)
 
 let tracks (p:U.profile) (id:N.sid) (start:nat) (seed:option stage) (w:N.world Ep.local) : prop =
   start <= FStar.List.Tot.length w.public_log /\ agrees p (replay p id start seed w.public_log) (w.at id)
@@ -121,7 +148,7 @@ private let received_none (p:U.profile) (v:Turn.image) (offered cap:nat) :
 
 let update_lower (p:U.profile) (id:N.sid) (old:option stage) (a:N.action) (r:N.reply) :
   Lemma (lower (update p id old a r) == Turn.update p id (lower old) a r) =
-  match old with | None -> () | Some (Keyed _ _ _) -> () | Some (Offering v) ->
+  match old with | None -> () | Some (Keyed _ _ _) | Some (Reading _) -> () | Some (Offering v) ->
   match a,r with
   | N.Drive i offered cap,N.Output _ status ->
     if i = id && ODH.deriving v.Turn.cursor then received_none p v offered cap
@@ -136,10 +163,11 @@ let rec replay_lower (p:U.profile) (id:N.sid) (start:nat) (seed:option Turn.imag
 let tracks_lower (p:U.profile) (id:N.sid) (start:nat) (seed:option Turn.image) (w:N.world Ep.local) :
   Lemma (requires tracks p id start (lift seed) w) (ensures Turn.tracks p id start seed w) =
   replay_lower p id start seed w.public_log;
-  match replay p id start (lift seed) w.public_log with | None | Some (Keyed _ _ _) | Some (Offering _) -> ()
+  match replay p id start (lift seed) w.public_log with | None | Some (Keyed _ _ _) | Some (Reading _) | Some (Offering _) -> ()
 
 let tracks_raise (p:U.profile) (id:N.sid) (start:nat) (seed:option Turn.image) (w:N.world Ep.local) :
-  Lemma (requires Turn.tracks p id start seed w /\ FStar.List.Tot.length w.public_log == start)
+  Lemma (requires Turn.tracks p id start seed w /\ FStar.List.Tot.length w.public_log == start /\
+      (match w.at id with | Some c -> CP.domain c.side c.local | None -> True))
     (ensures tracks p id start (lift seed) w) =
   match seed with | None | Some _ -> ()
 
@@ -147,21 +175,26 @@ let tracks_raise (p:U.profile) (id:N.sid) (start:nat) (seed:option Turn.image) (
 
 let input (s:stage) (offered:nat) = B.take (min offered (B.length (pending_of s))) (pending_of s)
 
-let predicted (#cap:nat) (p:U.profile) (s:stage) (offered:nat)
-  (q:N.quantum Ep.local N.Client (min offered (B.length (pending_of s))) cap) : prop =
+let predicted (#av #cap:nat) (p:U.profile) (s:stage) (offered:nat)
+  (q:N.quantum Ep.local N.Client av cap) : prop =
+  match reads s with
+  | Some raw -> q.outcome == N.Running ==> reading p.cfg raw q.local'
+  | None ->
   match advance p s offered cap with | None -> True | Some (r,next) ->
-    (r == N.Output q.emitted q.outcome /\ q.outcome == N.Running) ==>
+    (av == min offered (B.length (pending_of s)) /\ r == N.Output q.emitted q.outcome /\ q.outcome == N.Running) ==>
       (local_agrees p next q.local' /\ pending_of next == B.drop q.consumed (pending_of s))
 
+// Reads are predicted for every input: the consumed bytes are not public.
 let law (p:U.profile) (k:N.kernel Ep.local) : prop =
-  forall (s:stage) (ep:Ep.local) (h:N.rng_history) (offered cap:nat) (work:pos).
-    local_agrees p s ep ==> D.supported (k.drive N.Client ep h (input s offered) cap work) (predicted #cap p s offered)
+  forall (s:stage) (ep:Ep.local) (h:N.rng_history) (offered cap:nat) (work:pos) (bs:B.bytes).
+    local_agrees p s ep /\ CP.domain N.Client ep /\ (pinned s ==> bs == input s offered) ==>
+      D.supported (k.drive N.Client ep h bs cap work) (predicted #(B.length bs) #cap p s offered)
 
 private let take_length (bs:B.bytes) (n:nat{n <= B.length bs}) : Lemma (B.length (B.take n bs) == n) = ()
 
 private let offer_case (p:U.profile) (k:N.kernel Ep.local{U.dispatch p k}) (v:Turn.image{not (ODH.deriving v.Turn.cursor)})
   (ep:Ep.local{U.aligned p v.Turn.cursor ep}) (h:N.rng_history) (offered cap:nat) (work:pos) :
-  Lemma (D.supported (k.drive N.Client ep h (input (Offering v) offered) cap work) (predicted #cap p (Offering v) offered)) =
+  Lemma (D.supported (k.drive N.Client ep h (input (Offering v) offered) cap work) (predicted #_ #cap p (Offering v) offered)) =
   [@@FStar.Attributes.inline_let_vc] let bs = input (Offering v) offered in
   match v.Turn.cursor.W.progress with
   | W.Prefix (Cursor.Live phase ticks offer) ->
@@ -172,7 +205,7 @@ private let offer_case (p:U.profile) (k:N.kernel Ep.local{U.dispatch p k}) (v:Tu
     (match op with | W.Output _ | W.Input _ _ -> ())
   | W.Prefix Cursor.Closed | W.Received _ _ _ _ ->
     assert (advance p (Offering v) offered cap == None);
-    D.supported_all (k.drive N.Client ep h bs cap work) (predicted #cap p (Offering v) offered)
+    D.supported_all (k.drive N.Client ep h bs cap work) (predicted #_ #cap p (Offering v) offered)
 
 private let derive_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
@@ -180,7 +213,7 @@ private let derive_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
   (name:TLS13.Types.hostname) (v:Turn.image{ODH.deriving v.Turn.cursor})
   (ep:Ep.local{U.aligned (f.profiles name) v.Turn.cursor ep}) (h:N.rng_history) (offered cap:nat) (work:pos) :
   Lemma (D.supported ((End.kernel keys bs f clock tail ()).drive N.Client ep h (input (Offering v) offered) cap work)
-    (predicted #cap (f.profiles name) (Offering v) offered)) =
+    (predicted #_ #cap (f.profiles name) (Offering v) offered)) =
   let p = f.profiles name in let x = v.Turn.cursor in
   let av = min offered (B.length v.Turn.pending) in let bs' = input (Offering v) offered in
   take_length v.Turn.pending av;
@@ -206,7 +239,46 @@ private let derive_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
     Prefix.initial_state origin;
     let pc = Ph.Keys (Ph.DrainKeys 0) ticks x.W.physical x.W.ahead in
     assert (Exact.next p.cfg raw origin pc q.local' N.Running);
-    assert (keyed p.cfg raw pc q.local')
+    assert (keyed p.cfg raw pc q.local');
+    assert (reads (Offering v) == None);
+    assert (local_agrees p (Keyed raw pc (B.drop 0 v.Turn.pending)) q.local')
+
+// Entering the read phase: the installed state is its own fixed origin.
+let enter (p:U.profile) (s:stage) (raw:B.bytes) (ep:Ep.local) :
+  Lemma (requires local_agrees p s ep /\ reads s == Some raw) (ensures reading p.cfg raw ep) =
+  match s with
+  | Reading _ -> ()
+  | Keyed _ (Ph.Installed rd) _ ->
+    eliminate exists (origin:CS.connection_state{Prefix.pending origin}).
+      Some? origin.cs_model.model_handshake.hs_start /\
+      Exact.projection p.cfg raw origin /\ Exact.next p.cfg raw origin (Ph.Installed rd) ep N.Running
+    with (Prefix.state_frame origin 2; Prefix.phase_control origin 2;
+      introduce exists (o:CS.connection_state{Prefix.pending o}).
+        Exact.projection p.cfg raw o /\ HS.fixed (Prefix.state o 2).cs_model ep.conn.cs_model
+      with origin and ())
+
+// Every drive the checked client contract admits keeps the read invariant;
+// this covers the protected-read, validation, signature, Finished and any
+// residual kernel branch alike.
+let keep (p:U.profile) (k:N.kernel Ep.local{Guard.implements CP.domain k Ep.project Check.spec})
+  (raw:B.bytes) (ep:Ep.local{reading p.cfg raw ep /\ CP.domain N.Client ep}) (h:N.rng_history) (bs:B.bytes) (cap work:nat) :
+  Lemma (D.supported (k.drive N.Client ep h bs cap work) (fun q -> reading p.cfg raw q.local')) =
+  Guard.at CP.domain Ep.project Check.spec k N.Client ep h bs cap work;
+  let d = k.drive N.Client ep h bs cap work in
+  let one (q:N.quantum Ep.local N.Client (B.length bs) cap) : Lemma
+    (CP.domain N.Client q.local' /\ Check.spec N.Client (Ep.project ep) h bs cap work (Proj.quantum Ep.project q) ==>
+      reading p.cfg raw q.local') =
+    if CP.domain N.Client q.local' /\ Check.spec N.Client (Ep.project ep) h bs cap work (Proj.quantum Ep.project q) then (
+      HS.action ep.conn (Proj.quantum Ep.project q);
+      eliminate exists (origin:CS.connection_state{Prefix.pending origin}).
+        Exact.projection p.cfg raw origin /\ HS.fixed (Prefix.state origin 2).cs_model ep.conn.cs_model
+      with (HS.fixed_trans (Prefix.state origin 2).cs_model ep.conn.cs_model q.local'.conn.cs_model;
+        introduce exists (o:CS.connection_state{Prefix.pending o}).
+          Exact.projection p.cfg raw o /\ HS.fixed (Prefix.state o 2).cs_model q.local'.conn.cs_model
+        with origin and ())) in
+  FStar.Classical.forall_intro one;
+  D.supported_mono d (fun q -> CP.domain N.Client q.local' /\
+    Check.spec N.Client (Ep.project ep) h bs cap work (Proj.quantum Ep.project q)) (fun q -> reading p.cfg raw q.local')
 
 private let room (origin:CS.connection_state{Prefix.pending origin}) (phase:Ph.phase) (ticks:pos)
   (physical:B.bytes) (ahead:Atlas.KeySchedule.ActivePairReaderState.pending)
@@ -223,7 +295,7 @@ private let keys_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= 
   (ep:Ep.local{keyed p.cfg raw (Ph.Keys phase ticks physical ahead) ep}) (h:N.rng_history) (offered cap:nat) (work:pos) :
   Lemma (D.supported ((End.kernel keys bs f clock tail ()).drive N.Client ep h
       (input (Keyed raw (Ph.Keys phase ticks physical ahead) pnd) offered) cap work)
-    (predicted #cap p (Keyed raw (Ph.Keys phase ticks physical ahead) pnd) offered)) =
+    (predicted #_ #cap p (Keyed raw (Ph.Keys phase ticks physical ahead) pnd) offered)) =
   let s = Keyed raw (Ph.Keys phase ticks physical ahead) pnd in
   let av = min offered (B.length pnd) in let bs' = input s offered in
   take_length pnd av;
@@ -270,28 +342,38 @@ let key_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= n}) (#co
       (q.outcome == status /\ (status == N.Running ==> keyed p.cfg raw pc q.local')) with q and ())
 
 let kernel (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= n}) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
-  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x}) (name:TLS13.Types.hostname) :
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Guard.implements CP.domain tail Ep.project Check.spec})
+  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ Hello.realizes_p256 f.p256}) (name:TLS13.Types.hostname) :
   Lemma (law (f.profiles name) (End.kernel keys bs f clock tail ())) =
   let p = f.profiles name in let k = End.kernel keys bs f clock tail () in
   End.dispatch keys bs f clock tail () name;
-  let one (s:stage) (ep:Ep.local) (h:N.rng_history) (offered cap:nat) (work:pos) :
-    Lemma (local_agrees p s ep ==> D.supported (k.drive N.Client ep h (input s offered) cap work) (predicted #cap p s offered)) =
-    introduce local_agrees p s ep ==> D.supported (k.drive N.Client ep h (input s offered) cap work) (predicted #cap p s offered)
-    with (match s with
+  Atlas.KeySchedule.ActiveClassicalClientProjection.projection keys bs f clock tail ();
+  let one (s:stage) (ep:Ep.local) (h:N.rng_history) (offered cap:nat) (work:pos) (bs':B.bytes) :
+    Lemma (local_agrees p s ep /\ CP.domain N.Client ep /\ (pinned s ==> bs' == input s offered) ==>
+      D.supported (k.drive N.Client ep h bs' cap work) (predicted #(B.length bs') #cap p s offered)) =
+    introduce local_agrees p s ep /\ CP.domain N.Client ep /\ (pinned s ==> bs' == input s offered) ==>
+      D.supported (k.drive N.Client ep h bs' cap work) (predicted #(B.length bs') #cap p s offered)
+    with (match reads s with
+    | Some raw ->
+      enter p s raw ep; keep p k raw ep h bs' cap work;
+      D.supported_mono (k.drive N.Client ep h bs' cap work) (fun q -> reading p.cfg raw q.local')
+        (predicted #(B.length bs') #cap p s offered)
+    | None -> match s with
     | Offering v -> if ODH.deriving v.Turn.cursor then derive_case keys bs f clock tail () name v ep h offered cap work
       else offer_case p k v ep h offered cap work
     | Keyed raw (Ph.Keys phase ticks physical ahead) pnd ->
       keys_case keys bs f clock tail () p raw phase ticks physical ahead pnd ep h offered cap work
-    | Keyed _ _ _ -> D.supported_all (k.drive N.Client ep h (input s offered) cap work) (predicted #cap p s offered)) in
-  let two (s:stage) (ep:Ep.local) (h:N.rng_history) (offered:nat) : Lemma (forall (cap:nat) (work:pos).
-      local_agrees p s ep ==> D.supported (k.drive N.Client ep h (input s offered) cap work) (predicted #cap p s offered)) =
-    FStar.Classical.forall_intro_2 (one s ep h offered) in
-  FStar.Classical.forall_intro_4 two
+    | Keyed _ _ _ -> D.supported_all (k.drive N.Client ep h bs' cap work) (predicted #(B.length bs') #cap p s offered)) in
+  introduce forall (s:stage) (ep:Ep.local) (h:N.rng_history) (offered cap:nat) (work:pos) (bs':B.bytes).
+      local_agrees p s ep /\ CP.domain N.Client ep /\ (pinned s ==> bs' == input s offered) ==>
+      D.supported (k.drive N.Client ep h bs' cap work) (predicted #(B.length bs') #cap p s offered)
+  with one s ep h offered cap work bs'
 
 // Scheduler rounds, for every action including other sessions' turns.
 
-let round (p:U.profile) (k:N.kernel Ep.local{law p k}) (b:N.limits) (id:N.sid) (start:nat) (seed:option stage)
+let round (p:U.profile) (k:N.kernel Ep.local{law p k /\ Guard.implements CP.domain k Ep.project Check.spec})
+  (b:N.limits) (id:N.sid) (start:nat) (seed:option stage)
   (w:N.world Ep.local{tracks p id start seed w}) (a:N.action) :
   Lemma (D.supported (N.step b k w a) (tracks p id start seed)) =
   let old = replay p id start seed w.public_log in let post = tracks p id start seed in
@@ -307,14 +389,24 @@ let round (p:U.profile) (k:N.kernel Ep.local{law p k}) (b:N.limits) (id:N.sid) (
       let av = min offered (B.length c.pending) in let bs = B.take av c.pending in let work = min b.per_drive w.work_left in
       let dl = k.drive c.side c.local w.rng bs cap work in let answer = N.drive_answer w i c av cap work a in
       let ok (q:N.quantum Ep.local c.side av cap) = match old with | None -> True | Some s ->
-        if i <> id then True else match advance p s offered cap with | None -> True | Some (r,next) ->
+        if i <> id then True else CP.domain c.side q.local' /\ (match reads s with
+        | Some raw -> q.outcome == N.Running ==> reading p.cfg raw q.local'
+        | None -> match advance p s offered cap with | None -> True | Some (r,next) ->
           (r == N.Output q.emitted q.outcome /\ q.outcome == N.Running) ==>
-            (local_agrees p next q.local' /\ pending_of next == B.drop q.consumed (pending_of s)) in
+            (local_agrees p next q.local' /\ pending_of next == B.drop q.consumed (pending_of s))) in
       (match old with | None -> D.supported_all dl ok | Some s ->
         if i = id then (
-          assert (c.side == N.Client /\ c.pending == pending_of s /\ local_agrees p s c.local);
-          assert (D.supported (k.drive N.Client c.local w.rng (input s offered) cap work) (predicted #cap p s offered));
-          D.supported_mono dl (predicted #cap p s offered) ok)
+          assert (c.side == N.Client /\ (pinned s ==> c.pending == pending_of s) /\ local_agrees p s c.local);
+          assert (CP.domain N.Client c.local);
+          assert (pinned s ==> bs == input s offered);
+          assert (D.supported (k.drive N.Client c.local w.rng bs cap work) (predicted #(B.length bs) #cap p s offered));
+          Guard.at CP.domain Ep.project Check.spec k c.side c.local w.rng bs cap work;
+          D.supported_conj dl (fun q -> CP.domain c.side q.local' /\
+            Check.spec c.side (Ep.project c.local) w.rng bs cap work (Proj.quantum Ep.project q))
+            (predicted #(B.length bs) #cap p s offered);
+          D.supported_mono dl (fun q -> (CP.domain c.side q.local' /\
+            Check.spec c.side (Ep.project c.local) w.rng bs cap work (Proj.quantum Ep.project q)) /\
+            predicted #(B.length bs) #cap p s offered q) ok)
         else D.supported_all dl ok);
       let each (q:N.quantum Ep.local c.side av cap) : Lemma (ok q ==> D.supported (answer q) post) =
         if ok q then (
@@ -325,12 +417,14 @@ let round (p:U.profile) (k:N.kernel Ep.local{law p k}) (b:N.limits) (id:N.sid) (
             rng=FStar.List.Tot.append w.rng q.draws} i c.intended q.milestones;
           assert ((N.finish_drive w i c av cap work q).public_log == w.public_log);
           (match old with | None -> () | Some s -> if i = id then
+            match reads s with | Some _ -> () | None ->
             match advance p s offered cap with | None | Some _ -> ())) in
       FStar.Classical.forall_intro each;
       D.supported_mono dl ok (fun q -> D.supported (answer q) post);
       D.supported_bind dl answer post; N.scheduled_drive b k w i c offered cap)
 
-let rec run (p:U.profile) (k:N.kernel Ep.local{law p k}) (b:N.limits) (id:N.sid) (start:nat) (seed:option stage)
+let rec run (p:U.profile) (k:N.kernel Ep.local{law p k /\ Guard.implements CP.domain k Ep.project Check.spec})
+  (b:N.limits) (id:N.sid) (start:nat) (seed:option stage)
   (a:N.strategy) (fuel:nat) (w:N.world Ep.local{tracks p id start seed w}) :
   Lemma (ensures D.supported (N.interact b k a fuel w) (tracks p id start seed)) (decreases fuel) =
   if fuel > 0 then (

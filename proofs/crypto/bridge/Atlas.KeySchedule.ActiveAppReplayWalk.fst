@@ -29,7 +29,8 @@ module KT = Atlas.KeySchedule.ActiveAppClientKeyTurn
 module E = SSProve.Stopped
 
 let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub}) :
@@ -174,7 +175,8 @@ let controller (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   if SZ.v clock > 0 then KT.dispatch f.profiles clock e (CD.dispatch f clock e go) else go
 
 let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub})
@@ -186,7 +188,8 @@ let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pro
       (if handled keys bs f clock pc a then 0.0R else residual z a)
 
 private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
@@ -300,7 +303,8 @@ private let selecting (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
     (FStar.Tactics.norm [delta_only [`%controller];iota;zeta]; FStar.Tactics.smt ())
 
 let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
@@ -334,7 +338,8 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
 // Under the curve fact `scalar_blind`, the selected client turns (offer,
 // P-256, X25519 DH) cost nothing: the X25519 probe mismatch never occurs.
 let blind_cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub})
@@ -370,7 +375,8 @@ let normalized (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
     else (bypass keys bs f clock expand limit e rest s a; inner s a db)
 
 let application (#t:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\

@@ -37,6 +37,10 @@ module PC = Atlas.KeySchedule.ClientHelloSampling
 module StartCut = Atlas.KeySchedule.ActiveClassicalStartupCut
 module Pull = Atlas.KeySchedule.ActivePairStartupResidual
 module E = SSProve.Stopped
+module CP = Atlas.KeySchedule.ActiveClientOfferProjection
+module Check = Atlas.KeySchedule.ActiveClientCheckProjection
+module Guard = Atlas.KeySchedule.ActiveInitializedProjection
+module Proj = Atlas.KeySchedule.ActiveTraceProjection
 module DB = TLS.Components
 
 let offers (st:T.state Ep.local) = Ledger.offers_at st.past
@@ -79,7 +83,7 @@ private let rec supported_forall (#t #a:Type0) (d:D.dist a) (p:t -> a -> prop) :
   | _ -> ()
 
 let persist (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (b:N.limits)
-  (k:N.kernel Ep.local{forall name. Keyed.law (profiles name) k})
+  (k:N.kernel Ep.local{(forall name. Keyed.law (profiles name) k) /\ Guard.implements CP.domain k Ep.project Check.spec})
   (st:T.state Ep.local{registered profiles clock st}) (a:N.action) :
   Lemma (D.supported (T.step b k st a) (fun x -> forall (id:N.sid). before profiles clock st id x.T.world)) =
   let d = T.step b k st a in
@@ -197,6 +201,30 @@ private let client_tick (i:N.sid) (c:N.cell Ep.local{c.side == N.Client /\ None?
     | None -> None? (Ledger.offer_at (Cut.Ran i c bs cap fuel q))
     | Some v -> Ledger.offer_at (Cut.Ran i c bs cap fuel q) == Some (i,v)) = ()
 
+// The checked client domain of a slot (ActiveClientOfferProjection).
+let cell_dom (i:N.sid) (x:T.state Ep.local) : prop =
+  match x.world.at i with | Some c -> CP.domain c.side c.local | None -> True
+
+// A drive from a cell in the domain stays in it (implements).
+private let drive_domain (b:N.limits) (k:N.kernel Ep.local{Guard.implements CP.domain k Ep.project Check.spec})
+  (st:T.state Ep.local) (i offered cap:nat)
+  (c:N.cell Ep.local{st.world.at i == Some c /\ c.live /\ cap <= st.world.output_left /\ st.world.work_left > 0 /\
+    CP.domain c.side c.local}) :
+  Lemma (D.supported (T.step b k st (N.Drive i offered cap)) (cell_dom i)) =
+  let w = st.world in let n = min offered (B.length c.pending) in let fuel = min b.per_drive w.work_left in
+  let a = N.Drive i offered cap in let input = B.take n c.pending in
+  T.driven_step b k st i offered cap c;
+  let d = k.drive c.side c.local w.rng input cap fuel in
+  Guard.at CP.domain Ep.project Check.spec k c.side c.local w.rng input cap fuel;
+  let one (q:N.quantum Ep.local c.side n cap) :
+    Lemma (CP.domain c.side q.local' ==> D.supported (T.drive_result k st i c n cap fuel a q) (cell_dom i)) =
+    Chain.drive_table w i c n cap fuel q in
+  FStar.Classical.forall_intro one;
+  D.supported_mono d (fun q -> CP.domain c.side q.local' /\
+    Check.spec c.side (Ep.project c.local) w.rng input cap fuel (Proj.quantum Ep.project q))
+    (fun q -> D.supported (T.drive_result k st i c n cap fuel a q) (cell_dom i));
+  D.supported_bind d (T.drive_result k st i c n cap fuel a) (cell_dom i)
+
 // The first drive of a fresh client samples its offer: the oldest ledger
 // entry is that offer and the tracked image is the startup seed.
 let startup_entry (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
@@ -207,7 +235,8 @@ let startup_entry (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
     st.world.work_left > 0 /\ z.ep == Ep.initial_client (f.profiles name).cfg clock})
   (o:Samp.outcome) :
   Lemma (requires Client.fresh i st.world.public_log == Some name /\
-      z.cell.pending == Seed.queued i st.world.public_log /\ Reg.offer_at i (offers st) == None)
+      z.cell.pending == Seed.queued i st.world.public_log /\ Reg.offer_at i (offers st) == None /\
+      cell_dom i (Wait.after b (End.kernel keys bs f clock tail ()) z f.x f.p256 o))
     (ensures entry f.profiles clock (Wait.after b (End.kernel keys bs f clock tail ()) z f.x f.p256 o) i) =
   let k = End.kernel keys bs f clock tail () in
   End.dispatch keys bs f clock tail () name;
@@ -249,7 +278,7 @@ let startup_post (k:N.kernel Ep.local) (profiles:TLS13.Types.hostname -> P.profi
   (c:N.cell Ep.local{st.world.at i == Some c /\ c.live /\ cap <= st.world.output_left}) (x:T.state Ep.local) : prop =
   exists (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap).
     x == T.driven k st i c (min offered (B.length c.pending)) cap (min b.per_drive st.world.work_left) (N.Drive i offered cap) q /\
-    entry profiles clock x i
+    (cell_dom i x ==> entry profiles clock x i)
 
 let fresh_step (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
@@ -270,7 +299,9 @@ let fresh_step (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   let one (o:Samp.outcome) : Lemma (startup_post (End.kernel keys bs f clock tail ()) f.profiles clock b st i offered cap c
       (Drive.advance b (End.kernel keys bs f clock tail ()) i offered cap st c
         (Shared.quantum (SZ.v clock) ep f.x f.p256 (min offered (B.length c.pending)) cap o))) =
-    startup_entry keys bs f clock tail () b st i name z o in
+    let x = Wait.after b (End.kernel keys bs f clock tail ()) z f.x f.p256 o in
+    introduce cell_dom i x ==> entry f.profiles clock x i
+    with startup_entry keys bs f clock tail () b st i name z o in
   FStar.Classical.forall_intro one;
   D.supported_all (Init.sample f.policy st.world.rng) (fun o ->
     startup_post (End.kernel keys bs f clock tail ()) f.profiles clock b st i offered cap c
@@ -281,7 +312,8 @@ let fresh_step (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
     (startup_post (End.kernel keys bs f clock tail ()) f.profiles clock b st i offered cap c)
 
 let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
+  (tail:N.kernel Ep.local{Guard.implements CP.domain tail Ep.project Check.spec})
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ PC.realizes_p256 f.p256 /\ Bound.limit <= n})
   (b:N.limits) (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript)
   (st:T.state Ep.local{ok f.profiles clock st /\ Client.tracks (End.kernel keys bs f clock tail ()) st.world /\
@@ -289,6 +321,7 @@ let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   Lemma (D.supported (T.step b (End.kernel keys bs f clock tail ()) st a) (ok f.profiles clock)) =
   let k = End.kernel keys bs f clock tail () in
   FStar.Classical.forall_intro (Keyed.kernel #pub #time #n keys bs f clock tail ());
+  Atlas.KeySchedule.ActiveClassicalClientProjection.projection keys bs f clock tail ();
   let d = T.step b k st a in
   let goal = ok f.profiles clock in
   let w = st.world in
@@ -324,7 +357,10 @@ let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
          initial_select p.cfg clock;
          assert (c.local == ep /\ c.side == N.Client);
          fresh_step keys bs f clock tail () b pr parse st i offered cap c name ep;
-         D.supported_mono d (startup_post k f.profiles clock b st i offered cap c) shape)
+         CP.initial p.cfg clock;
+         drive_domain b k st i offered cap c;
+         D.supported_conj d (startup_post k f.profiles clock b st i offered cap c) (cell_dom i);
+         D.supported_mono d (fun x -> startup_post k f.profiles clock b st i offered cap c x /\ cell_dom i x) shape)
        else (
          T.driven_step b k st i offered cap c;
          let law = k.drive c.side c.local w.rng (B.take n c.pending) cap fuel in
