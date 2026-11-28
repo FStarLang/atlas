@@ -222,6 +222,8 @@ module Core = TLS.Core
 private let twice (c x y z:real) : Lemma (requires x <=. y)
   (ensures c +. 2.0R *. (x +. z) <=. c +. 2.0R *. (y +. z)) = ()
 
+private let origin (b:N.limits) : T.state EP.local = {T.past=[];world=N.initial b}
+
 let application (#u:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:U.provisioning count)
   (bs:list (A.binding keys){Init.trusted time pub (A.directory bs)}) (f:E.parameters pub time n) (clock:SZ.t{SZ.v clock > 0})
   (tail:N.kernel EP.local{X.realizes f.x /\ H.realizes_p256 f.p256 /\ Guard.implements Domain.domain tail EP.project Check.spec})
@@ -234,7 +236,7 @@ let application (#u:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
     Oracle.bind r.before r.after == Oracle.bind prefix (Joint.finish r.adversary))
     (ensures (let k = E.kernel keys bs f clock tail () in let a = r.adversary in let play = T.experiment b k a.act in
       SSProve.Game.gap_le (Index.part play a false j) (Index.part play a true j)
-        (Test.cost r +. 2.0R *. (N.auth_probability b k a.act +. expense f.x b k a.act b.actions {T.past=[];world=N.initial b} +.
+        (Test.cost r +. 2.0R *. (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b) +.
           D.expect law (Joint.residual (O.policy EP.project) a j))))) =
   [@@FStar.Attributes.inline_let_vc] let k = E.kernel keys bs f clock tail () in
   [@@FStar.Attributes.inline_let_vc] let a = r.adversary in
@@ -249,7 +251,7 @@ let application (#u:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
     == { Joint.exception_mass track a j law play } Test.cost r +. 2.0R *. (D.probability play (Joint.excluded track j) +. D.expect law (Joint.residual track a j));
     <=. { guarded keys bs f clock tail () v b a.act j;
       twice (Test.cost r) (D.probability play (Joint.excluded track j))
-        (N.auth_probability b k a.act +. expense f.x b k a.act b.actions {T.past=[];world=N.initial b})
+        (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b))
         (D.expect law (Joint.residual track a j)) } Test.cost r +. 2.0R *.
-      (N.auth_probability b k a.act +. expense f.x b k a.act b.actions {T.past=[];world=N.initial b} +. D.expect law (Joint.residual track a j));
+      (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b) +. D.expect law (Joint.residual track a j));
   }
