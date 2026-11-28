@@ -11,9 +11,11 @@ marginals. Global tracking ([`ActiveAppClientKeyed`](Atlas.KeySchedule.ActiveApp
 now continues through the DH step (X25519 and P-256) and both handshake key
 installations up to the `Installed` reader cursor, and
 [`ActiveAppClientKeyTurn`](Atlas.KeySchedule.ActiveAppClientKeyTurn.fst)
-serves the DrainKeys/Install/Probe drives exactly at cost 0. Protected reads
-(EncryptedExtensions, Certificate, CertificateVerify, Finished) still fall to
-the `rest`/`other` premise.
+serves the DrainKeys/Install/Probe drives exactly at cost 0. Tracking then
+continues through protected reads (EncryptedExtensions, Certificate,
+CertificateVerify, Finished) with the ServerHello address and shared secret
+fixed (`Keyed.Reading`). Replies to those reads are not yet dispatched: they
+still fall to the `rest`/`other` premise.
 
 Earlier uncommitted work is now in commits `10fe2e7c`..`e73629c6`; later
 milestones are `bdd7fbe2`, `ff4be8a6` and `7945c3a2`. The [November 19
@@ -125,7 +127,7 @@ modes and levels.
 | Server | [`ActiveAppReplayWalk.turns`](Atlas.KeySchedule.ActiveAppReplayWalk.fst) and [`ActiveAppOriginFinished`](Atlas.KeySchedule.ActiveAppOriginFinished.fst) cover selected refresh, both handshake installs, EncryptedExtensions, Certificate, actual randomized signing, CertificateVerify, and Finished production. The writer receipt survives interleaving; production is recorded even on a short write or the last tick. | Not every drive is covered. A resident row or a server production is not evidence that a client accepted. |
 | Client startup and offer | [`ActiveAppClientRegistration.sampled`](Atlas.KeySchedule.ActiveAppClientRegistration.fst) recovers the per-session registration from the actual joint startup draw, including failed startups and bytes queued before startup. `quiet` and `reached` preserve registrations, and [`ActiveAppClientTracks.round`](Atlas.KeySchedule.ActiveAppClientTracks.fst) establishes them for every live client on every tick, including other sessions' turns; `ActiveAppReplayWalk.replay` carries `Tracks.ok` in its domain. [`ActiveAppClientDispatch.selected`](Atlas.KeySchedule.ActiveAppClientDispatch.fst) gives the exact native and Core marginals and zero additional divergence for selected offer and P-256 turns. | The dispatcher delegates misses to `rest`. The auxiliary P-256 scalar stays in the controller receipt, not the strategy log. |
 | Client X25519 | `ActiveAppClientRegistration.locate` checks both shares and the exact hello transcript against a current writer entry. On a hit, `matched` and [`ActiveAppClientPrimaryDH`](Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst) connect successful native DH to the client-oriented Core `Combine` and honest cached rows. [`ActiveAppClientPrimaryTurn`](Atlas.KeySchedule.ActiveAppClientPrimaryTurn.fst) executes the native DH drive for **every** registered client at a ServerHello cursor with an X25519 share (hit, miss or malformed). `ClientDispatch.select` replies with the public probe `X25519CurveGuard.public_check` (no Core call, db unchanged); the native marginal is exact, and a disagreement with the native accept bit is charged as `ClientDispatch.risk`. Every tracked client holds its sampled scalar: `ActivePairOfferSteps.aligned` requires `Some` private, which `started` proves from the startup draw (the DHGEN invariant). So `PT.agrees`/`CD.quiet_risk` give risk 0 on `Guard.classified` shares, and under the curve fact `Guard.scalar_blind` `PT.blind`/`CD.no_risk`/`ReplayWalk.blind_cost` give risk 0 for every share. | No Core `Combine` or successor cursor is produced yet; after this turn the session falls to `rest`. Agreement on a DH row is not Finished authentication. |
-| Client key installation | [`ActiveAppClientKeyed`](Atlas.KeySchedule.ActiveAppClientKeyed.fst) extends the replayed stage past DH: `keyed` existentially fixes the installation origin (with its startup offer), `kernel` proves the per-drive law for `End.kernel`, and `ActiveAppClientTracks.ok` carries it for every live client on every tick. `key_drive` gives the exact native drive for every input; `ActiveAppClientKeyTurn.selected` couples the public reply exactly (cost 0) and `ReplayWalk` routes these turns first. | The tracked stage stops at `Ph.Installed`. The reply of a protected read depends on the handshake traffic key, so it is not public; the next dispatcher must consult the cache/Core. |
+| Client key installation | [`ActiveAppClientKeyed`](Atlas.KeySchedule.ActiveAppClientKeyed.fst) extends the replayed stage past DH: `keyed` existentially fixes the installation origin (with its startup offer), `kernel` proves the per-drive law for `End.kernel`, and `ActiveAppClientTracks.ok` carries it for every live client on every tick. `key_drive` gives the exact native drive for every input; `ActiveAppClientKeyTurn.selected` couples the public reply exactly (cost 0) and `ReplayWalk` routes these turns first. | Past `Ph.Installed` the stage becomes `Reading raw`: [`reading`](Atlas.KeySchedule.ActiveAppClientKeyed.fst) keeps a fixed installation origin whose ServerHello address and shared secret stay equal through every later client drive, including protected reads, CertificateVerify and Finished ([`ActiveClientHelloStable.action`, `address`](Atlas.KeySchedule.ActiveClientHelloStable.fst)). Each tracked cell also carries `ActiveClientOfferProjection.domain`, preserved by the tail-implements premise already in `ActiveClassicalSampled.provision`. Combined with `ActiveTargetMaterial.traffic`, the accepting client's handshake key is a function of the tracked raw. No reply is dispatched for Reading drives: a protected read's reply depends on the handshake traffic key, so it is not public, and the next dispatcher must consult the cache/Core. |
 | Query and reduction bounds | [`ActiveAppControllerBudget.program`](Atlas.KeySchedule.ActiveAppControllerBudget.fst) bounds the server controller plus nomination by `fuel * calls`, for `calls >= 11` and a separately bounded remaining handler. [`ClassicalSecurity`](profiles/Atlas.KeySchedule.ClassicalSecurity.fst) exports conditional authentication, application, and nominated-record bounds. | The budget bounds reduction work, not the attacker. It does not prove issuance order, unreadness, residual loss, or refinement of the entire Pulse driver. A green profile checks implications with these premises intact. |
 
 ## Finish in this order
@@ -135,8 +137,10 @@ modes and levels.
    registrations), and registered offer, P-256 and X25519 DH drives route
    through `ActiveAppClientDispatch.dispatch` (`ReplayWalk.cost` charges
    `CD.risk` for X25519). Done: tracking past DH and exact key-installation
-   turns (`ActiveAppClientKeyed`, `ActiveAppClientKeyTurn`). Next: extend
-   `Keyed.advance` past `Ph.Installed` for protected reads. Then: give the X25519 turn a Core-backed
+   turns (`ActiveAppClientKeyed`, `ActiveAppClientKeyTurn`). Done: tracking through
+   protected reads with a fixed ServerHello address (`Keyed.Reading`,
+   `ActiveClientHelloStable`). Next: a Core/cache-backed read dispatcher for
+   Reading drives. Then: give the X25519 turn a Core-backed
    transition with a successor cursor (use `locate`/`matched` on a hit,
    `ActiveDH.public_command` otherwise) so that `OfferTurn.update` keeps
    tracking the session after DH (`CD.risk` is done: see `blind_cost`);
