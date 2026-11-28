@@ -160,6 +160,7 @@ _cache/Atlas.KeySchedule.ActiveAppClientKeyTurn.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClientHelloStable.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppClientReadKey.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppReadExact.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppReadSim.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppClientPrimaryDH.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppClientPrimaryTurn.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppBackedRefresh.fst.checked \
