@@ -149,16 +149,16 @@ module Accept = Atlas.KeySchedule.ActiveClientAcceptanceLaw
 let budget (ticks:K.cursor) (b:option SZ.t) =
   match ticks with | K.Read t | K.Tick t -> Direct.within b t | _ -> true
 
-private let waiting (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep})
+private let waiting (g:J.reading) (rd:R.result) (ep:E.local{J.installed_at g rd ep})
   (b:option SZ.t{budget rd.pc b}) (net:nat) :
-  Lemma (requires Op.select ep (Op.action g rd ep 0) == Some R.ProbeRead /\ not (Write.idle net ep))
+  Lemma (requires Op.select ep (Op.action_at g rd ep 0) == Some R.ProbeRead /\ not (Write.idle net ep))
     (ensures Direct.waiting b ep) =
   match rd.pc with | K.Tick ticks ->
-    let Some act = Op.action g rd ep 0 in
+    let Some act = Op.action_at g rd ep 0 in
     assert (not act.CT.next_local_ready /\ Direct.within b ticks);
     (match ep.conn.cs_model.model_control with
      | CS.ControlHandshaking CS.HsCertificateReceived | CS.ControlHandshaking CS.HsCertificateVerifyReceived ->
-       J.enabled g rd ep 0 0; false_elim ()
+       J.enabled_at g rd ep 0 0; false_elim ()
      | CS.ControlHandshaking CS.HsEncryptedExtensionsReceived | CS.ControlHandshaking CS.HsCertificateValidated
      | CS.ControlHandshaking CS.HsCertificateVerifyVerified -> ()
      | CS.ControlHandshaking CS.HsServerHelloReceived -> assert (Write.idle net ep); false_elim ()
@@ -166,18 +166,18 @@ private let waiting (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep})
 
   | _ -> false_elim ()
 
-let io (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
+let io_at (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
   (s:U.provisioning count) (bs:list (Alias.binding s)) (f:EP.parameters pub time Limit.limit{Cert.wire_bound <= f.leaf_bound})
   (fuel:SZ.t) (tail:N.kernel E.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
-  (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep})
+  (g:J.reading) (rd:R.result) (ep:E.local{J.installed_at g rd ep})
   (op:R.operation{op == R.NetworkRead \/ op == R.LocalDrain \/ op == R.ProbeRead})
   (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
-  Lemma (requires Op.select ep (Op.action g rd ep 0) == Some op /\ Op.enabled ep 0 op /\
+  Lemma (requires Op.select ep (Op.action_at g rd ep 0) == Some op /\ Op.enabled ep 0 op /\
     budget rd.pc f.read_budget /\
     EP.widths f ep == g.profile.width)
     (ensures (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work ==
       D.Return (Op.drive ep B.empty B.empty op [] input cap g.profile.width g.profile.other f.room)) =
-  Gate.selected g rd ep f.leaf_bound;
+  Gate.selected_at g rd ep f.leaf_bound;
   let name = ep.conn.cs_model.model_config.config_server_name in let p = f.profiles name in
   let k = EP.kernel s bs f fuel tail () in let n = B.length input in let ck = EP.checks f tail in
   let tools = EP.drain_tools f in let d = EP.protected_io f tail in
@@ -213,6 +213,19 @@ let io (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
       assert (q == E.read ep [] input cap g.profile.width g.profile.other B.empty B.empty);
       assert (d.drive N.Client ep h input cap work == D.Return q)
     | _ -> false_elim ())
+
+let io (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
+  (s:U.provisioning count) (bs:list (Alias.binding s)) (f:EP.parameters pub time Limit.limit{Cert.wire_bound <= f.leaf_bound})
+  (fuel:SZ.t) (tail:N.kernel E.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep})
+  (op:R.operation{op == R.NetworkRead \/ op == R.LocalDrain \/ op == R.ProbeRead})
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma (requires Op.select ep (Op.action g rd ep 0) == Some op /\ Op.enabled ep 0 op /\
+    budget rd.pc f.read_budget /\
+    EP.widths f ep == g.profile.width)
+    (ensures (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work ==
+      D.Return (Op.drive ep B.empty B.empty op [] input cap g.profile.width g.profile.other f.room)) =
+  io_at s bs f fuel tail () (J.reader g) rd ep op h input cap work
 
 module Writer = Atlas.KeySchedule.ActivePairWriterState
 module T = Atlas.KeySchedule.ActiveChronology

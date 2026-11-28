@@ -49,7 +49,13 @@ let origin (g:issued) (st:CS.connection_state) =
   CS.negotiated_aead_alg st.cs_model.model_handshake == g.alg /\
   CK.material st CS.TrafficWrite == g.kc /\ CK.material st CS.TrafficRead == g.ks
 
-let installed (g:issued) (rd:R.result) (ep:E.local) =
+// The part of a pair the installed client reader depends on: its profile and
+// handshake traffic secrets. Shared by the pair model and the per-session
+// application replay, which has no pair.
+noeq type reading = { profile:U.profile; alg:C.aead_alg; kc:C.secret; ks:C.secret }
+let reader (g:issued) : reading = {profile=g.profile;alg=g.alg;kc=g.kc;ks=g.ks}
+
+let installed_at (g:reading) (rd:R.result) (ep:E.local) =
   let st = ep.conn in let keys = st.cs_model.model_handshake.hs_keys in
   Reach.connection_state_consistent st /\ E.synchronized ep /\ st.cs_model.model_config == g.profile.cfg /\
   RR.reading st.cs_model.model_control /\ ep.pc == E.Client rd.pc /\ rd.projection == Some (View.view st) /\
@@ -58,6 +64,8 @@ let installed (g:issued) (rd:R.result) (ep:E.local) =
   st.cs_model.model_record.record_read.epoch == Rec.Handshake /\ st.cs_model.model_record.record_read.alg == g.alg /\
   keys.ks_server_handshake_traffic == Some (CS.traffic_key_material_for_secret g.alg g.ks) /\
   keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret g.alg g.kc) /\ Some? keys.ks_handshake_secret
+
+let installed (g:issued) (rd:R.result) (ep:E.local) = installed_at (reader g) rd ep
 
 let probed (g:issued) (st:CS.connection_state{origin g st}) (ticks:pos{SZ.fits ticks})
   (physical:B.bytes) (ahead:R.pending) (ep:E.local) :
@@ -68,7 +76,21 @@ let probed (g:issued) (st:CS.connection_state{origin g st}) (ticks:pos{SZ.fits t
   P.state_frame st 2;
   P.completed_keys st
 
-let prepared (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) :
+// The installed reader of a key-schedule origin, without a pair.
+let origin_reading (p:U.profile) (st:CS.connection_state{P.pending st}) : GTot reading =
+  {profile=p;alg=CS.negotiated_aead_alg st.cs_model.model_handshake;
+   kc=CK.material st CS.TrafficWrite;ks=CK.material st CS.TrafficRead}
+
+let probed_at (p:U.profile) (raw:B.bytes)
+  (st:CS.connection_state{P.pending st /\ Keys.projection p.cfg raw st /\ st.cs_model.model_config == p.cfg})
+  (ticks:pos{SZ.fits ticks}) (physical:B.bytes) (ahead:R.pending) (ep:E.local) :
+  Lemma (requires Keys.next p.cfg raw st (S.Installed (S.installed p.cfg raw (K.Read ticks) physical ahead)) ep N.Running)
+    (ensures (let rd = S.installed p.cfg raw (K.Read ticks) physical ahead in
+      installed_at (origin_reading p st) rd ep /\ R.sequence_bound 0 rd)) =
+  P.state_frame st 2;
+  P.completed_keys st
+
+let prepared_at (g:reading) (rd:R.result) (ep:E.local{installed_at g rd ep}) :
   Lemma (match R.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' with
     | None -> False
     | Some r -> SZ.fits r.ticks /\ r.pre == View.view ep.conn /\
@@ -89,7 +111,7 @@ let prepared (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) :
     | CS.ControlHandshaking CS.HsCertificateVerifyVerified -> RR.prepare ep rd R.ProbeRead t
     | _ -> false_elim ())
 
-let enabled (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) (net:nat) (cert:nat{
+let enabled_at (g:reading) (rd:R.result) (ep:E.local{installed_at g rd ep}) (net:nat) (cert:nat{
   cert <= TLS13.Impl.ConnectionState.Bounds.max_public_key_len}) :
   Lemma (match R.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' with
   | None -> False | Some r -> match r.operation with
@@ -99,7 +121,7 @@ let enabled (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) (net:nat) (
     | R.ProbeRead -> Atlas.KeySchedule.ActiveClientProbe.idle ep.conn net /\
         TLS13.Impl.Client.HandshakeTrace.Workflow.handshake_read_allowed ep.conn
     | R.LocalDrain -> ep.pc == E.Client (K.Drain r.ticks)) =
-  prepared g rd ep;
+  prepared_at g rd ep;
   Atlas.KeySchedule.ActiveClientOrigin.reachable ep.conn;
   match rd.pc with
   | K.Tick t ->
@@ -119,6 +141,24 @@ let enabled (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) (net:nat) (
      | _ -> false_elim ())
   | K.Drain _ | K.Read _ -> ()
   | K.Stop _ -> false_elim ()
+
+let prepared (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) :
+  Lemma (match R.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' with
+    | None -> False
+    | Some r -> SZ.fits r.ticks /\ r.pre == View.view ep.conn /\
+      r.physical == ep.physical /\ r.ahead == ep.ahead /\
+      R.select_operation rd.pc r.pre == Some (r.operation,r.ticks)) = prepared_at (reader g) rd ep
+
+let enabled (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) (net:nat) (cert:nat{
+  cert <= TLS13.Impl.ConnectionState.Bounds.max_public_key_len}) :
+  Lemma (match R.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' with
+  | None -> False | Some r -> match r.operation with
+    | R.ValidateChain -> Client.local_action_enabled ep.conn net cert CT.LocalValidateCertificate
+    | R.VerifyCV -> Client.local_action_enabled ep.conn net cert CT.LocalVerifyCertificateSignature
+    | R.NetworkRead -> E.reads ep
+    | R.ProbeRead -> Atlas.KeySchedule.ActiveClientProbe.idle ep.conn net /\
+        TLS13.Impl.Client.HandshakeTrace.Workflow.handshake_read_allowed ep.conn
+    | R.LocalDrain -> ep.pc == E.Client (K.Drain r.ticks)) = enabled_at (reader g) rd ep net cert
 
 let opening (g:issued) (rd:R.result) (ep:E.local{installed g rd ep}) (limit:nat)
   (ops:(nat -> Siblings.operation g.alg (option Opener.opened)){

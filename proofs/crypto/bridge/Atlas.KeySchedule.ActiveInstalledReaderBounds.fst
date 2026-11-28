@@ -26,7 +26,7 @@ private let checkpoint (hs:CS.handshake_state) (cp:Id.transcript_checkpoint{cp =
     (match hs.hs_certificate_verify with | Some cv -> TB.message (M.CertificateVerify cv) | None -> ())
   | _ -> ()
 
-let selected (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep}) (leaf:nat{Cert.wire_bound <= leaf}) :
+let selected_at (g:J.reading) (rd:R.result) (ep:E.local{J.installed_at g rd ep}) (leaf:nat{Cert.wire_bound <= leaf}) :
   Lemma (Drain.selected TB.limit leaf ep.conn) =
   let st = ep.conn in let hs = st.cs_model.model_handshake in
   Lem.lemma_initial_handshake_slots_match_shape st.cs_model.model_config;
@@ -49,3 +49,6 @@ let selected (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep}) (leaf:
   | CS.ControlHandshaking CS.HsCertificateVerifyReceived | CS.ControlHandshaking CS.HsCertificateVerifyVerified ->
     checkpoint hs Id.TH_before_SF
   | _ -> false_elim ()
+
+let selected (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep}) (leaf:nat{Cert.wire_bound <= leaf}) :
+  Lemma (Drain.selected TB.limit leaf ep.conn) = selected_at (J.reader g) rd ep leaf

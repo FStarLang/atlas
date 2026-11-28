@@ -9,3 +9,6 @@ module TB = Atlas.KeySchedule.ActiveTranscriptBounds
 
 val selected (g:J.issued) (rd:R.result) (ep:E.local{J.installed g rd ep}) (leaf:nat{Cert.wire_bound <= leaf}) :
   Lemma (Drain.selected TB.limit leaf ep.conn)
+
+val selected_at (g:J.reading) (rd:R.result) (ep:E.local{J.installed_at g rd ep}) (leaf:nat{Cert.wire_bound <= leaf}) :
+  Lemma (Drain.selected TB.limit leaf ep.conn)

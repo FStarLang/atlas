@@ -27,7 +27,7 @@ module RT = TLS13.Crypto.RandomTrace
 module B = TLS13.Bytes
 module SZ = FStar.SizeT
 
-let network (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep /\ E.reads ep})
+let network_at (g:J.reading) (rd:V.result) (ep:E.local{J.installed_at g rd ep /\ E.reads ep})
   (r:V.reader{ep.pc == E.Client (K.Read r.ticks) /\ r.pre == View.view ep.conn /\
     r.physical == ep.physical /\ r.ahead == ep.ahead})
   (h:RT.trace) (input:B.bytes) (cap:nat) (width:nat -> nat) (other:SZ.t{SZ.v other > 0})
@@ -36,7 +36,7 @@ let network (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep /\ E.read
   Lemma (let q = E.read ep h input cap width other net app in
     let f = F.receive input r.physical r.ahead In.capacity r.ticks width in
     let post = S.observed r f.physical f.buffered f.left op p (Drive.test hash mac ep.conn) in
-    q.outcome == N.Running /\ q.milestones == [] ==> J.installed g post q.local' /\ V.sequence_bound (r.pre.seq+1) post) =
+    q.outcome == N.Running /\ q.milestones == [] ==> J.installed_at g post q.local' /\ V.sequence_bound (r.pre.seq+1) post) =
   let q = E.read ep h input cap width other net app in
   if q.outcome = N.Running && q.milestones = [] then (
     Receipt.quiet ep.conn (Proj.quantum E.project q);
@@ -54,14 +54,14 @@ let network (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep /\ E.read
       Frame.network ep.conn a.local' In.capacity f.buffered op resp net app;
       assert (pc == K.Tick (r.ticks-1) /\ SZ.fits (r.ticks-1))))
 
-let drain (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep})
+let drain_at (g:J.reading) (rd:V.result) (ep:E.local{J.installed_at g rd ep})
   (r:V.reader{ep.pc == E.Client (K.Drain r.ticks) /\ r.pre == View.view ep.conn /\
     r.physical == ep.physical /\ r.ahead == ep.ahead})
   (h:RT.trace) (av cap:nat) (p:G.parser{G.parses 16640 p}) (hash:Hash.hash{Hash.realizes hash})
   (mac:Mac.mac{Mac.realizes mac}) :
   Lemma (let q = E.client_drain ep h av cap in
     let a = Check.eval (Check.pending p ep.conn) (Drive.test hash mac ep.conn) in let post = V.drain_result r a in
-    q.outcome == N.Running /\ q.milestones == [] ==> J.installed g post q.local' /\ V.sequence_bound r.pre.seq post) =
+    q.outcome == N.Running /\ q.milestones == [] ==> J.installed_at g post q.local' /\ V.sequence_bound r.pre.seq post) =
   let q = E.client_drain ep h av cap in
   if q.outcome = N.Running && q.milestones = [] then (
     Receipt.quiet ep.conn (Proj.quantum E.project q);
@@ -72,3 +72,25 @@ let drain (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep})
     V.drain_exact r ep.conn q.local'.conn p (Drive.test hash mac ep.conn);
     V.drain_bound r (Check.eval (Check.pending p ep.conn) (Drive.test hash mac ep.conn));
     assert (r.ticks > 1 /\ SZ.fits (r.ticks-1)))
+
+let network (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep /\ E.reads ep})
+  (r:V.reader{ep.pc == E.Client (K.Read r.ticks) /\ r.pre == View.view ep.conn /\
+    r.physical == ep.physical /\ r.ahead == ep.ahead})
+  (h:RT.trace) (input:B.bytes) (cap:nat) (width:nat -> nat) (other:SZ.t{SZ.v other > 0})
+  (net app:B.bytes) (op:Rd.opener{Rd.opens In.capacity ep.conn.cs_model.model_record.record_read op})
+  (p:G.parser{G.parses 16640 p}) (hash:Hash.hash{Hash.realizes hash}) (mac:Mac.mac{Mac.realizes mac}) :
+  Lemma (let q = E.read ep h input cap width other net app in
+    let f = F.receive input r.physical r.ahead In.capacity r.ticks width in
+    let post = S.observed r f.physical f.buffered f.left op p (Drive.test hash mac ep.conn) in
+    q.outcome == N.Running /\ q.milestones == [] ==> J.installed g post q.local' /\ V.sequence_bound (r.pre.seq+1) post) =
+  network_at (J.reader g) rd ep r h input cap width other net app op p hash mac
+
+let drain (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep})
+  (r:V.reader{ep.pc == E.Client (K.Drain r.ticks) /\ r.pre == View.view ep.conn /\
+    r.physical == ep.physical /\ r.ahead == ep.ahead})
+  (h:RT.trace) (av cap:nat) (p:G.parser{G.parses 16640 p}) (hash:Hash.hash{Hash.realizes hash})
+  (mac:Mac.mac{Mac.realizes mac}) :
+  Lemma (let q = E.client_drain ep h av cap in
+    let a = Check.eval (Check.pending p ep.conn) (Drive.test hash mac ep.conn) in let post = V.drain_result r a in
+    q.outcome == N.Running /\ q.milestones == [] ==> J.installed g post q.local' /\ V.sequence_bound r.pre.seq post) =
+  drain_at (J.reader g) rd ep r h av cap p hash mac

@@ -47,10 +47,10 @@ private let checking (st:TLS13.Spec.StateMachine.connection_state) (net:nat)
      | CT.LocalInstallClientApplicationTrafficKeys | CT.LocalInstallServerApplicationTrafficKeys
      | CT.LocalSendClientFinished | CT.LocalSendKeyUpdate | _ -> ())
 
-let action (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep}) (net:nat) :
+let action_at (g:J.reading) (rd:V.result) (ep:E.local{J.installed_at g rd ep}) (net:nat) :
   GTot (a:option CT.next_local_action{decision ep net a}) =
-  J.prepared g rd ep;
-  J.enabled g rd ep net 0;
+  J.prepared_at g rd ep;
+  J.enabled_at g rd ep net 0;
   let Some r = V.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' in
   match rd.pc,r.operation with
   | K.Read _,V.NetworkRead | K.Drain _,V.LocalDrain -> None
@@ -64,6 +64,9 @@ let action (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep}) (net:nat
     Some {CT.next_local_ready=true;next_local_kind=CT.LocalVerifyCertificateSignature;next_local_payload=CT.LocalPayloadNone}
   | _ -> false_elim ()
 
+let action (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep}) (net:nat) :
+  GTot (a:option CT.next_local_action{decision ep net a}) = action_at (J.reader g) rd ep net
+
 let enabled (ep:E.local) (net:nat) (op:V.operation) =
   E.synchronized ep /\ Reach.connection_state_consistent ep.conn /\
   (match ep.pc,op with
@@ -76,14 +79,14 @@ let enabled (ep:E.local) (net:nat) (op:V.operation) =
       TLS13.Types.Ecdsa_secp256r1_sha256
   | _ -> False)
 
-let selected (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep}) (net:nat)
+let selected_at (g:J.reading) (rd:V.result) (ep:E.local{J.installed_at g rd ep}) (net:nat)
   (a:option CT.next_local_action{decision ep net a}) :
   Lemma (requires forall peer. Origin.validated g.profile.cfg peer ==>
     C.credential_signature_scheme peer.X.leaf_public_key == TLS13.Types.Ecdsa_secp256r1_sha256)
     (ensures (match V.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' with
     | None -> False | Some r -> select ep a == Some r.operation /\ enabled ep net r.operation)) =
-  J.prepared g rd ep;
-  J.enabled g rd ep net 0;
+  J.prepared_at g rd ep;
+  J.enabled_at g rd ep net 0;
   let Some r = V.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' in
   match rd.pc,a,r.operation with
   | K.Read _,None,V.NetworkRead | K.Drain _,None,V.LocalDrain -> ()
@@ -97,6 +100,13 @@ let selected (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep}) (net:n
   | K.Tick _,Some act,V.ProbeRead ->
     assert (~(Client.local_action_enabled ep.conn net 0 act.CT.next_local_kind))
   | _ -> false_elim ()
+
+let selected (g:J.issued) (rd:V.result) (ep:E.local{J.installed g rd ep}) (net:nat)
+  (a:option CT.next_local_action{decision ep net a}) :
+  Lemma (requires forall peer. Origin.validated g.profile.cfg peer ==>
+    C.credential_signature_scheme peer.X.leaf_public_key == TLS13.Types.Ecdsa_secp256r1_sha256)
+    (ensures (match V.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' with
+    | None -> False | Some r -> select ep a == Some r.operation /\ enabled ep net r.operation)) = selected_at (J.reader g) rd ep net a
 
 let drive (ep:E.local) (net app:B.bytes) (op:V.operation{enabled ep (B.length net) op})
   (hist:RT.trace) (input:B.bytes) (cap:nat) (width:nat -> nat) (other:SZ.t{SZ.v other > 0})
