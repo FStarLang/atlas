@@ -92,11 +92,11 @@ let rec receipt (ts:list (Cut.tick Ep.local)) (id:N.sid)
 
 let from_writer (p:U.profile) (x:W.local) (ep:Ep.local{U.aligned p x ep})
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (f:X.functions{X.realizes f})
-  (writer:Ep.local) (slot:F.entry) (ts:list (Cut.tick Ep.local)) (own:Cr.x25519_private)
+  (slot:F.entry) (ts:list (Cut.tick Ep.local)) (own:Cr.x25519_private)
   (id:N.sid) (offer:CS.handshake_start{FStar.List.Tot.mem (id,offer) (Ledger.offers_at ts) /\
     offer.start_client_key_share_public == slot.peer})
   (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (db:DB.state{let past = Proj.trace Ep.project ts in
-    S.valid pr db /\ Writer.linked writer slot past db /\ Hist.offers f past db}) :
+    S.valid pr db /\ F.vouched past db slot /\ Hist.offers f past db}) :
   Lemma (requires (match coordinates x with | Some (a,b) -> a == f.public own /\ a == slot.peer /\ DH.encode b == slot.own
     | None -> False) /\ (match ep.conn.cs_model.model_handshake.hs_start with | Some s -> s.start_client_key_share_private == Some own
     | _ -> False))
@@ -107,19 +107,22 @@ let from_writer (p:U.profile) (x:W.local) (ep:Ep.local{U.aligned p x ep})
       S.valid pr after /\ TLS.StateExtension.extends db after /\
       F.resident slot v true after /\ S.key after h == Some (HS.stored (Enc.encode v) true))) =
   let past = Proj.trace Ep.project ts in
-  eliminate exists (l:A.local) (sel:CS.server_handshake_selection) (bit:bool).
-    Writer.anchored writer.conn l sel /\ F.matches slot l /\ F.tracked past slot l.shared bit db with (
-    let Some (a,b) = coordinates x in DH.roundtrip b; DH.roundtrip (f.public l.seed);
-    let w = A.observation (TLS13.Bytes.zeros 64) l (A.tag l) in
+  eliminate exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+    slot.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed slot.peer == Some key /\
+    F.tracked past slot key bit db with (
+    let Some (a,b) = coordinates x in DH.roundtrip b; DH.roundtrip (f.public seed);
+    let w : N.agreement = {N.leaf_point=TLS13.Bytes.zeros 64;suite=TLS13.Types.TLS_AES_128_GCM_SHA256;
+      client_share=slot.peer;server_share=slot.peer;through_finished=TLS13.Bytes.zeros 64;
+      client_hs=key;server_hs=key;app={N.client_app=key;server_app=key}} in
     receipt ts id offer w;
     assert (Slot.slot f db (DH.encode slot.peer) /\ bit);
-    assert (b == f.public l.seed); X.agrees f own l.seed;
-    at_cursor p x ep flight f own l.seed pr parse db;
-    assert (Derive.shared flight f ep == Some l.shared);
+    assert (b == f.public seed); X.agrees f own seed;
+    at_cursor p x ep flight f own seed pr parse db;
+    assert (Derive.shared flight f ep == Some key);
     let h = H.dh_handle (DH.encode a) slot.own in
-    let after = Combine.installed db (DH.encode a) slot.own (Enc.encode l.shared) in
-    F.frame slot l.shared bit db after;
-    TLS.StateExtension.lookup db after (H.name_of h) h (HS.stored (Enc.encode l.shared) bit))
+    let after = Combine.installed db (DH.encode a) slot.own (Enc.encode key) in
+    F.frame slot key bit db after;
+    TLS.StateExtension.lookup db after (H.name_of h) h (HS.stored (Enc.encode key) bit))
 
 let primary_state (p:U.profile) (x:W.local{Some? (coordinates x)}) (ep:Ep.local{U.aligned p x ep})
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (f:X.functions) :
@@ -134,10 +137,10 @@ let primary_state (p:U.profile) (x:W.local{Some? (coordinates x)}) (ep:Ep.local{
 
 let matched (p:U.profile) (x:W.local) (ep:Ep.local{U.aligned p x ep})
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (f:X.functions{X.realizes f})
-  (writer:Ep.local) (slot:F.entry) (ts:list (Cut.tick Ep.local)) (id:N.sid)
+  (slot:F.entry) (ts:list (Cut.tick Ep.local)) (id:N.sid)
   (offer:CS.handshake_start{FStar.List.Tot.mem (id,offer) (Ledger.offers_at ts) /\ offer.start_client_key_share_public == slot.peer})
   (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (db:DB.state{let past = Proj.trace Ep.project ts in
-    S.valid pr db /\ Writer.linked writer slot past db /\ Hist.offers f past db}) :
+    S.valid pr db /\ F.vouched past db slot /\ Hist.offers f past db}) :
   Lemma (requires (match coordinates x with | Some (a,b) -> a == slot.peer /\ DH.encode b == slot.own | None -> False))
     (ensures Derive.selected ep /\ (match Derive.shared flight f ep with
       | None -> None? (Some?.v ep.conn.cs_model.model_handshake.hs_start).start_client_key_share_private
@@ -153,4 +156,4 @@ let matched (p:U.profile) (x:W.local) (ep:Ep.local{U.aligned p x ep})
   | Some own ->
     assert (FStar.Seq.equal s.start_client_key_share_public (Cr.x25519_public_from_private own));
     FStar.Seq.lemma_eq_elim s.start_client_key_share_public (Cr.x25519_public_from_private own);
-    from_writer p x ep flight f writer slot ts own id offer pr parse db
+    from_writer p x ep flight f slot ts own id offer pr parse db

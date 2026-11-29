@@ -250,19 +250,24 @@ let fits (x:W.local) (s:F.entry) =
     s.peer = a && s.own = Encode.encode b && s.transcript = raw
   | _ -> false
 
-// A newer tombstone masks an older entry, including one with matching
-// coordinates and transcript. Consult the current cache at each candidate.
-private let rec find (x:W.local) (all rest:F.cache) :
-  Tot (v:option (N.sid & F.entry){match v with | None -> True | Some (i,s) -> F.lookup i all == Some s /\ fits x s}) (decreases rest) =
-  match rest with | [] -> None | (i,_)::tail ->
-    match F.lookup i all with | Some s -> if fits x s then Some (i,s) else find x all tail
-    | None -> find x all tail
+// Every recorded entry, including one masked by a later tombstone (the
+// server finished, disconnected or failed), stays vouched by F.archived,
+// so the client consults the whole archive rather than live lookups.
+private let rec find (x:W.local) (rest:F.cache) :
+  Tot (v:option (N.sid & F.entry){match v with | None -> True | Some (i,s) -> L.memP (i,Some s) rest /\ fits x s}) (decreases rest) =
+  match rest with | [] -> None
+  | (i,Some s)::tail -> if fits x s then Some (i,s) else find x tail
+  | _::tail -> find x tail
+
+let vouched_of (e:C.setup) (z:F.aligned e) (server:N.sid) (slot:F.entry) :
+  Lemma (requires L.memP (server,Some slot) (snd z))
+    (ensures F.vouched (Atlas.KeySchedule.ActiveTraceProjection.trace Ep.project (fst (fst z)).T.past) (snd (fst z)) slot) = ()
 
 let locate (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0}) (id:N.sid) (pc:F.state) =
   match registration clock id pc.base with | None -> None | Some (c,img) ->
     match Turn.replay (profiles c.name) id c.start (Some img) pc.base.log with | None -> None | Some v ->
       match Primary.coordinates v.cursor,offer_at id pc.base.offers with | Some (a,_),Some o ->
-        if a = o.CS.start_client_key_share_public then find v.cursor pc.flights pc.flights else None
+        if a = o.CS.start_client_key_share_public then find v.cursor pc.flights else None
       | _ -> None
 
 private let rec member (id:N.sid) (xs:Ledger.offers) (v:CS.handshake_start{offer_at id xs == Some v}) :
@@ -287,15 +292,14 @@ let matched (e:C.setup{X.realizes e.dh}) (profiles:TLS13.Types.hostname -> P.pro
   member id pc.base.offers o;
   assert (Turn.agrees p (Some v) (st.world.at id));
   let Some c = st.world.at id in
-  assert (F.lookup server (snd z) == Some slot /\ fits v.cursor slot);
-  assert (Atlas.KeySchedule.ActiveAppWriterAgreement.origin_at st db (snd z) server);
-  let Some writer = st.world.at server in
-  Primary.matched p v.cursor c.local flight e.dh writer.local slot st.past id o e.pr e.parse db
+  assert (L.memP (server,Some slot) (snd z) /\ fits v.cursor slot);
+  vouched_of e z server slot;
+  Primary.matched p v.cursor c.local flight e.dh slot st.past id o e.pr e.parse db
 
 // The same lookup from a recorded ServerHello cursor, at any later state.
 let search (x:W.local) (xs:F.cache) :
-  v:option (N.sid & F.entry){match v with | None -> True | Some (i,s) -> F.lookup i xs == Some s /\ fits x s} =
-  find x xs xs
+  v:option (N.sid & F.entry){match v with | None -> True | Some (i,s) -> L.memP (i,Some s) xs /\ fits x s} =
+  find x xs
 
 // A cache hit for a recorded cursor x fixes the client's DH value at every
 // state aligned with x, and the hit's cached server handshake traffic secret
@@ -313,10 +317,9 @@ let anchored_match (e:C.setup{X.realizes e.dh}) (p:P.profile)
           Atlas.KeySchedule.ActiveAppClientReadKey.secret slot key)) =
   let pc = F.control e z in let st,db = fst z in
   member id pc.base.offers o;
-  assert (F.lookup server (snd z) == Some slot /\ fits x slot);
-  assert (Atlas.KeySchedule.ActiveAppWriterAgreement.origin_at st db (snd z) server);
-  let Some writer = st.world.at server in
-  Primary.matched p x c0 flight e.dh writer.local slot st.past id o e.pr e.parse db;
+  assert (L.memP (server,Some slot) (snd z) /\ fits x slot);
+  vouched_of e z server slot;
+  Primary.matched p x c0 flight e.dh slot st.past id o e.pr e.parse db;
   match Derive.shared flight e.dh c0 with | None -> () | Some key ->
     let a = Encode.encode slot.peer in
     Atlas.KeySchedule.ActiveAppClientReadKey.cached slot key true (Combine.installed db a slot.own (Value.encode key))

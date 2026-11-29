@@ -63,10 +63,9 @@ let anchored_match (e:C.setup{X.realizes e.dh}) (p:OC.profile)
       | Some key -> Enc.decode slot.F.client.TLS.Store.value == secret slot key)) =
   let pc = F.control e z in let st,db = fst z in
   member id pc.F.base.C.offers o;
-  assert (F.lookup server (snd z) == Some slot /\ Reg.fits x slot);
-  assert (Atlas.KeySchedule.ActiveAppWriterAgreement.origin_at st db (snd z) server);
-  let Some writer = st.Atlas.KeySchedule.ActiveChronology.world.N.at server in
-  Primary.matched p x c0 flight e.C.dh writer.N.local slot st.Atlas.KeySchedule.ActiveChronology.past id o e.C.pr e.C.parse db;
+  assert (FStar.List.Tot.memP (server,Some slot) (snd z) /\ Reg.fits x slot);
+  Reg.vouched_of e z server slot;
+  Primary.matched p x c0 flight e.C.dh slot st.Atlas.KeySchedule.ActiveChronology.past id o e.C.pr e.C.parse db;
   match Derive.shared flight e.C.dh c0 with | None -> () | Some key ->
     let a = DH.encode slot.F.peer in
     cached slot key true (Combine.installed db a slot.F.own (Enc.encode key))
