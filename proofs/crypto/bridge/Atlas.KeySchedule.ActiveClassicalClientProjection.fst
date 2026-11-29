@@ -27,6 +27,7 @@ module Sig = Atlas.KeySchedule.ActiveClientSignatureLaw
 module Fin = Atlas.KeySchedule.ActiveClientAcceptanceLaw
 module Drain = Atlas.KeySchedule.ActiveClientProtectedDrain
 module Read = Atlas.KeySchedule.ActiveProtectedRecordStep
+module CFin = Atlas.KeySchedule.ActiveClientFinishedLaw
 module CS = TLS13.Spec.StateMachine
 module DS = TLS13.Impl.Client.Driver.State
 
@@ -97,9 +98,12 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters p
       exact (E.client_probe ep [] 0 av cap))
     else if Read.select n f.leaf_bound f.read_budget ep then (
       let E.Client (K.Read t) = ep.pc in let width = EP.widths f ep in
-      match Read.issue g f.open_record width ep input cap with | None -> assert (next == rest) | Some q ->
+      match Read.issue g f.open_record width ep input cap with | None -> assert (not (CFin.selected n ep)); assert (next == rest) | Some q ->
       C.native_read ep [] input cap width 1sz B.empty B.empty;
       assert (q == E.read ep [] input cap width 1sz B.empty B.empty); exact q)
+    else if CFin.selected n ep then (
+      let E.Client (K.Tick t) = ep.pc in CFin.native f.client_finished ep av cap;
+      exact (E.client_finished_write ep [] CFin.network av cap))
     else assert (next == rest)
 
 let projection (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
