@@ -256,7 +256,10 @@ let finished (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
       (exists (x:N.quantum E.local N.Client (B.length input) cap).
       (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work == Dist.Return x /\
       x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.consumed == 0 /\ x.outcome == status /\
-      x.milestones == [Acc.mark f.protected.installs f.point ep.conn.cs_model.model_handshake v.View.transcript]))) =
+      x.milestones == [Acc.mark f.protected.installs f.point ep.conn.cs_model.model_handshake v.View.transcript] /\
+      PD.finished_shape ep.conn x.local'.conn /\ View.view x.local'.conn == v /\
+      x.local'.physical == ep.physical /\ x.local'.ahead == ep.ahead /\
+      (match ep.pc with | E.Client (K.Drain t) -> x.local'.pc == E.Client (K.boundary (t-1) x.local'.conn) | _ -> False)))) =
   let p = g.profile in let n = B.length input in
   J.prepared_at g rd ep;
   selected g rd ep;
@@ -286,6 +289,9 @@ let finished (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
     introduce exists (x:N.quantum E.local N.Client n cap).
       (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work == Dist.Return x /\
       x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.consumed == 0 /\ x.outcome == status /\
-      x.milestones == [Acc.mark f.protected.installs f.point ep.conn.cs_model.model_handshake v.View.transcript]
+      x.milestones == [Acc.mark f.protected.installs f.point ep.conn.cs_model.model_handshake v.View.transcript] /\
+      PD.finished_shape ep.conn x.local'.conn /\ View.view x.local'.conn == v /\
+      x.local'.physical == ep.physical /\ x.local'.ahead == ep.ahead /\
+      (match ep.pc with | E.Client (K.Drain t) -> x.local'.pc == E.Client (K.boundary (t-1) x.local'.conn) | _ -> False)
     with q and ())
 #pop-options

@@ -58,6 +58,19 @@ val server_handshake_material (st:CS.connection_state) (shared:C.kex_shared_secr
         (K.server_handshake_traffic_secret (K.handshake_secret (K.early_secret B.empty) shared)
           (C.sha256 hello)))
 
+
+val client_handshake_material (st:CS.connection_state) (shared:C.kex_shared_secret_any)
+  (hello:B.bytes) (traffic:CS.traffic_key_material)
+  : Lemma
+      (requires Reach.connection_state_consistent st /\
+        st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared /\
+        Corr.transcript_checkpoint_bytes Id.TH_SH st.cs_model.model_handshake == Some hello /\
+        st.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic == Some traffic)
+      (ensures traffic == CS.traffic_key_material_for_secret
+        (CS.negotiated_aead_alg st.cs_model.model_handshake)
+        (K.client_handshake_traffic_secret (K.handshake_secret (K.early_secret B.empty) shared)
+          (C.sha256 hello)))
+
 val checkpoint_correspondence (limit:nat) (p:P.primitives{R.agrees limit p})
   (st:CS.connection_state) (shared:C.secret)
   (hello:B.bytes{B.length hello <= limit}) (finished:B.bytes{B.length finished <= limit})

@@ -75,6 +75,19 @@ private let accepted (st after:S.connection_state) (e:S.conn_event) : Lemma
   (ensures Read.events st after == Some [Atlas.KeySchedule.ActiveClientMilestone.milestone after.cs_model.model_handshake]) =
   J.append_event st after e
 
+// What the drive that verifies the server Finished changes: it installs the
+// server application read key and moves to HsServerFinishedVerified, and
+// leaves the writer, the client's handshake and application secrets, the
+// master secret and the client Finished untouched.
+let finished_shape (st after:S.connection_state) : prop =
+  let h0 = st.cs_model.model_handshake in let h1 = after.cs_model.model_handshake in
+  after.cs_model.model_record.S.record_write == st.cs_model.model_record.S.record_write /\
+  h1.S.hs_keys.S.ks_client_handshake_traffic == h0.S.hs_keys.S.ks_client_handshake_traffic /\
+  h1.S.hs_keys.S.ks_client_application_traffic == h0.S.hs_keys.S.ks_client_application_traffic /\
+  h1.S.hs_keys.S.ks_master_secret == h0.S.hs_keys.S.ks_master_secret /\
+  Some? h1.S.hs_keys.S.ks_server_application_traffic /\ h1.S.hs_client_finished == h0.S.hs_client_finished /\
+  after.cs_model.model_control == S.ControlHandshaking S.HsServerFinishedVerified
+
 let deliver (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n leaf st})
   (msg:M.handshake_msg{M.Certificate? msg \/ M.CertificateVerify? msg \/ M.Finished? msg})
   (count:nat{C.pending_prefix st == Some (msg,count) /\ C.protected_drain_ready st msg count}) :
@@ -83,7 +96,8 @@ let deliver (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n le
     after == D.next st /\ S.step_model st.cs_model ev == Some after.cs_model /\
     after.cs_event_log == st.cs_event_log @ [ev] /\ after.cs_model.model_config == st.cs_model.model_config /\
     (match msg with
-     | M.Finished _ -> B.length after.cs_model.model_handshake.hs_transcript <= n /\ events == [A.mark f.installs f.point st.cs_model.model_handshake after.cs_model.model_handshake.hs_transcript]
+     | M.Finished _ -> B.length after.cs_model.model_handshake.hs_transcript <= n /\ events == [A.mark f.installs f.point st.cs_model.model_handshake after.cs_model.model_handshake.hs_transcript] /\
+       finished_shape st after
      | _ -> events == [] /\ after.cs_model.model_control <> S.ControlHandshaking S.HsServerFinishedVerified) /\
     (Reach.connection_state_consistent st ==> Read.events st after == Some events)}) =
   let m = st.cs_model in let h = m.model_handshake in let b = G.project m in let rem = G.leftover b in
@@ -134,7 +148,7 @@ let deliver (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n le
 let run (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n leaf st}) :
   Tot (p:(S.connection_state & list (N.milestone N.Client)){
     fst p == D.next st /\ (Reach.connection_state_consistent st ==> Read.events st (fst p) == Some (snd p)) /\
-    (Cons? (snd p) ==> B.length (fst p).cs_model.model_handshake.hs_transcript <= n /\ snd p == [A.mark f.installs f.point st.cs_model.model_handshake (fst p).cs_model.model_handshake.hs_transcript]) /\
+    (Cons? (snd p) ==> B.length (fst p).cs_model.model_handshake.hs_transcript <= n /\ snd p == [A.mark f.installs f.point st.cs_model.model_handshake (fst p).cs_model.model_handshake.hs_transcript] /\ finished_shape st (fst p)) /\
     (Nil? (snd p) ==> fst p == st \/ (fst p).cs_model.model_control <> S.ControlHandshaking S.HsServerFinishedVerified)}) =
   let b = G.project st.cs_model in let rem = G.leftover b in let g = gate f st in
   if b.parsed < B.length b.bytes && B.length rem <= 16640 then (

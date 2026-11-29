@@ -64,6 +64,7 @@ let secret (p:U.profile) (x:W.local) (ep:Ep.local{U.aligned p x ep})
 private let take_length (bs:B.bytes) (n:nat{n <= B.length bs}) :
   Lemma (B.length (B.take n bs) == n) = ()
 
+#push-options "--z3rlimit 40"
 let alternate_turn (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
@@ -99,3 +100,4 @@ let alternate_turn (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (key
   let u = Turn.frame e z id offered cap c q in
   assert (fst (fst u) == post);
   u
+#pop-options
