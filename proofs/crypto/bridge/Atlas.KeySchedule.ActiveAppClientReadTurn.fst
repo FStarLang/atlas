@@ -70,9 +70,23 @@ let alg_of (x:W.local) : Cr.aead_alg =
      | Some cs -> CS.aead_alg_of_cipher_suite cs | None -> Cr.AEAD_CHACHA20_POLY1305)
   | _ -> Cr.AEAD_CHACHA20_POLY1305
 
+// The P-256 shared secret of a cursor whose ServerHello picked P-256: the
+// controller computes it from the startup receipt's own scalar
+// (ActiveAppClientOfferDH.alternate); no Core call is involved.
+let p256_of (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (x:W.local) : option (option Cr.kex_shared_secret) =
+  Atlas.KeySchedule.ActiveAppClientOfferDH.alternate flight x
+
+let hello_of (x:W.local) : B.bytes = match x.W.progress with | W.Received _ raw _ _ -> raw | _ -> B.empty
+
 // The server handshake traffic key the controller uses for session id with
-// recorded cursor x: the one cached for x's ServerHello coordinates.
-let key_of (id:N.sid) (x:W.local) (s:F.state) : option (Cr.aead_alg & Cr.secret) =
+// recorded cursor x: for P-256, the schedule on the computed shared secret;
+// for X25519, the one cached for x's ServerHello coordinates.
+let key_of (rt:RS.tools) (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (id:N.sid) (x:W.local) (s:F.state) : option (Cr.aead_alg & Cr.secret) =
+  match p256_of flight x with
+  | Some None -> None
+  | Some (Some k) -> let raw = hello_of x in
+    if B.length raw <= Bound.limit then Some (alg_of x,fst (rt.RS.schedule k (rt.RS.hash raw))) else None
+  | None ->
   match Primary.coordinates x,Reg.offer_at id s.F.base.C.offers with
   | Some (a,_),Some o ->
     if a = o.CS.start_client_key_share_public then
@@ -83,8 +97,13 @@ let key_of (id:N.sid) (x:W.local) (s:F.state) : option (Cr.aead_alg & Cr.secret)
     else None
   | _ -> None
 
-// The client handshake traffic secret cached for the same coordinates.
-let client_key_of (id:N.sid) (x:W.local) (s:F.state) : option Cr.secret =
+// The client handshake traffic secret for the same session.
+let client_key_of (rt:RS.tools) (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (id:N.sid) (x:W.local) (s:F.state) : option Cr.secret =
+  match p256_of flight x with
+  | Some None -> None
+  | Some (Some k) -> let raw = hello_of x in
+    if B.length raw <= Bound.limit then Some (snd (rt.RS.schedule k (rt.RS.hash raw))) else None
+  | None ->
   match Primary.coordinates x,Reg.offer_at id s.F.base.C.offers with
   | Some (a,_),Some o ->
     if a = o.CS.start_client_key_share_public then
@@ -108,9 +127,9 @@ let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.param
   let p = f.End.profiles name in
   match st with
   | Keyed.Reading x _ rd q0 trail ->
-    (match key_of id x s with | None -> None | Some (alg,ks) ->
+    (match key_of rt f.End.hello id x s with | None -> None | Some (alg,ks) ->
      match Keyed.after rt p alg ks rd q0 trail with
-     | Some (ps,_) -> (match client_key_of id x s with | None -> None | Some kc ->
+     | Some (ps,_) -> (match client_key_of rt f.End.hello id x s with | None -> None | Some kc ->
        match PA.step f.End.client_finished alg kc ps cap with
        | Some (out,status,_) -> Some (out,status,NJ.Idle) | None -> None)
      | None ->
@@ -140,15 +159,46 @@ let dispatch (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.pa
   (rest:CW.drive e) : CW.drive e =
   fun s a -> match select rt f clock e.kernel.N.credentials e.index s a with | Some next -> Oracle.Ret next | None -> rest s a
 
+// For a P-256 session, the client's shared secret is the one the
+// controller computes, and its hellos are the cursor's.
+private let p256_shared (dh:Atlas.KeySchedule.X25519.functions) (p:P.profile)
+  (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (x:W.local) (ep:Ep.local) (k:Cr.kex_shared_secret) :
+  Lemma (requires p256_of flight x == Some (Some k) /\ Keyed.anchored p x ep /\
+      Some? ep.conn.cs_model.model_handshake.hs_keys.ks_shared_secret /\
+      TLS13.Spec.StateMachine.Reachability.connection_state_consistent ep.conn /\
+      ep.conn.cs_model.model_config.config_role == CS.ClientEndpoint)
+    (ensures (let h = ep.conn.cs_model.model_handshake in
+      (Some?.v h.hs_keys.ks_shared_secret <: B.bytes) == (k <: B.bytes) /\
+      Corr.transcript_checkpoint_bytes Id.TH_SH h == Some (hello_of x) /\
+      CS.negotiated_aead_alg h == alg_of x)) =
+  let W.Received sh raw _ off = x.W.progress in
+  eliminate exists (c0:Ep.local). P.aligned p x c0 /\ Derive.selected c0 /\ HS.fixed c0.conn.cs_model ep.conn.cs_model
+  with (
+    let h0 = c0.conn.cs_model.model_handshake in let h = ep.conn.cs_model.model_handshake in
+    assert (Steps.current x.W.progress == Some off);
+    assert (Steps.aligned p.P.cfg (SZ.v p.P.network) x c0);
+    assert (Some? h0.hs_start);
+    assert (h0.hs_server_hello == Some sh);
+    assert (Corr.transcript_checkpoint_bytes Id.TH_SH h0 == Some raw);
+    assert (h.hs_server_hello == Some sh /\ h.hs_start == h0.hs_start /\ Some? h0.hs_client_hello);
+    assert (CS.negotiated_aead_alg h == alg_of x);
+    Atlas.KeySchedule.ActiveAppClientOfferDH.secret p x c0 flight dh (Some k);
+    Lem.lemma_consistent_shared_secret_stable_client_x25519_projection ep.conn;
+    RK.checkpoint c0.conn.cs_model ep.conn.cs_model)
+
 // The controller's key is the client's committed one.
-let committed (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (p:P.profile)
+let committed (rt:RS.tools) (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (p:P.profile)
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (z:O.state e) (id:N.sid) (x:W.local)
   (ep:Ep.local) (k:Cr.aead_alg & Cr.secret) :
-  Lemma (requires key_of id x (F.control e z) == Some k /\ Keyed.anchored p x ep /\
+  Lemma (requires key_of rt flight id x (F.control e z) == Some k /\ Keyed.anchored p x ep /\
       Some? ep.conn.cs_model.model_handshake.hs_keys.ks_shared_secret /\
       TLS13.Spec.StateMachine.Reachability.connection_state_consistent ep.conn /\
       ep.conn.cs_model.model_config.config_role == CS.ClientEndpoint)
     (ensures Keyed.schedule_of ep == Some k) =
+  match p256_of flight x with
+  | Some (Some key) -> p256_shared e.dh p flight x ep key;
+    assert (rt.RS.hash (hello_of x) == Cr.sha256 (hello_of x))
+  | _ ->
   let s = F.control e z in
   let Some (a,_) = Primary.coordinates x in let Some o = Reg.offer_at id s.base.offers in
   let Some (server,slot) = Reg.search x s.flights in
@@ -178,15 +228,21 @@ let committed (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (p:P.profile)
       assert (X.decode slot.F.server.TLS.Store.value == RK.secret slot key))
 
 // The controller's client secret is the one the client's writer holds.
-let committed_client (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (p:P.profile)
+let committed_client (rt:RS.tools) (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (p:P.profile)
   (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (z:O.state e) (id:N.sid) (x:W.local)
   (ep:Ep.local) (kc:Cr.secret) (alg:Cr.aead_alg) (kc':Cr.secret) :
-  Lemma (requires client_key_of id x (F.control e z) == Some kc /\ Keyed.anchored p x ep /\
+  Lemma (requires client_key_of rt flight id x (F.control e z) == Some kc /\ Keyed.anchored p x ep /\
       Some? ep.conn.cs_model.model_handshake.hs_keys.ks_shared_secret /\
       TLS13.Spec.StateMachine.Reachability.connection_state_consistent ep.conn /\
       ep.conn.cs_model.model_config.config_role == CS.ClientEndpoint /\
       ep.conn.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret alg kc'))
     (ensures kc == kc') =
+  match p256_of flight x with
+  | Some (Some key) ->
+    p256_shared e.dh p flight x ep key;
+    assert (rt.RS.hash (hello_of x) == Cr.sha256 (hello_of x));
+    Atlas.KeySchedule.Reachable.client_handshake_material ep.conn key (hello_of x) (CS.traffic_key_material_for_secret alg kc')
+  | _ ->
   let s = F.control e z in
   let Some (a,_) = Primary.coordinates x in let Some o = Reg.offer_at id s.base.offers in
   let Some (server,slot) = Reg.search x s.flights in
@@ -290,10 +346,10 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
         q.draws == [] /\ NJ.event_of (Cut.Ran id cell input cap work q) == ev))) =
   let p = f.profiles name in let s = F.control e z in
   let stg = Keyed.Reading x raw rd q0 trail in
-  let Some (alg,ks) = key_of id x s in
+  let Some (alg,ks) = key_of rt f.hello id x s in
   simulated_of p stg cell rt;
   assert (Keyed.anchored p x cell.local /\ Keyed.reading p.cfg raw cell.local /\ CP.domain N.Client cell.local);
-  committed e p f.hello z id x cell.local (alg,ks);
+  committed rt e p f.hello z id x cell.local (alg,ks);
   let k = e.kernel in
   Keyed.reader_kernel keys bs f clock tail () name;
   let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
@@ -305,10 +361,10 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
     assert (g.alg == alg /\ g.ks == ks);
     match Keyed.after rt p alg ks rd q0 trail with
     | Some (ps,_) ->
-      let Some kc = client_key_of id x s in
+      let Some kc = client_key_of rt f.hello id x s in
       assert (PA.held Bound.limit g.alg g.kc ps cell.local);
       (if ps.PA.phase = PA.Closing then assert (PA.held Bound.limit alg kc ps cell.local)
-       else committed_client e p f.hello z id x cell.local kc g.alg g.kc);
+       else committed_client rt e p f.hello z id x cell.local kc g.alg g.kc);
       assert (cell.local.conn.cs_model.model_config.config_role == CS.ClientEndpoint);
       PA.exact keys bs f clock tail () alg kc ps cell.local h input cap work
     | None ->

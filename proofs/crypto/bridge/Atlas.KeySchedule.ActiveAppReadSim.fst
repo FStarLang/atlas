@@ -58,13 +58,32 @@ module Dist = SSProve.Distribution
 
 // Executable tools. Each is pinned to its specification, so the simulator's
 // replies are independent of the particular choice.
+// The handshake traffic secrets on a shared secret and a ServerHello
+// transcript digest.
+let handshake_traffic (k d:B.bytes) : GTot (C.secret & C.secret) =
+  let hs = TLS13.Keys.handshake_secret (TLS13.Keys.early_secret B.empty) k in
+  TLS13.Keys.server_handshake_traffic_secret hs d,TLS13.Keys.client_handshake_traffic_secret hs d
+
+type schedule = k:C.kex_shared_secret -> d:C.digest32 -> Tot (v:(C.secret & C.secret){v == handshake_traffic k d})
+
+// The schedule is realizable: its domain is finite.
+let concrete_schedule () : GTot schedule =
+  let table = Atlas.KeySchedule.Finite.tabulate2 32 32
+    (fun xs ys -> handshake_traffic (Atlas.KeySchedule.Encoding.to_bytes xs) (Atlas.KeySchedule.Encoding.to_bytes ys))
+    (handshake_traffic B.empty B.empty) in
+  let g (k:C.kex_shared_secret) (d:C.digest32) : v:(C.secret & C.secret){v == handshake_traffic k d} =
+    Atlas.KeySchedule.Encoding.bytes_inverse k; Atlas.KeySchedule.Encoding.bytes_inverse d;
+    table (Atlas.KeySchedule.Encoding.from_bytes k) (Atlas.KeySchedule.Encoding.from_bytes d) in
+  g
+
 noeq type tools = {
   hash:h:Hash.hash{Hash.realizes h};
   mac:m:Mac.mac{Mac.realizes m};
   expand:e:Write.expansions{forall alg s l. e alg s l == Tr.native alg s l};
   opener:Open.family;
   p256:(leaf:B.bytes{B.length leaf <= Cert.wire_bound} -> Tot (ok:bool{
-    ok <==> C.credential_signature_scheme leaf == TLS13.Types.Ecdsa_secp256r1_sha256}))
+    ok <==> C.credential_signature_scheme leaf == TLS13.Types.Ecdsa_secp256r1_sha256}));
+  schedule:schedule
 }
 
 let opener (t:tools) (alg:C.aead_alg) (ks:C.secret) (seq:nat) : Rd.opener =
