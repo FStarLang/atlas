@@ -52,6 +52,7 @@ module TK = TLS13.Keys
 module Cr = TLS13.Crypto.Spec
 module RK = Atlas.KeySchedule.ActiveAppClientReadKey
 module Lem = TLS13.ConnectionState.Lemmas
+module WS = Atlas.KeySchedule.ActiveClientWriterStable
 
 // Public events of the protected-read phase, newest first.
 noeq type event =
@@ -118,8 +119,11 @@ let started (cfg:CS.connection_config) (raw:B.bytes) (pc:Ph.cursor) (ep:Ep.local
 // After installation the client keeps its ServerHello transcript, offer and
 // shared secret (HS.fixed relative to the installed origin), hence its
 // handshake-key address (HS.address) and traffic secret (ActiveTargetMaterial).
+// Its record writer also stays keyed at the handshake epoch with sequence 0
+// until it sends its Finished (WS.good).
 let reading (cfg:CS.connection_config) (raw:B.bytes) (ep:Ep.local) : prop =
   HS.entered ep.conn.cs_model /\ Some? ep.conn.cs_model.model_handshake.hs_keys.ks_shared_secret /\
+  WS.good ep.conn.cs_model /\
   (exists (origin:CS.connection_state{Prefix.pending origin}).
     Exact.projection cfg raw origin /\ HS.fixed (Prefix.state origin 2).cs_model ep.conn.cs_model)
 
@@ -392,6 +396,7 @@ private let install_entry (p:U.profile) (x:W.local) (raw:B.bytes) (origin:CS.con
     (ensures local_core p (Reading x raw (Ph.installed p.cfg raw (Atlas.KeySchedule.ActiveClientClock.Read ticks) physical ahead) q0 []) ep) =
   let rd = Ph.installed p.cfg raw (Atlas.KeySchedule.ActiveClientClock.Read ticks) physical ahead in
   J.probed_at p raw origin ticks physical ahead ep;
+  WS.entry p.cfg raw origin rd ep N.Running;
   Lem.lemma_consistent_client_handshake_traffic_slot_shared_secret ep.conn;
   Prefix.state_frame origin 2; Prefix.phase_control origin 2;
   introduce exists (o:CS.connection_state{Prefix.pending o}).
@@ -411,7 +416,7 @@ let keep (p:U.profile) (k:N.kernel Ep.local{Guard.implements CP.domain k Ep.proj
     (CP.domain N.Client q.local' /\ Check.spec N.Client (Ep.project ep) h bs cap work (Proj.quantum Ep.project q) ==>
       reading p.cfg raw q.local') =
     if CP.domain N.Client q.local' /\ Check.spec N.Client (Ep.project ep) h bs cap work (Proj.quantum Ep.project q) then (
-      HS.action ep.conn (Proj.quantum Ep.project q);
+      HS.action ep.conn (Proj.quantum Ep.project q); WS.action ep.conn (Proj.quantum Ep.project q);
       eliminate exists (origin:CS.connection_state{Prefix.pending origin}).
         Exact.projection p.cfg raw origin /\ HS.fixed (Prefix.state origin 2).cs_model ep.conn.cs_model
       with (HS.fixed_trans (Prefix.state origin 2).cs_model ep.conn.cs_model q.local'.conn.cs_model;
