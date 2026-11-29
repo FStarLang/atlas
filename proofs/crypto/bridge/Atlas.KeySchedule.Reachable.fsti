@@ -35,7 +35,7 @@ let matches (st:CS.connection_state) (m:D.material) : prop =
   slot_matches alg m.client_application keys.ks_client_application_traffic /\
   slot_matches alg m.server_application keys.ks_server_application_traffic
 
-val base_secrets (st:CS.connection_state) (shared:C.secret)
+val base_secrets (st:CS.connection_state) (shared:C.kex_shared_secret_any)
   : Lemma
       (requires Reach.connection_state_consistent st /\
         st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared)
@@ -46,7 +46,7 @@ val base_secrets (st:CS.connection_state) (shared:C.secret)
         st.cs_model.model_handshake.hs_keys.ks_master_secret ==
           Some (K.master_secret (K.handshake_secret (K.early_secret B.empty) shared)))
 
-val server_handshake_material (st:CS.connection_state) (shared:C.secret)
+val server_handshake_material (st:CS.connection_state) (shared:C.kex_shared_secret_any)
   (hello:B.bytes) (traffic:CS.traffic_key_material)
   : Lemma
       (requires Reach.connection_state_consistent st /\

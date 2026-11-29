@@ -44,7 +44,7 @@ let reachable_replay (st:CS.connection_state)
       pred before /\ Reach.connection_state_single_step before after ==> pred after) = () in
   RTC.stable_on_closure Reach.connection_state_single_step pred stable
 
-let base_secrets (st:CS.connection_state) (shared:C.secret)
+let base_secrets (st:CS.connection_state) (shared:C.kex_shared_secret_any)
   : Lemma
       (requires Reach.connection_state_consistent st /\
         st.cs_model.model_handshake.hs_keys.ks_shared_secret == Some shared)

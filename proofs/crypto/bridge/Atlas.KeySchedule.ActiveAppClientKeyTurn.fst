@@ -40,7 +40,7 @@ let stage (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 
 let command (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0}) (id offered cap j:nat) (s:F.state) =
   match Reg.registration clock id s.base with | None -> None | Some (c,img) ->
     match Keyed.replay (profiles c.Reg.name) id c.Reg.start (Some (Keyed.Offering img)) s.base.log with
-    | Some (Keyed.Keyed raw (Ph.Keys phase ticks physical ahead) _) ->
+    | Some (Keyed.Keyed _ raw (Ph.Keys phase ticks physical ahead) _) ->
       Some (Turn.observed j s id offered cap
         (N.Output B.empty (snd (Ph.key_next (profiles c.Reg.name).cfg raw phase ticks physical ahead))))
     | _ -> None
@@ -68,7 +68,7 @@ let registration (e:C.setup) (profiles:TLS13.Types.hostname -> P.profile) (clock
 // A keyed client has left the offer stage, so the offer-stage dispatcher
 // does not claim its turns.
 let offer_quiet (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0}) (id:N.sid) (s:C.control) :
-  Lemma (requires (match stage profiles clock id s with Some (Keyed.Keyed _ _ _) -> True | _ -> False))
+  Lemma (requires (match stage profiles clock id s with Some (Keyed.Keyed _ _ _ _) -> True | _ -> False))
     (ensures (match Reg.registration clock id s with | None -> False | Some (c,img) ->
       Turn.replay (profiles c.Reg.name) id c.Reg.start (Some img) s.log == None)) =
   let Some (c,img) = Reg.registration clock id s in
@@ -91,9 +91,9 @@ let reached (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= n}) (#coun
   let s = (F.control e z).base in let st = fst (fst z) in let w = st.world in
   let Some (c,img) = Reg.registration clock id s in
   let p = f.profiles c.Reg.name in
-  let Some (Keyed.Keyed raw (Ph.Keys phase ticks physical ahead) pnd) =
+  let Some (Keyed.Keyed x raw (Ph.Keys phase ticks physical ahead) pnd) =
     Keyed.replay p id c.Reg.start (Some (Keyed.Offering img)) s.log in
-  assert (Keyed.agrees p (Some (Keyed.Keyed raw (Ph.Keys phase ticks physical ahead) pnd)) (w.at id));
+  assert (Keyed.agrees p (Some (Keyed.Keyed x raw (Ph.Keys phase ticks physical ahead) pnd)) (w.at id));
   let Some cell = w.at id in
   Keyed.started p.cfg raw (Ph.Keys phase ticks physical ahead) cell.local;
   let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in

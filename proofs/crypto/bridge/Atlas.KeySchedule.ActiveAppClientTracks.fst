@@ -18,6 +18,7 @@ module Ledger = Atlas.KeySchedule.ActiveAppStartupLedger
 module Reg = Atlas.KeySchedule.ActiveAppClientRegistration
 module Turn = Atlas.KeySchedule.ActiveAppClientOfferTurn
 module Keyed = Atlas.KeySchedule.ActiveAppClientKeyed
+module Cert = Atlas.KeySchedule.ClientCertificate
 module Bound = Atlas.KeySchedule.ActiveTranscriptBounds
 module Seed = Atlas.KeySchedule.ActiveAppClientOfferSeed
 module P = Atlas.KeySchedule.ActivePairOfferCoupling
@@ -83,7 +84,8 @@ private let rec supported_forall (#t #a:Type0) (d:D.dist a) (p:t -> a -> prop) :
   | _ -> ()
 
 let persist (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t) (b:N.limits)
-  (k:N.kernel Ep.local{(forall name. Keyed.law (profiles name) k) /\ Guard.implements CP.domain k Ep.project Check.spec})
+  (k:N.kernel Ep.local{(forall name. Keyed.law (profiles name) k) /\ (forall name. Keyed.reads_law (profiles name) k) /\
+    Guard.implements CP.domain k Ep.project Check.spec})
   (st:T.state Ep.local{registered profiles clock st}) (a:N.action) :
   Lemma (D.supported (T.step b k st a) (fun x -> forall (id:N.sid). before profiles clock st id x.T.world)) =
   let d = T.step b k st a in
@@ -314,13 +316,15 @@ let fresh_step (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
 let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Guard.implements CP.domain tail Ep.project Check.spec})
-  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ PC.realizes_p256 f.p256 /\ Bound.limit <= n})
+  (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ PC.realizes_p256 f.p256 /\ Bound.limit <= n /\
+    n == Bound.limit /\ Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
   (b:N.limits) (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript)
   (st:T.state Ep.local{ok f.profiles clock st /\ Client.tracks (End.kernel keys bs f clock tail ()) st.world /\
     Seed.tracks st.world}) (a:N.action) :
   Lemma (D.supported (T.step b (End.kernel keys bs f clock tail ()) st a) (ok f.profiles clock)) =
   let k = End.kernel keys bs f clock tail () in
   FStar.Classical.forall_intro (Keyed.kernel #pub #time #n keys bs f clock tail ());
+  FStar.Classical.forall_intro (Keyed.reader_kernel #pub #time #count keys bs f clock tail ());
   Atlas.KeySchedule.ActiveClassicalClientProjection.projection keys bs f clock tail ();
   let d = T.step b k st a in
   let goal = ok f.profiles clock in
