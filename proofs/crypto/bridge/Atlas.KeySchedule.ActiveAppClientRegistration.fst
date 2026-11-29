@@ -291,3 +291,32 @@ let matched (e:C.setup{X.realizes e.dh}) (profiles:TLS13.Types.hostname -> P.pro
   assert (Atlas.KeySchedule.ActiveAppWriterAgreement.origin_at st db (snd z) server);
   let Some writer = st.world.at server in
   Primary.matched p v.cursor c.local flight e.dh writer.local slot st.past id o e.pr e.parse db
+
+// The same lookup from a recorded ServerHello cursor, at any later state.
+let search (x:W.local) (xs:F.cache) :
+  v:option (N.sid & F.entry){match v with | None -> True | Some (i,s) -> F.lookup i xs == Some s /\ fits x s} =
+  find x xs xs
+
+// A cache hit for a recorded cursor x fixes the client's DH value at every
+// state aligned with x, and the hit's cached server handshake traffic secret
+// is the one derived from it.
+let anchored_match (e:C.setup{X.realizes e.dh}) (p:P.profile)
+  (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (z:O.state e) (id:N.sid) (x:W.local)
+  (c0:Atlas.KeySchedule.ActiveBufferedEndpoint.local{P.aligned p x c0}) (server:N.sid) (slot:F.entry)
+  (o:CS.handshake_start) :
+  Lemma (requires (let pc = F.control e z in search x pc.flights == Some (server,slot) /\
+      offer_at id pc.base.offers == Some o /\
+      (match Primary.coordinates x with | Some (a,_) -> a == o.CS.start_client_key_share_public | None -> False)))
+    (ensures Derive.selected c0 /\ (match Derive.shared flight e.dh c0 with
+      | None -> None? (Some?.v c0.conn.cs_model.model_handshake.hs_start).start_client_key_share_private
+      | Some key -> Atlas.KeySchedule.Encoding.decode slot.F.server.TLS.Store.value ==
+          Atlas.KeySchedule.ActiveAppClientReadKey.secret slot key)) =
+  let pc = F.control e z in let st,db = fst z in
+  member id pc.base.offers o;
+  assert (F.lookup server (snd z) == Some slot /\ fits x slot);
+  assert (Atlas.KeySchedule.ActiveAppWriterAgreement.origin_at st db (snd z) server);
+  let Some writer = st.world.at server in
+  Primary.matched p x c0 flight e.dh writer.local slot st.past id o e.pr e.parse db;
+  match Derive.shared flight e.dh c0 with | None -> () | Some key ->
+    let a = Encode.encode slot.peer in
+    Atlas.KeySchedule.ActiveAppClientReadKey.cached slot key true (Combine.installed db a slot.own (Value.encode key))
