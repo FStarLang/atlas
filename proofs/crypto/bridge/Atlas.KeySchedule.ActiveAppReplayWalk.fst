@@ -30,28 +30,33 @@ module RT = Atlas.KeySchedule.ActiveAppClientReadTurn
 module RS = Atlas.KeySchedule.ActiveAppReadSim
 module E = SSProve.Stopped
 module Names = Atlas.KeySchedule.ActiveAppClientNames
+module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
 
 let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub}) :
   dom:B.domain e{forall (st:T.state Ep.local). dom.ok st <==>
     RD.domain pub clock f.reader e.kernel st.world /\
     First.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n st.world /\ Seed.tracks st.world /\
-    Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world} =
+    Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\
+    Tl.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world} =
   I.provisioned keys bs f clock tail ();
   let xs = Reg.leaves (Alias.directory bs) in
   [@@FStar.Attributes.inline_let_vc] let first (st:T.state Ep.local) = First.tracks pub clock f.reader xs n st.world in
+  [@@FStar.Attributes.inline_let_vc] let tl (st:T.state Ep.local) = Tl.tracks pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world in
   [@@FStar.Attributes.inline_let_vc] let ok (st:T.state Ep.local) = RD.domain pub clock f.reader e.kernel st.world /\ first st /\
-    Seed.tracks st.world /\ Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world in
+    Seed.tracks st.world /\ Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\ tl st in
   let start () : Lemma (ok (fst (fst (Origin.initial e)))) =
     I.initial pub clock f.reader e.limits; Seed.initial #Ep.local e.limits;
     assert ((fst (fst (Origin.initial e))).world == N.initial e.limits);
     Tracks.initial f.profiles clock (fst (fst (Origin.initial e)));
-    Names.initial e.kernel e.limits in
+    Names.initial e.kernel e.limits;
+    Tl.initial pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) e.limits in
   let round (st:T.state Ep.local{ok st}) (a:N.action) :
     Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> ok u)) =
     [@@FStar.Attributes.inline_let_vc] let d = T.step e.limits e.kernel st a in
@@ -70,11 +75,15 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     Names.round e.limits e.kernel st.world a;
     Atlas.KeySchedule.ActivePairStartupResidual.pull d (fun u -> u.T.world) (Names.tracks e.kernel);
     D.supported_conj d (fun u -> base u /\ extra u) (fun u -> Names.tracks e.kernel u.T.world);
-    D.supported_mono d (fun u -> (base u /\ extra u) /\ Names.tracks e.kernel u.T.world) (fun u -> ok u) in
+    Tl.shaped keys bs f clock sh tail () e.limits st.world a;
+    Atlas.KeySchedule.ActivePairStartupResidual.pull d (fun u -> u.T.world) (Tl.tracks pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other));
+    D.supported_conj d (fun u -> (base u /\ extra u) /\ Names.tracks e.kernel u.T.world) tl;
+    D.supported_mono d (fun u -> ((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) (fun u -> ok u) in
   let transfer (x:T.state Ep.local{ok x}) (y:T.state Ep.local{Atlas.KeySchedule.ActiveAppReachableCells.matches x y}) :
     Lemma (ok y) =
     First.transfer pub clock f.reader xs n x y; Seed.transfer pub clock f.reader x y;
     Tracks.transfer pub f.reader f.profiles clock x y; Names.transfer e.kernel x y;
+    Tl.transfer pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) x y;
     RD.transfer pub clock f.reader e.kernel x.world y.world
       (fun id -> Atlas.KeySchedule.ActiveAppReachableCells.at x y id) in
   Atlas.KeySchedule.ActiveAppReachableCells.domain e ok start round transfer
@@ -190,11 +199,12 @@ let controller (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
 let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub})
-  (residual:B.costs e (replay keys bs f clock tail profile e)) : B.costs e (replay keys bs f clock tail profile e) =
+  (residual:B.costs e (replay keys bs f clock tail sh profile e)) : B.costs e (replay keys bs f clock tail sh profile e) =
   fun z a -> let pc = F.control e z in
     if Some? (chosen rt f clock e.kernel.N.credentials e.index pc a) then
       (if SZ.v clock > 0 && None? (RT.select rt f clock e.kernel.N.credentials e.index pc a) &&
@@ -202,22 +212,36 @@ let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pro
     R.charge f.x f.policy pc (snd (fst z)) (route keys bs f clock e.index pc a)
       (if handled keys bs f clock pc a then 0.0R else residual z a)
 
+private let install_branch (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (u:unit{not TLS13.KEX.client_offers_hybrid}) (expand:Write.expansions)
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail ()}) (limit:nat) (rest:CW.drive e)
+  (z:Origin.state e{Atlas.KeySchedule.ActiveAppClientReplay.both pub clock f.reader e.kernel (fst (fst z)).world})
+  (id offered cap:nat{CW.enabled e (F.control e z) (N.Drive id offered cap)})
+  (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Server})
+  (img:Writer.image{Writer.install_at pub clock f.reader (Reg.leaves (Alias.directory bs)) n (F.control e z) id == Some img /\
+    Writer.installing n c.local img}) :
+  Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z (N.Drive id offered cap) 0.0R d}) =
+  let fin = Fin.dispatch pub clock f.reader (Reg.leaves (Alias.directory bs)) f.protected.finished f.mac e rest in
+  OW.installation keys bs f clock tail u expand e limit fin z id offered cap c img
+
 private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
     Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
-  (residual:B.costs e (replay keys bs f clock tail () e))
-  (other:(z:B.state e (replay keys bs f clock tail () e) -> a:N.action{CW.enabled e (F.control e z) a /\
+  (residual:B.costs e (replay keys bs f clock tail sh () e))
+  (other:(z:B.state e (replay keys bs f clock tail sh () e) -> a:N.action{CW.enabled e (F.control e z) a /\
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
       not (handled keys bs f clock (F.control e z) a) /\ chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a == None} ->
     Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a (residual z a) d})))
-  (z:B.state e (replay keys bs f clock tail () e))
+  (z:B.state e (replay keys bs f clock tail sh () e))
   (a:N.action{CW.enabled e (F.control e z) a /\ chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a == None}) :
   Tot (d:D.dist (Origin.branch e){let pc = F.control e z in G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a
       (R.charge f.x f.policy pc (snd (fst z)) (route keys bs f clock e.index pc a)
@@ -282,7 +306,8 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
         | Some img,_ ->
           installed_image pub clock f.reader xs n pc id img;
           let Some cell = w.at id in
-          OW.installation keys bs f clock tail () expand e limit fin z id offered cap cell img
+          assert (Writer.installing n cell.local img);
+          install_branch keys bs f clock tail () expand e limit rest z id offered cap cell img
         | None,Some addr ->
           assert (Writer.locate pub clock f.reader xs n pc id == Some addr /\ covered addr.Write.msg);
           write_image pub clock f.reader xs n pc id addr;
@@ -322,20 +347,21 @@ private let selecting (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
 let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
     Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
-  (residual:B.costs e (replay keys bs f clock tail profile e))
-  (other:(z:B.state e (replay keys bs f clock tail profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
+  (residual:B.costs e (replay keys bs f clock tail sh profile e))
+  (other:(z:B.state e (replay keys bs f clock tail sh profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
       not (handled keys bs f clock (F.control e z) a) /\ chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a == None} ->
     Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a (residual z a) d}))) :
-  B.turns e (replay keys bs f clock tail profile e) (controller keys bs f clock rt expand limit e rest)
-    (cost keys bs f clock tail profile rt e residual) =
+  B.turns e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
+    (cost keys bs f clock tail sh profile rt e residual) =
   fun z a ->
     let pc = F.control e z in
     let go = Fin.controller keys bs f clock expand limit e rest in
@@ -354,7 +380,7 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
           KT.selected keys bs f clock tail () e cd z a
         else CD.selected keys bs f clock tail profile e go z a)
     | None ->
-      let d = inner keys bs f clock tail profile rt e expand limit rest residual other z a in
+      let d = inner keys bs f clock tail sh profile rt e expand limit rest residual other z a in
       fallthrough keys bs f clock rt expand limit e rest pc a;
       d
 
@@ -363,15 +389,16 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
 let blind_cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub})
-  (residual:B.costs e (replay keys bs f clock tail profile e))
-  (z:B.state e (replay keys bs f clock tail profile e)) (a:N.action) :
+  (residual:B.costs e (replay keys bs f clock tail sh profile e))
+  (z:B.state e (replay keys bs f clock tail sh profile e)) (a:N.action) :
   Lemma (requires Atlas.KeySchedule.X25519CurveGuard.scalar_blind /\
       Some? (chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a))
-    (ensures cost keys bs f clock tail profile rt e residual z a == 0.0R) =
+    (ensures cost keys bs f clock tail sh profile rt e residual z a == 0.0R) =
   if SZ.v clock > 0 && None? (RT.select rt f clock e.kernel.N.credentials e.index (F.control e z) a) &&
     None? (KT.select f.profiles clock e.index (F.control e z) a) then (
     Tracks.registration e f.profiles clock z;
@@ -454,25 +481,26 @@ let budget (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
 let application (#t:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
     Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
   (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
   (rest_reads:CU.unread_drive e rest)
-  (residual:B.costs e (replay keys bs f clock tail profile e))
-  (other:(z:B.state e (replay keys bs f clock tail profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
+  (residual:B.costs e (replay keys bs f clock tail sh profile e))
+  (other:(z:B.state e (replay keys bs f clock tail sh profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
       not (handled keys bs f clock (F.control e z) a) /\ chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a == None} ->
     Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a (residual z a) d}))) =
-  [@@FStar.Attributes.inline_let_vc] let dom = replay #pub #time #n #count keys bs f clock tail profile e in
+  [@@FStar.Attributes.inline_let_vc] let dom = replay #pub #time #n #count keys bs f clock tail sh profile e in
   [@@FStar.Attributes.inline_let_vc] let go = controller keys bs f clock rt expand limit e rest in
   [@@FStar.Attributes.inline_let_vc] let normal = normalized keys bs f clock rt expand limit e rest norm in
-  [@@FStar.Attributes.inline_let_vc] let cost = cost keys bs f clock tail profile rt e residual in
-  [@@FStar.Attributes.inline_let_vc] let run = turns keys bs f clock tail profile rt e expand limit rest residual other in
+  [@@FStar.Attributes.inline_let_vc] let cost = cost keys bs f clock tail sh profile rt e residual in
+  [@@FStar.Attributes.inline_let_vc] let run = turns keys bs f clock tail sh profile rt e expand limit rest residual other in
   B.application #t e dom go normal cost run (reads keys bs f clock rt expand limit e rest rest_reads)
 
 // The closed form: no scheduler certificate; the query budget is `calls`
@@ -480,38 +508,39 @@ let application (#t:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
 let closed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
     Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
   (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
   (rest_reads:CU.unread_drive e rest) (calls:nat{calls >= 11}) (rest_calls:Budget.bounded e rest calls)
-  (residual:B.costs e (replay keys bs f clock tail profile e))
-  (other:(z:B.state e (replay keys bs f clock tail profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
+  (residual:B.costs e (replay keys bs f clock tail sh profile e))
+  (other:(z:B.state e (replay keys bs f clock tail sh profile e) -> a:N.action{CW.enabled e (F.control e z) a /\
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
       not (handled keys bs f clock (F.control e z) a) /\ chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a == None} ->
     Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a (residual z a) d})))
   (lim:nat{2*(e.limits.actions*calls+2) <= lim})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
-  Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail profile e) (controller keys bs f clock rt expand limit e rest)
-      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail profile rt e residual)
-      (turns keys bs f clock tail profile rt e expand limit rest residual other)
+  Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
+      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail sh profile rt e residual)
+      (turns keys bs f clock tail sh profile rt e expand limit rest residual other)
       calls (budget keys bs f clock rt expand limit e rest calls rest_calls) e.pr lim adv preprocess
       entry sodh xtr xpd hash endpoint_hash early outputs))
-    (ensures B.secure e (replay keys bs f clock tail profile e) (controller keys bs f clock rt expand limit e rest)
-      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail profile rt e residual)
-      (turns keys bs f clock tail profile rt e expand limit rest residual other)
+    (ensures B.secure e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
+      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail sh profile rt e residual)
+      (turns keys bs f clock tail sh profile rt e expand limit rest residual other)
       calls (budget keys bs f clock rt expand limit e rest calls rest_calls) e.pr lim adv preprocess
       entry sodh xtr xpd hash endpoint_hash early outputs) =
-  [@@FStar.Attributes.inline_let_vc] let dom = replay #pub #time #n #count keys bs f clock tail profile e in
+  [@@FStar.Attributes.inline_let_vc] let dom = replay #pub #time #n #count keys bs f clock tail sh profile e in
   [@@FStar.Attributes.inline_let_vc] let go = controller keys bs f clock rt expand limit e rest in
   [@@FStar.Attributes.inline_let_vc] let normal = normalized keys bs f clock rt expand limit e rest norm in
-  [@@FStar.Attributes.inline_let_vc] let cost = cost keys bs f clock tail profile rt e residual in
-  [@@FStar.Attributes.inline_let_vc] let run = turns keys bs f clock tail profile rt e expand limit rest residual other in
+  [@@FStar.Attributes.inline_let_vc] let cost = cost keys bs f clock tail sh profile rt e residual in
+  [@@FStar.Attributes.inline_let_vc] let run = turns keys bs f clock tail sh profile rt e expand limit rest residual other in
   B.closed e dom go normal cost run (reads keys bs f clock rt expand limit e rest rest_reads)
     calls (budget keys bs f clock rt expand limit e rest calls rest_calls) e.pr lim adv preprocess
     entry sodh xtr xpd hash endpoint_hash early outputs
@@ -524,18 +553,19 @@ let uncovered (e:C.setup) (dom:B.domain e) : B.costs e dom = fun _ _ -> 1.0R
 let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
     Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
   (expand:Write.expansions) (limit:nat) (rest:CW.drive e)
   (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
-  (z:B.state e (replay keys bs f clock tail profile e)) (a:N.action{CW.enabled e (F.control e z) a /\
+  (z:B.state e (replay keys bs f clock tail sh profile e)) (a:N.action{CW.enabled e (F.control e z) a /\
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
       not (handled keys bs f clock (F.control e z) a) /\ chosen rt f clock e.kernel.N.credentials e.index (F.control e z) a == None}) :
   Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a
-    (uncovered e (replay keys bs f clock tail profile e) z a) d}) =
+    (uncovered e (replay keys bs f clock tail sh profile e) z a) d}) =
   Apart.apart e (Fin.controller keys bs f clock expand limit e rest)
     (Atlas.KeySchedule.ActiveAppBackedController.controller keys bs f clock expand limit () e rest norm) z a
 
@@ -544,9 +574,10 @@ let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
 let exhaustive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
   (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
-    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x /\
     Atlas.KeySchedule.Primitives.agrees n e.pr /\ Atlas.KeySchedule.Transcript.agrees n e.parse})
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
@@ -556,20 +587,20 @@ let exhaustive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   (lim:nat{2*(e.limits.actions*calls+2) <= lim})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
-  Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail profile e) (controller keys bs f clock rt expand limit e rest)
-      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail profile rt e (uncovered e (replay keys bs f clock tail profile e)))
-      (turns keys bs f clock tail profile rt e expand limit rest (uncovered e (replay keys bs f clock tail profile e))
-        (apart keys bs f clock tail profile rt e expand limit rest norm))
+  Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
+      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail sh profile rt e (uncovered e (replay keys bs f clock tail sh profile e)))
+      (turns keys bs f clock tail sh profile rt e expand limit rest (uncovered e (replay keys bs f clock tail sh profile e))
+        (apart keys bs f clock tail sh profile rt e expand limit rest norm))
       calls (budget keys bs f clock rt expand limit e rest calls rest_calls) e.pr lim adv preprocess
       entry sodh xtr xpd hash endpoint_hash early outputs))
-    (ensures B.secure e (replay keys bs f clock tail profile e) (controller keys bs f clock rt expand limit e rest)
-      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail profile rt e (uncovered e (replay keys bs f clock tail profile e)))
-      (turns keys bs f clock tail profile rt e expand limit rest (uncovered e (replay keys bs f clock tail profile e))
-        (apart keys bs f clock tail profile rt e expand limit rest norm))
+    (ensures B.secure e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
+      (normalized keys bs f clock rt expand limit e rest norm) (cost keys bs f clock tail sh profile rt e (uncovered e (replay keys bs f clock tail sh profile e)))
+      (turns keys bs f clock tail sh profile rt e expand limit rest (uncovered e (replay keys bs f clock tail sh profile e))
+        (apart keys bs f clock tail sh profile rt e expand limit rest norm))
       calls (budget keys bs f clock rt expand limit e rest calls rest_calls) e.pr lim adv preprocess
       entry sodh xtr xpd hash endpoint_hash early outputs) =
-  closed keys bs f clock tail profile rt e expand limit rest norm rest_reads calls rest_calls
-    (uncovered e (replay keys bs f clock tail profile e)) (apart keys bs f clock tail profile rt e expand limit rest norm)
+  closed keys bs f clock tail sh profile rt e expand limit rest norm rest_reads calls rest_calls
+    (uncovered e (replay keys bs f clock tail sh profile e)) (apart keys bs f clock tail sh profile rt e expand limit rest norm)
     lim adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs
 
 // The fallback for uncovered turns is irrelevant to soundness (they are run
