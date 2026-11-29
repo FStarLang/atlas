@@ -215,3 +215,77 @@ let exact (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
     x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.milestones == [] /\
     x.outcome == status /\ B.drop x.consumed q == q' /\ (status == N.Running ==> held g rd' x.local')
   with x and ()
+
+// The drive that verifies the server Finished: a local drain whose successor
+// reader is accepted. The simulator predicts its status and the successor
+// view; `finished` shows the native kernel returns, deterministically and
+// with no output or draws, exactly one acceptance milestone, the native mark
+// of the pre-drain handshake through the successor transcript.
+
+module Acc = Atlas.KeySchedule.ActiveClientAcceptanceLaw
+module PD = Atlas.KeySchedule.ActiveClientProtectedDrain
+module OL = Atlas.KeySchedule.ActiveClientOfferLaw
+
+let finish (t:tools) (p:U.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) : option (N.status & View.projection) =
+  match rd.projection with None -> None | Some view ->
+  match V.prepare rd.pc view rd.physical' rd.ahead' with None -> None | Some r ->
+  match r.operation with
+  | V.LocalDrain ->
+    let a = Ready.eval (Ready.drain p.parser r.pre.meta r.pre.seq (B.length r.pre.transcript) r.pre.buf)
+      (test t alg ks r.pre.transcript) in
+    let post = V.drain_result r a in
+    (match post.projection with
+     | Some v -> if v.meta.control = W.accepted then Some (K.public_status post.pc,v) else None
+     | None -> None)
+  | _ -> None
+
+let finish_step (t:tools) (p:U.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) (q:B.bytes) (offered:nat) :
+  Lemma (requires Some? (finish t p alg ks rd)) (ensures None? (step t p alg ks rd q offered)) = ()
+
+#push-options "--z3rlimit 80"
+let finished (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
+  (s:Prov.provisioning count) (bs:list (Alias.binding s))
+  (f:EP.parameters pub time Limit.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (fuel:SZ.t) (tail:N.kernel E.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (t:tools) (g:J.reading) (rd:V.result) (ep:E.local{held g rd ep /\
+    g.profile == f.profiles ep.conn.cs_model.model_config.config_server_name})
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma (requires Some? (finish t g.profile g.alg g.ks rd))
+    (ensures (let Some (status,v) = finish t g.profile g.alg g.ks rd in
+      PD.selected Limit.limit f.leaf_bound ep.conn /\ B.length v.View.transcript <= Limit.limit /\
+      (exists (x:N.quantum E.local N.Client (B.length input) cap).
+      (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work == Dist.Return x /\
+      x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.consumed == 0 /\ x.outcome == status /\
+      x.milestones == [Acc.mark f.protected.installs f.point ep.conn.cs_model.model_handshake v.View.transcript]))) =
+  let p = g.profile in let n = B.length input in
+  J.prepared_at g rd ep;
+  selected g rd ep;
+  key t g rd ep;
+  let Some r = V.prepare rd.pc (View.view ep.conn) rd.physical' rd.ahead' in
+  assert (r.operation == V.LocalDrain);
+  assert (EP.widths f ep == p.width) by
+    (FStar.Tactics.norm [delta_only [`%EP.widths]; iota; zeta]; FStar.Tactics.smt ());
+  RD.io_at s bs f fuel tail () g rd ep V.LocalDrain h input cap work;
+  drain_view g rd ep r [] n cap p.parser t.hash t.mac;
+  Cont.drain_at g rd ep r [] n cap p.parser t.hash t.mac;
+  let q = E.client_drain ep [] n cap in
+  let Some (status,v) = finish t p g.alg g.ks rd in
+  assert (v == View.view q.local'.conn);
+  assert (q.local'.conn.cs_model.model_control == W.accepted);
+  if OL.quiet_drain ep then (
+    OL.drain_exact ep [] n cap;
+    assert (q.local'.conn == ep.conn);
+    false_elim ())
+  else (
+    let tools = EP.drain_tools f in
+    assert (PD.enabled Limit.limit f.leaf_bound ep);
+    assert (q == PD.issue tools ep n cap);
+    let after,events = PD.run tools ep.conn in
+    assert (q.local'.conn == after /\ q.milestones == events);
+    assert (Cons? events);
+    introduce exists (x:N.quantum E.local N.Client n cap).
+      (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work == Dist.Return x /\
+      x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.consumed == 0 /\ x.outcome == status /\
+      x.milestones == [Acc.mark f.protected.installs f.point ep.conn.cs_model.model_handshake v.View.transcript]
+    with q and ())
+#pop-options
