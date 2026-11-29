@@ -65,7 +65,7 @@ let union (raw:D.dist (R.resumed F.state)) :
   D.expect_mono raw (D.indicator marked) (fun v -> D.indicator hit v +. D.indicator miss v);
   D.expect_add raw (D.indicator hit) (D.indicator miss)
 
-let refresh_invariant (e:C.setup) (z:F.aligned e) (id offered cap limit:nat) (peer:TLS13.Crypto.Spec.x25519_public)
+let refresh_invariant (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (z:F.aligned e) (id offered cap limit:nat) (peer:TLS13.Crypto.Spec.x25519_public)
   (out:R.resumed F.state{let joint,xs = z in let st,db = joint in
     R.pre_read e.limits e.index limit e.pr e.parse e.dh st (N.Drive id offered cap) db peer out /\
     R.read_post e.pr e.dh db out /\ (not (marked out) ==>

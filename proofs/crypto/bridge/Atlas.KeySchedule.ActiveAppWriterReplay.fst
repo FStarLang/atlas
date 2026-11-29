@@ -200,14 +200,7 @@ private let frame (p:TLS.Crypto.primitives) (ts:Slots.past) (t:Cut.tick S.connec
   (xs:F.cache) (id:N.sid) (ticks:pos) (db:TLS.Components.state{Atlas.KeySchedule.ActiveSharedSchedule.valid p db /\ F.sound ts xs db}) :
   Lemma (F.sound (t::ts) (if ticks = 1 then (id,None)::xs else xs) db) =
   TLS.StateExtension.reflexive db;
-  let ys:F.cache = if ticks = 1 then (id,None)::xs else xs in
-  let each (i:N.sid) (entry:F.entry) : Lemma (F.lookup i ys == Some entry ==> exists key bit. F.tracked (t::ts) entry key bit db) =
-    introduce _ ==> _ with (
-      assert (F.lookup i xs == Some entry);
-      eliminate exists key bit. F.tracked ts entry key bit db with (
-        F.advance p ts t entry key bit db db;
-        introduce exists k b. F.tracked (t::ts) entry k b db with key bit and ())) in
-  FStar.Classical.forall_intro_2 each
+  F.sound_advance p ts t xs db db; if ticks = 1 then F.sound_tomb (t::ts) xs db id
 
 private let silent (e:C.setup) (z:F.aligned e)
   (id offered cap:nat{let w = (fst (fst z)).world in cap <= w.output_left /\ w.work_left > 0})

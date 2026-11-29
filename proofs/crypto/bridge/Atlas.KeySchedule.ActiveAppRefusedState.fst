@@ -39,11 +39,5 @@ let next (e:C.setup) (z:F.aligned e) (id offered cap:nat{cap <= (fst (fst z)).wo
   assert (J.event_of tick == J.Idle);
   assert (C.observed e.index u == (record e.index ctl id offered cap ok).base);
   let rest:F.cache = (id,None)::xs in
-  let each (i:N.sid) (entry:F.entry) : Lemma (F.lookup i rest == Some entry ==> exists key bit. F.tracked (t::ts) entry key bit db) =
-    introduce _ ==> _ with (
-      assert (i <> id /\ F.lookup i xs == Some entry);
-      eliminate exists key bit. F.tracked ts entry key bit db with (
-        F.advance e.pr ts t entry key bit db db;
-        introduce exists key' bit'. F.tracked (t::ts) entry key' bit' db with key bit and ())) in
-  FStar.Classical.forall_intro_2 each; (u,db),rest
+  TLS.StateExtension.reflexive db; F.sound_advance e.pr ts t xs db db; F.sound_tomb (t::ts) xs db id; (u,db),rest
 

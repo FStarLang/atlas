@@ -255,12 +255,7 @@ let prefix_turn (pub:N.public_setup) (clock:SZ.t) (reader:Read.reader)
   TLS.StateExtension.same_stores db db; Ledger.grow st next tick db db; Slots.offer_step e.dh ts t db db;
   assert (C.valid e.limits e.pr e.dh next db);
   assert (Proj.trace E.project next.past == t::ts);
-  let frame (i:N.sid) (entry:F.entry) : Lemma (F.lookup i xs == Some entry ==> exists key bit. F.tracked (t::ts) entry key bit db) =
-    introduce _ ==> _ with (
-      eliminate exists key bit. F.tracked ts entry key bit db with (
-        F.advance e.pr ts t entry key bit db db;
-        introduce exists key' bit'. F.tracked (t::ts) entry key' bit' db with key bit and ())) in
-  FStar.Classical.forall_intro_2 frame;
+  TLS.StateExtension.reflexive db; F.sound_advance e.pr ts t xs db db;
   T.driven_step e.limits e.kernel st id offered cap c;
   assert (e.kernel.drive c.side c.local w.rng input cap work == D.Return q);
   (next,db),xs

@@ -74,9 +74,47 @@ let frame (v:entry) (key:Cr.x25519_shared_secret) (bit:bool) (s t:DB.state{resid
 let tracked (ts:Slots.past) (v:entry) (key:Cr.x25519_shared_secret) (bit:bool) (db:DB.state) =
   resident v key bit db /\ Slots.stamp ts db v.peer v.own key bit
 
+// Every recorded entry, including one masked by a later tombstone, keeps
+// its server exponent and resident rows. Readers may consult masked rows.
+let vouched (ts:Slots.past) (db:DB.state) (v:entry) =
+  exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+    v.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed v.peer == Some key /\
+    tracked ts v key bit db
+
+let archived (ts:Slots.past) (xs:cache) (db:DB.state) =
+  forall (id:N.sid) (v:entry). FStar.List.Tot.memP (id,Some v) xs ==> vouched ts db v
+
 let sound (ts:Slots.past) (xs:cache) (db:DB.state) =
-  forall (id:N.sid) (v:entry). lookup id xs == Some v ==>
-    (exists key bit. tracked ts v key bit db)
+  (forall (id:N.sid) (v:entry). lookup id xs == Some v ==>
+    (exists key bit. tracked ts v key bit db)) /\ archived ts xs db
+
+let rec lookup_mem (id:N.sid) (xs:cache) :
+  Lemma (ensures (match lookup id xs with | None -> True | Some v -> FStar.List.Tot.memP (id,Some v) xs)) (decreases xs) =
+  match xs with | [] -> () | (other,_)::rest -> if id = other then () else lookup_mem id rest
+
+let archive_sound (ts:Slots.past) (xs:cache) (db:DB.state) :
+  Lemma (requires archived ts xs db) (ensures sound ts xs db) =
+  let each (id:N.sid) (v:entry) : Lemma (lookup id xs == Some v ==> (exists key bit. tracked ts v key bit db)) =
+    lookup_mem id xs in
+  FStar.Classical.forall_intro_2 each
+
+let archive_cons (ts:Slots.past) (xs:cache) (db:DB.state) (id:N.sid) (o:option entry) :
+  Lemma (requires archived ts xs db /\ (match o with | None -> True | Some v -> vouched ts db v))
+    (ensures archived ts ((id,o)::xs) db) = ()
+
+let vouched_progress (ts:Slots.past) (db:DB.state) (v:entry) (c:cursor) :
+  Lemma (requires vouched ts db v) (ensures vouched ts db ({v with progress=c})) =
+  let w = {v with progress=c} in
+  eliminate exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+    v.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed v.peer == Some key /\
+    tracked ts v key bit db
+  with (
+    assert (w.peer == v.peer /\ w.own == v.own /\ w.transcript == v.transcript /\ w.client == v.client /\ w.server == v.server);
+    assert (tracked ts w key bit db) by (
+      FStar.Tactics.norm [delta_only [`%tracked;`%resident;`%nodes];iota;zeta]; FStar.Tactics.smt ());
+    introduce exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+      w.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed w.peer == Some key /\
+      tracked ts w key bit db with seed key bit and ())
 
 let advance (p:TLS.Crypto.primitives) (prior:Slots.past) (t:Atlas.KeySchedule.ActiveCut.tick TLS13.Spec.StateMachine.connection_state)
   (v:entry) (key:Cr.x25519_shared_secret) (bit:bool)
@@ -85,6 +123,57 @@ let advance (p:TLS.Crypto.primitives) (prior:Slots.past) (t:Atlas.KeySchedule.Ac
     not (FStar.List.Tot.mem (DH.encode pk) (Atlas.KeySchedule.ActiveSharedPreplay.prior db))))
     (ensures tracked (t::prior) v key bit next) =
   frame v key bit db next; Slots.advance p prior t v.peer v.own key bit db next
+
+let vouched_advance (p:TLS.Crypto.primitives) (prior:Slots.past) (t:Atlas.KeySchedule.ActiveCut.tick TLS13.Spec.StateMachine.connection_state)
+  (v:entry) (db:DB.state{Store.valid p db /\ vouched prior db v}) (next:DB.state{Ext.extends db next}) :
+  Lemma (requires (match Origin.issued t with | None -> True | Some pk ->
+    not (FStar.List.Tot.mem (DH.encode pk) (Atlas.KeySchedule.ActiveSharedPreplay.prior db))))
+    (ensures vouched (t::prior) next v) =
+  eliminate exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+    v.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed v.peer == Some key /\
+    tracked prior v key bit db
+  with (advance p prior t v key bit db next)
+
+let archive_advance (p:TLS.Crypto.primitives) (prior:Slots.past) (t:Atlas.KeySchedule.ActiveCut.tick TLS13.Spec.StateMachine.connection_state)
+  (xs:cache) (db:DB.state{Store.valid p db /\ archived prior xs db}) (next:DB.state{Ext.extends db next}) :
+  Lemma (requires (match Origin.issued t with | None -> True | Some pk ->
+    not (FStar.List.Tot.mem (DH.encode pk) (Atlas.KeySchedule.ActiveSharedPreplay.prior db))))
+    (ensures archived (t::prior) xs next) =
+  let each (id:N.sid) (v:entry) : Lemma (FStar.List.Tot.memP (id,Some v) xs ==> vouched (t::prior) next v) =
+    introduce FStar.List.Tot.memP (id,Some v) xs ==> vouched (t::prior) next v with
+      vouched_advance p prior t v db next in
+  FStar.Classical.forall_intro_2 each
+
+let sound_advance (p:TLS.Crypto.primitives) (prior:Slots.past) (t:Atlas.KeySchedule.ActiveCut.tick TLS13.Spec.StateMachine.connection_state)
+  (xs:cache) (db:DB.state{Store.valid p db /\ sound prior xs db}) (next:DB.state{Ext.extends db next}) :
+  Lemma (requires (match Origin.issued t with | None -> True | Some pk ->
+    not (FStar.List.Tot.mem (DH.encode pk) (Atlas.KeySchedule.ActiveSharedPreplay.prior db))))
+    (ensures sound (t::prior) xs next) =
+  archive_advance p prior t xs db next; archive_sound (t::prior) xs next
+
+let sound_entry (ts:Slots.past) (xs:cache) (db:DB.state) (id:N.sid) :
+  Lemma (requires sound ts xs db)
+    (ensures (match lookup id xs with | None -> True | Some v -> vouched ts db v)) =
+  lookup_mem id xs;
+  match lookup id xs with | None -> () | Some v -> assert (FStar.List.Tot.memP (id,Some v) xs)
+
+let sound_tomb (ts:Slots.past) (xs:cache) (db:DB.state) (id:N.sid) :
+  Lemma (requires sound ts xs db) (ensures sound ts ((id,None)::xs) db) =
+  archive_cons ts xs db id None; archive_sound ts ((id,None)::xs) db
+
+let sound_map (ts ts':Slots.past) (xs:cache) (db db':DB.state) :
+  Lemma (requires sound ts xs db /\
+    (forall (v:entry) (key:Cr.x25519_shared_secret) (bit:bool). tracked ts v key bit db ==> tracked ts' v key bit db'))
+    (ensures sound ts' xs db') =
+  let each (id:N.sid) (v:entry) : Lemma (FStar.List.Tot.memP (id,Some v) xs ==> vouched ts' db' v) =
+    introduce FStar.List.Tot.memP (id,Some v) xs ==> vouched ts' db' v with (
+      eliminate exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+        v.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed v.peer == Some key /\
+        tracked ts v key bit db
+      with introduce exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+        v.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed v.peer == Some key /\
+        tracked ts' v key bit db' with seed key bit and ()) in
+  FStar.Classical.forall_intro_2 each; archive_sound ts' xs db'
 
 private let issuance_offers (e:C.setup) (z:C.joint e) (act:N.action) (limit:nat) (peer:Cr.x25519_public)
   (out:R.resumed state{R.pre_read e.limits e.index limit e.pr e.parse e.dh (fst z) act (snd z) peer out}) :
@@ -115,6 +204,7 @@ let clean_result (e:C.setup) (z:C.joint e) (old:cache) (id offered cap:nat) (pee
     (match s.flights with | (sid,value)::prior -> sid == id /\ prior == old /\
       (match value with | None -> True | Some v -> running receipt.F.reply /\ v.progress == Hellos /\ v.peer == peer /\ receipt.F.issued == Some (v.own,v.transcript) /\
         (exists material key. sample.draw == Some material /\ e.dh.shared (F.exponent material) peer == Some key /\
+          v.own == DH.encode (e.dh.public (F.exponent material)) /\
           tracked (Proj.trace Ep.project native.past) v key (Some? (mid.DB.exponents (DH.encode peer))) db))
     | [] -> False)
   | _,_ -> False
@@ -142,7 +232,10 @@ let capture (e:C.setup) (z:C.joint e) (old:cache) (id offered cap limit:nat) (pe
         read_entry e.pr e.parse e.dh peer y key raw mid db;
         Slots.birth e.pr e.parse e.dh (Proj.trace Ep.project sample.native.past) peer y key raw mid db;
         assert (resident v key (Some? (mid.exponents x)) db);
+        reveal_opaque (`%R.drawn_share) (R.drawn_share e.dh sample);
+        assert (y == DH.encode (e.dh.public (F.exponent material)));
         introduce exists material' key'. sample.draw == Some material' /\ e.dh.shared (F.exponent material') peer == Some key' /\
+          v.own == DH.encode (e.dh.public (F.exponent material')) /\
           tracked (Proj.trace Ep.project sample.native.past) v key' (Some? (mid.exponents x)) db with material key and ();
         assert (s.flights == (id,(if running receipt.reply then Some v else None))::old);
         assert (clean_result e z old id offered cap peer out) by (
@@ -163,9 +256,11 @@ module Buf = Atlas.KeySchedule.ActiveClassicalFlight
 
 let preserved (e:C.setup) (z:C.joint e) (old:cache) (id:N.sid) (out:R.resumed state) =
   let sample,result = out in match result with | E.Win -> False | E.Normal (s,db) ->
-    forall (other:N.sid) (v:entry) (key:Cr.x25519_shared_secret) (bit:bool).
+    (forall (other:N.sid) (v:entry) (key:Cr.x25519_shared_secret) (bit:bool).
       other <> id /\ lookup other old == Some v /\ tracked (Proj.trace Ep.project (fst z).past) v key bit (snd z) ==>
-      lookup other s.flights == Some v /\ tracked (Proj.trace Ep.project sample.native.past) v key bit db
+      lookup other s.flights == Some v /\ tracked (Proj.trace Ep.project sample.native.past) v key bit db) /\
+    (forall (v:entry). vouched (Proj.trace Ep.project (fst z).past) (snd z) v ==>
+      vouched (Proj.trace Ep.project sample.native.past) db v)
 
 private let preserve (e:C.setup) (z:C.joint e) (old:cache) (id offered cap:nat) (peer:Cr.x25519_public)
   (out:R.resumed state{clean_result e z old id offered cap peer out /\ R.read_post e.pr e.dh (snd z) out /\
@@ -178,7 +273,11 @@ private let preserve (e:C.setup) (z:C.joint e) (old:cache) (id offered cap:nat) 
     other <> id /\ lookup other old == Some v /\ tracked prior v key bit (snd z) ==>
       lookup other s.flights == Some v /\ tracked (Proj.trace Ep.project sample.native.past) v key bit db
     with (if other <> id && lookup other old == Some v && tracked prior v key bit (snd z) then
-      advance e.pr prior t v key bit (snd z) db)
+      advance e.pr prior t v key bit (snd z) db);
+  let keep (v:entry) : Lemma (vouched prior (snd z) v ==> vouched (Proj.trace Ep.project sample.native.past) db v) =
+    introduce vouched prior (snd z) v ==> vouched (Proj.trace Ep.project sample.native.past) db v with
+      vouched_advance e.pr prior t v (snd z) db in
+  FStar.Classical.forall_intro keep
 
 let command (e:C.setup) (codec:Buf.functions) (policy:RNG.failure_policy) (s:state)
   (id offered cap limit:nat) (p:FP.selection) =
@@ -236,7 +335,7 @@ let sampled (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   FStar.Classical.forall_intro each; D.supported_mono law (fun out -> (first out /\ seen out) /\ post out) ok;
   law
 
-let refresh_sound (e:C.setup) (z:C.joint e)
+let refresh_sound (e:C.setup{X25519.realizes e.dh}) (z:C.joint e)
   (xs:cache{sound (Proj.trace Ep.project (fst z).past) xs (snd z)}) (id offered cap:nat) (peer:Cr.x25519_public)
   (out:R.resumed state{clean_result e z xs id offered cap peer out /\ preserved e z xs id out}) :
   Lemma (match snd out with | E.Win -> False | E.Normal (s,db) ->
@@ -244,18 +343,19 @@ let refresh_sound (e:C.setup) (z:C.joint e)
   let sample,result = out in let E.Normal (_,mid) = sample.core in let E.Normal (s,db) = result in
   let (who,value)::rest = s.flights in
   let prior = Proj.trace Ep.project (fst z).past in let next = Proj.trace Ep.project sample.native.past in
-  let each (other:N.sid) (v:entry) : Lemma (lookup other s.flights == Some v ==> exists key bit. tracked next v key bit db) =
-    if lookup other s.flights == Some v then
-      if other = id then (
-        assert (value == Some v);
-        let bit = Some? (mid.DB.exponents (DH.encode peer)) in
-        assert (exists key. tracked next v key bit db))
-      else (
-        assert (lookup other xs == Some v);
-        eliminate exists key bit. tracked prior v key bit (snd z) with (
-          assert (tracked next v key bit db);
-          introduce exists key' bit'. tracked next v key' bit' db with key bit and ())) in
-  FStar.Classical.forall_intro_2 each
+  (match value with | None -> () | Some v ->
+    let bit = Some? (mid.DB.exponents (DH.encode peer)) in
+    eliminate exists material key. sample.draw == Some material /\ e.dh.shared (F.exponent material) peer == Some key /\
+      v.own == DH.encode (e.dh.public (F.exponent material)) /\ tracked next v key bit db
+    with (let seed = F.exponent material in
+      introduce exists (seed:Cr.x25519_private) (key:Cr.x25519_shared_secret) (bit:bool).
+        v.own == DH.encode (Cr.x25519_public_from_private seed) /\ Cr.x25519_shared seed v.peer == Some key /\
+        tracked next v key bit db with seed key bit and ()));
+  let each (other:N.sid) (v:entry) : Lemma (FStar.List.Tot.memP (other,Some v) rest ==> vouched next db v) =
+    introduce FStar.List.Tot.memP (other,Some v) rest ==> vouched next db v with
+      assert (vouched prior (snd z) v) in
+  FStar.Classical.forall_intro_2 each;
+  archive_cons next rest db who value; archive_sound next s.flights db
 
 module Quiet = Atlas.KeySchedule.ActiveAppQuiet
 module Cut = Atlas.KeySchedule.ActiveCut
@@ -286,15 +386,11 @@ let quiet (e:C.setup) (z:aligned e) (act:N.action{not (C.ready e (control e z).b
   assert (next.past == t::st.past);
   let prior = Proj.trace Ep.project st.past in let silent = Proj.tick Ep.project t in
   let slots = quiet_slots xs act in
-  let each (id:N.sid) (v:entry) : Lemma (lookup id slots == Some v ==>
-    exists key bit. tracked (silent::prior) v key bit db) =
-    if lookup id slots == Some v then (
-      (match act with | N.Disconnect other -> () | _ -> ());
-      assert (lookup id xs == Some v);
-      eliminate exists key bit. tracked prior v key bit db with (
-        Ext.reflexive db; advance e.pr prior silent v key bit db db;
-        introduce exists key' bit'. tracked (silent::prior) v key' bit' db with key bit and ())) in
-  FStar.Classical.forall_intro_2 each;
+  Ext.reflexive db; archive_advance e.pr prior silent xs db db;
+  (match act with | N.Disconnect other -> archive_cons (silent::prior) xs db other None | _ -> ());
+  archive_sound (silent::prior) slots db;
+  assert (Proj.trace Ep.project next.past == silent::prior);
+  assert (sound (Proj.trace Ep.project next.past) slots (snd u));
   let cmd = C.admin e.decode e.pub.certificates (Quiet.disclose e.kernel.credentials) e.index e.limits (C.pc e joint) act in
   assert (cmd == O.Ret (C.pc e u));
   u,slots
@@ -317,6 +413,15 @@ let wrote (v:entry) (kind:part) (body:B.bytes) =
   | Certificate prior,CV -> Some {v with progress=Signed (B.append prior body)}
   | Signature prior _,CV -> Some {v with progress=Signed (B.append prior body)}
   | _ -> None
+
+let vouched_wrote (ts:Slots.past) (db:DB.state) (v:entry) (kind:part) (body:B.bytes) :
+  Lemma (requires vouched ts db v) (ensures (match wrote v kind body with | None -> True | Some u -> vouched ts db u)) =
+  match v.progress,kind with
+  | Hellos,EE -> vouched_progress ts db v (Extensions (B.append v.transcript body))
+  | Extensions prior,Cert -> vouched_progress ts db v (Certificate (B.append prior body))
+  | Certificate prior,CV -> vouched_progress ts db v (Signed (B.append prior body))
+  | Signature prior _,CV -> vouched_progress ts db v (Signed (B.append prior body))
+  | _ -> ()
 
 let record_write (xs:cache) (id:N.sid) (kind:part) (body:B.bytes) (running:bool) : cache =
   let next = match lookup id xs with | Some v -> if running then wrote v kind body else None | None -> None in

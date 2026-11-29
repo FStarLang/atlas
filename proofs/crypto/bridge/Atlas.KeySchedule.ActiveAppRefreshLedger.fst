@@ -75,13 +75,20 @@ private let history (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Check.tra
       (exists (v:B.bytes_of_len 128) (key:TLS13.Crypto.Spec.x25519_shared_secret) (u:DB.state).
         z.draw == Some v /\ f.shared (Flight.exponent v) peer == Some key /\ Peer.readback p parse f s u x y key raw)))
 
+// The issued share is the public value of the drawn exponent.
+[@@"opaque_to_smt"]
+let drawn_share (f:X.functions) (z:sample) =
+  match z.core with | E.Win -> True | E.Normal (receipt,_) ->
+    match receipt.issued,z.draw with | None,_ -> True | Some _,None -> False
+    | Some (y,_),Some m -> y == Atlas.KeySchedule.DH.encode (f.public (Flight.exponent m))
+
 let related (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions)
   (st:T.state Ep.local) (act:N.action) (db:DB.state) (peer:TLS13.Crypto.Spec.x25519_public) (z:sample) =
   history j limit p parse f st act db peer z /\
   (match z.core with | E.Win -> False | E.Normal (receipt,s) -> Start.preserves_slots f db s /\
     (match receipt.issued with | None -> True | Some (y,_) ->
       (exists (seed:TLS13.Crypto.Spec.x25519_private). y == Atlas.KeySchedule.DH.encode (f.public seed) /\
-        s.exponents y == Some (Atlas.KeySchedule.DH.encode seed))))
+        s.exponents y == Some (Atlas.KeySchedule.DH.encode seed)))) /\ drawn_share f z
 
 let scheduled (b:N.limits) (st:T.state Ep.local) (act:N.action) (z:sample) =
   (Quiet.synchronized b st ==> Quiet.synchronized b z.native) /\
@@ -118,6 +125,10 @@ private let slots (f:X.functions) (db:DB.state) (build:Flight.builder) (ready ro
     let y = Atlas.KeySchedule.DH.encode (f.public sk) in
     introduce exists (seed:TLS13.Crypto.Spec.x25519_private). y == Atlas.KeySchedule.DH.encode (f.public seed) /\
       (Ex.written f sk db).exponents y == Some (Atlas.KeySchedule.DH.encode seed) with sk and ()
+
+let drawn (f:X.functions) (db:DB.state) (build:Flight.builder) (ready room:bool) (cap:nat) (ticks:pos) (z:sample) :
+  Lemma (requires z.core == J.endpoint f db build ready room cap ticks z.draw) (ensures drawn_share f z) =
+  reveal_opaque (`%drawn_share) (drawn_share f z)
 
 private let leaf (b:N.limits) (k:N.kernel Ep.local) (id offered cap:nat)
   (st:T.state Ep.local{cap <= st.world.output_left}) (c:Pair.cell st id) (src:Auth.source) (ticks:pos)
@@ -205,6 +216,7 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   let each (v:J.draw) : Lemma (ok (tagged v)) =
     Atlas.KeySchedule.ActiveClassicalPreplay.equal_draw (A.directory bs) f.hello f.x f.p256 src ticks ep av cap v;
     slots f.x db build ready (SH.send_room ep.conn) cap ticks v;
+    drawn f.x db build ready (SH.send_room ep.conn) cap ticks (tagged v);
     leaf b k id offered cap st c src ticks ep f.x peer j limit p parse db run v in
   FStar.Classical.forall_intro each;
   Cut.arbitrary_peer_cut keys bs f clock tail () b id offered cap st c src ticks ep peer p parse db;
@@ -456,6 +468,7 @@ let observed_read (#a:Type0) (limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Ch
       else value == finish h receipt None /\ u == s)
     | _,_ -> False
 
+#push-options "--z3rlimit 40"
 let observe_leaf (#a:Type0) (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions)
   (st:T.state Ep.local) (act:N.action) (db:DB.state{Roots.roots db}) (peer:TLS13.Crypto.Spec.x25519_public)
   (finish:resume a) (z:sample{related j limit p parse f st act db peer z}) :
@@ -494,6 +507,7 @@ let observe_leaf (#a:Type0) (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.C
             (FStar.Tactics.norm [delta_only [`%observed_read;`%attach;`%fst;`%snd];iota;zeta]; FStar.Tactics.smt ());
           assert (D.supported d (fun out -> post (attach z out)))))));
   D.supported_map d (attach z) post
+#pop-options
 
 let clocked_supported (#a:Type0) (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions)
   (st:T.state Ep.local) (act:N.action) (db:DB.state{Roots.roots db}) (peer:TLS13.Crypto.Spec.x25519_public)
@@ -592,6 +606,7 @@ let clocked_refresh (#a:Type0) (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:n
     let reference = Hello.builder (Hello.header_of ep.conn) in
     same_endpoint f.x db build reference ready room cap ticks v;
     slots f.x db build ready room cap ticks v;
+    drawn f.x db build ready room cap ticks (tag v);
     leaf b kernel id offered cap st c src ticks ep f.x peer j limit p parse db run v in
   FStar.Classical.forall_intro each; D.supported_all #J.draw d (fun v -> ok (tag v)); D.supported_map #J.draw #sample d tag ok;
   [@@FStar.Attributes.inline_let_vc] let prior (z:sample) = ok z /\ scheduled b st act z in

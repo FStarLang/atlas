@@ -107,20 +107,21 @@ private let retained (ts:Slots.past) (v:F.entry) (ticks:pos) (reply:Call.reply)
   Lemma (match record v ticks reply with | None -> True | Some u -> F.tracked ts u key bit db) =
   match v.progress,W.signed_message reply ticks with | F.Certificate _,Some (W.Verify _) | _,_ -> ()
 
+private let vouched_record (ts:Slots.past) (db:TLS.Components.state) (v:F.entry) (ticks:pos) (reply:Call.reply) :
+  Lemma (requires F.vouched ts db v) (ensures (match record v ticks reply with | None -> True | Some u -> F.vouched ts db u)) =
+  match v.progress,W.signed_message reply ticks with
+  | F.Certificate c,Some (W.Verify signature) -> F.vouched_progress ts db v (F.Signature c signature)
+  | _,_ -> ()
+
 private let frame (p:TLS.Crypto.primitives) (ts:Slots.past) (t:Cut.tick S.connection_state{Origin.issued t == None})
   (xs:F.cache) (id:N.sid) (v:F.entry{F.lookup id xs == Some v}) (ticks:pos) (reply:Call.reply)
   (db:TLS.Components.state{Atlas.KeySchedule.ActiveSharedSchedule.valid p db /\ F.sound ts xs db}) :
   Lemma (F.sound (t::ts) ((id,record v ticks reply)::xs) db) =
   TLS.StateExtension.reflexive db;
   let ys = (id,record v ticks reply)::xs in
-  let each (i:N.sid) (entry:F.entry) : Lemma (F.lookup i ys == Some entry ==> exists key bit. F.tracked (t::ts) entry key bit db) =
-    introduce _ ==> _ with (
-      let Some prior = F.lookup i xs in
-      eliminate exists key bit. F.tracked ts prior key bit db with (
-        F.advance p ts t prior key bit db db;
-        if i = id then retained (t::ts) v ticks reply key bit db;
-        introduce exists k b. F.tracked (t::ts) entry k b db with key bit and ())) in
-  FStar.Classical.forall_intro_2 each
+  F.sound_advance p ts t xs db db; F.sound_entry (t::ts) xs db id;
+  vouched_record (t::ts) db v ticks reply;
+  F.archive_cons (t::ts) xs db id (record v ticks reply); F.archive_sound (t::ts) ys db
 
 let successor (e:C.setup) (z:F.aligned e)
   (id offered cap:nat{let w = (fst (fst z)).world in cap <= w.output_left /\ w.work_left > 0})

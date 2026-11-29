@@ -30,13 +30,12 @@ let frame (e:C.setup) (z:F.aligned e) (a:N.action)
   match out with | E.Win -> false_elim () | E.Normal (_,after) ->
   if not (Risk.stale db out) then (
     let old = P.trace Ep.project st.past in let now = P.trace Ep.project u.past in
-    let each (id:N.sid) (v:F.entry) : Lemma (F.lookup id xs == Some v ==> exists key bit. F.tracked now v key bit after) =
+    let each (v:F.entry) (key:TLS13.Crypto.Spec.x25519_shared_secret) (bit:bool) :
+      Lemma (F.tracked old v key bit db ==> F.tracked now v key bit after) =
       introduce _ ==> _ with (
-        eliminate exists key bit. F.tracked old v key bit db with (
-          F.frame v key bit db after;
-          assert (Slots.stamp now after v.peer v.own key bit);
-          introduce exists k b. F.tracked now v k b after with key bit and ())) in
-    FStar.Classical.forall_intro_2 each)
+        F.frame v key bit db after;
+        assert (Slots.stamp now after v.peer v.own key bit)) in
+    FStar.Classical.forall_intro_3 each; F.sound_map old now xs db after)
 
 let support (e:C.setup) (z:F.aligned e) (a:N.action)
   (raw:D.dist L.pair{let st,db = fst z in D.supported raw (L.related e.pr e.dh e.index st a db)}) :

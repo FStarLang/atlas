@@ -67,12 +67,7 @@ let framed (e:C.setup) (z:OW.state e) (id offered cap:nat{cap <= (fst (fst z)).w
       let Some old = w.at i in assert (i <> id /\ next.world.at i == Some old);
       Ag.preserve e.pr past t old.local old.local v v.progress db db in
   FStar.Classical.forall_intro each;
-  let sound (i:N.sid) (v:F.entry) : Lemma (F.lookup i xs == Some v ==> exists k bit. F.tracked (t::past) v k bit db) =
-    introduce _ ==> _ with (
-      eliminate exists k bit. F.tracked past v k bit db with (
-        F.advance e.pr past t v k bit db db;
-        introduce exists key b. F.tracked (t::past) v key b db with k bit and ())) in
-  FStar.Classical.forall_intro_2 sound; (next,db),xs
+  F.sound_advance e.pr past t xs db db; (next,db),xs
 
 let frame (e:C.setup) (z:OW.state e) (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\
   (fst (fst z)).world.work_left > 0})

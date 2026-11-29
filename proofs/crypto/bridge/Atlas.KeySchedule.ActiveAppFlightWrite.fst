@@ -37,14 +37,12 @@ let frame (p:TLS.Crypto.primitives) (ts:Slots.past) (t:Cut.tick TLS13.Spec.State
   Lemma (F.sound (t::ts) (F.record_write xs id part body running) db) =
   TLS.StateExtension.reflexive db;
   let ys = F.record_write xs id part body running in
-  let each (i:N.sid) (v:F.entry) : Lemma (F.lookup i ys == Some v ==> exists key bit. F.tracked (t::ts) v key bit db) =
-    introduce _ ==> _ with (
-      let Some before = F.lookup i xs in
-      eliminate exists key bit. F.tracked ts before key bit db with (
-        F.advance p ts t before key bit db db;
-        if i = id then retained (t::ts) before key bit db part body;
-        introduce exists k b. F.tracked (t::ts) v k b db with key bit and ())) in
-  FStar.Classical.forall_intro_2 each
+  F.sound_advance p ts t xs db db;
+  let next = match F.lookup id xs with | Some v -> if running then F.wrote v part body else None | None -> None in
+  (match F.lookup id xs with
+   | Some v -> if running then (F.sound_entry (t::ts) xs db id; F.vouched_wrote (t::ts) db v part body)
+   | None -> ());
+  F.archive_cons (t::ts) xs db id next; F.archive_sound (t::ts) ys db
 
 let turn (e:C.setup) (z:F.aligned e) (id offered cap:nat{let w = (fst (fst z)).world in cap <= w.output_left /\ w.work_left > 0})
   (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Server /\

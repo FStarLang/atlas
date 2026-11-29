@@ -164,13 +164,7 @@ let successor (e:C.setup) (z:W.state e) (id offered cap:nat{let w = (fst (fst z)
     let Some cell = w.at j in assert (native.world.at j == Some cell);
     Ag.preserve e.pr ts t cell.local cell.local slot slot.progress db after in
   FStar.Classical.forall_intro each;
-  let sound (j:N.sid) (v:F.entry) : Lemma (F.lookup j rest == Some v ==> exists key bit. F.tracked (t::ts) v key bit after) =
-    introduce _ ==> _ with (
-      let Some cell = native.world.at j in
-      eliminate exists (l:A.local) (sel:S.server_handshake_selection) (bit:bool).
-        Ag.anchored cell.local.conn l sel /\ F.matches v l /\ F.tracked (t::ts) v l.shared bit after
-      with (introduce exists key b. F.tracked (t::ts) v key b after with l.shared bit and ())) in
-  FStar.Classical.forall_intro_2 sound; (native,after),rest
+  F.sound_advance e.pr ts t xs db after; F.sound_tomb (t::ts) xs after id; (native,after),rest
 
 module CW = Atlas.KeySchedule.ActiveAppCachedWalk
 module G = Atlas.KeySchedule.ActiveAppOriginDispatch
