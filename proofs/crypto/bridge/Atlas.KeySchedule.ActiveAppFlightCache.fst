@@ -33,6 +33,10 @@ module Origin = Atlas.KeySchedule.ActiveAppShareOrigin
 type cursor = | Hellos | Extensions of B.bytes | Certificate of B.bytes
   | Signature : prior:B.bytes -> signature:B.bytes{B.length signature <= 4096} -> cursor
   | Signed of B.bytes
+  // After the server Finished write: the transcript through server Finished.
+  // The slot is kept so the tail (client Finished read) can be replayed
+  // under the session's client handshake traffic secret.
+  | Finished of B.bytes
 type entry = {peer:Cr.x25519_public; own:nat; transcript:B.bytes; client:TLS.Store.tagged; server:TLS.Store.tagged; progress:cursor}
 type cache = list (N.sid & option entry)
 type state = {base:C.control; flights:cache}
@@ -160,6 +164,14 @@ let sound_entry (ts:Slots.past) (xs:cache) (db:DB.state) (id:N.sid) :
 let sound_tomb (ts:Slots.past) (xs:cache) (db:DB.state) (id:N.sid) :
   Lemma (requires sound ts xs db) (ensures sound ts ((id,None)::xs) db) =
   archive_cons ts xs db id None; archive_sound ts ((id,None)::xs) db
+
+let sound_progress (ts:Slots.past) (xs:cache) (db:DB.state) (id:N.sid) (v:entry) (c:cursor) :
+  Lemma (requires sound ts xs db /\ lookup id xs == Some v)
+    (ensures sound ts ((id,Some ({v with progress=c}))::xs) db) =
+  let w = {v with progress=c} in
+  sound_entry ts xs db id; vouched_progress ts db v c;
+  archive_cons ts xs db id (Some w);
+  archive_sound ts ((id,Some w)::xs) db
 
 let sound_map (ts ts':Slots.past) (xs:cache) (db db':DB.state) :
   Lemma (requires sound ts xs db /\

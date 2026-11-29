@@ -134,6 +134,16 @@ private let complete_prefix (#o #h #b:B.bytes) (#cap #fuel:nat)
   (fifo:IO.reception o h b cap fuel{IO.consistent fifo /\ fifo.left > 0}) :
   Lemma (not (TLS13.Wire.Spec.record_prefix_incomplete fifo.buffered)) = ()
 
+// The clock and unread bytes a tail read leaves behind, in every outcome.
+let landing (rd:Rd.message_decoder) (fin:F.builder) (client:TLS.Secrets.secret) (width:nat -> nat) (fuel:pos)
+  (v:T.cursor) (input:B.bytes) : K.cursor & B.bytes =
+  let fifo = IO.receive input v.input.physical v.input.ahead A.capacity fuel width in
+  if fifo.left = 0 then K.Stop Flow.HandshakeExhausted,fifo.buffered else
+  let wire = Enc.from_bytes fifo.buffered in
+  let status,count = S.dispatch RR.record_more rd fin T.meta 0 (Enc.from_bytes v.raw) client wire in
+  let ccs = match rd wire client with | Some (_,M.TlsChangeCipherSpec) -> true | _ -> false in
+  T.outcome v.ticks fifo.left status ccs,B.drop (min count (B.length fifo.buffered)) fifo.buffered
+
 let read (alg:C.aead_alg) (traffic:C.secret) (v:T.cursor{v.phase == T.Read})
   (x:E.local{position v x /\ E.reads x /\ S.reading x.conn alg 0 traffic /\ S.structural x.conn == T.meta})
   (limit:nat{B.length v.raw <= limit}) (rd:Rd.message_decoder{Rd.message_realizes A.capacity alg 0 rd})
@@ -142,6 +152,8 @@ let read (alg:C.aead_alg) (traffic:C.secret) (v:T.cursor{v.phase == T.Read})
   Lemma (let q = E.read x h input cap width fuel net app in
     let r = T.drive rd fin (Enc.encode traffic) width (SZ.v fuel) v input in
     r.status == q.outcome /\ r.used == q.consumed /\
+    (let pc,ahead = landing rd fin (Enc.encode traffic) width (SZ.v fuel) v input in
+     q.local'.pc == E.Server pc /\ q.local'.ahead == ahead) /\
     (match r.next with | None -> q.outcome <> N.Running
      | Some next -> next.phase == T.Probe /\ position next q.local' /\
        q.outcome == N.Running /\ q.local'.conn.cs_model == x.conn.cs_model)) =
@@ -157,13 +169,14 @@ let read (alg:C.aead_alg) (traffic:C.secret) (v:T.cursor{v.phase == T.Read})
     let ccs = match rd (Enc.from_bytes fifo.buffered) (Enc.encode traffic) with
       | Some (_,M.TlsChangeCipherSpec) -> true | _ -> false in
     assert (pc == T.outcome v.ticks fifo.left status ccs);
+    assert (pending == B.drop n fifo.buffered /\ n <= B.length fifo.buffered);
     if status <> ST.StepOk || v.ticks = 1 || not ccs then assert (r.next == None)
     else (
       let next:T.cursor = {phase=T.Probe;ticks=v.ticks-1;raw=v.raw;
         input={physical=fifo.physical;ahead=B.drop n fifo.buffered}} in
       assert (r.next == Some next);
       assert (position next q.local')))
-  else assert (r.next == None /\ r.status == N.Failure)
+  else (assert (pending == fifo.buffered); assert (r.next == None /\ r.status == N.Failure))
 
 module W = Atlas.KeySchedule.ActivePairWriterSteps
 module Bounds = Atlas.KeySchedule.ActiveTranscriptBounds
@@ -270,3 +283,26 @@ let accepted (alg:C.aead_alg) (traffic:C.secret) (v:T.cursor{v.phase == T.Read})
   let q = native alg traffic v x h input cap width fuel net app in
   assert (s.after == after /\ q.local'.conn == after /\ q.local'.pc == E.Server pc);
   if v.ticks = 1 then () else ()
+
+// A running tail step keeps the negotiated hello fields and the client
+// handshake traffic secret of the session.
+let hello_kept (a b:CS.connection_state) =
+  let ha = a.cs_model.model_handshake in let hb = b.cs_model.model_handshake in
+  b.cs_model.model_config.config_role == a.cs_model.model_config.config_role /\
+  hb.hs_client_hello == ha.hs_client_hello /\ hb.hs_server_hello == ha.hs_server_hello /\
+  hb.hs_server_selection == ha.hs_server_selection /\ hb.hs_keys.ks_shared_secret == ha.hs_keys.ks_shared_secret /\
+  hb.hs_keys.ks_client_handshake_traffic == ha.hs_keys.ks_client_handshake_traffic
+
+let framed (alg:C.aead_alg) (traffic:C.secret) (v:T.cursor) (x:E.local{aligned alg traffic v x})
+  (rd:Rd.message_decoder{Rd.message_realizes A.capacity alg 0 rd}) (fin:F.builder{F.realizes Bounds.limit fin})
+  (h:TLS13.Crypto.RandomTrace.trace) (input:B.bytes) (cap:nat) (width:nat -> nat)
+  (fuel:SZ.t{SZ.v fuel > 0}) (net app:B.bytes) :
+  Lemma (let q = native alg traffic v x h input cap width fuel net app in
+    let r = T.drive rd fin (Enc.encode traffic) width (SZ.v fuel) v input in
+    match r.next with | None -> True | Some _ -> hello_kept x.conn q.local'.conn) =
+  match v.phase with
+  | T.Read -> read alg traffic v x Bounds.limit rd fin width fuel input net app cap h
+  | T.Probe -> ()
+  | T.Install ->
+    install v x rd fin (Enc.encode traffic) width (SZ.v fuel) input cap;
+    I.generates x.conn B.empty B.empty

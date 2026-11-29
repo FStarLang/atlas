@@ -199,6 +199,12 @@ private let server_tick (id:N.sid) (c:N.cell Ep.local{c.side == N.Server}) (inpu
   (q:N.quantum Ep.local c.side (B.length input) cap) :
   Lemma (Origin.issued (Proj.tick Ep.project (Cut.Ran id c input cap work q)) == None) = ()
 
+// After the Finished write the slot keeps the session's client handshake
+// traffic secret, encoded.
+let tail_key (ep:Ep.local) (v:F.entry) =
+  match ep.conn.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic with
+  | Some m -> v.F.client.TLS.Store.value == Atlas.KeySchedule.Encoding.encode m.S.traffic_secret | None -> True
+
 let signature_receipt (ep:Ep.local) (v:F.entry) =
   match v.progress with
   | F.Signature prior bytes -> F.transcript ep == prior /\
@@ -211,6 +217,8 @@ let signature_receipt (ep:Ep.local) (v:F.entry) =
     (match ep.conn.cs_model.model_handshake.hs_certificate_verify with
      | Some cv -> cv.TLS13.Wire.Generated.CertificateVerify.signature == bytes | None -> False)
   | F.Extensions prior | F.Certificate prior | F.Signed prior -> F.transcript ep == prior
+  | F.Finished raw -> F.transcript ep == raw /\ tail_key ep v /\
+    ep.conn.cs_model.model_control == S.ControlHandshaking S.HsServerFinishedSent
   | _ -> True
 
 let origin_at (st:T.state Ep.local) (db:DB.state) (xs:F.cache) (id:N.sid) =
@@ -245,6 +253,11 @@ private let administrative_cell (b:N.limits) (k:N.kernel Ep.local) (w:N.world Ep
   | N.CorruptSigningKey name -> (match N.lookup name k.credentials with | None | Some _ -> ())
   | N.Drive i _ _ | N.Feed i _ | N.Disconnect i -> (match w.at i with | None | Some _ -> ())
 
+private let quiet_lookup (xs:F.cache) (a:N.action) (id:N.sid) :
+  Lemma (match F.lookup id (F.quiet_slots xs a) with | None -> True | Some v ->
+    F.lookup id xs == Some v /\ (match a with | N.Disconnect other -> id <> other | _ -> True)) =
+  match a with | N.Disconnect other -> () | _ -> ()
+
 let administrative (e:Controller.setup) (z:F.aligned e) (a:N.action{not (Controller.ready e (F.control e z).base a)}) :
   Lemma (let u = F.quiet e z a in forall id. linked_at e z id ==> linked_at e u id) =
   let st,db = fst z in let u = F.quiet e z a in let native,after = fst u in
@@ -258,8 +271,7 @@ let administrative (e:Controller.setup) (z:F.aligned e) (a:N.action{not (Control
   let tick = Proj.tick Ep.project t in let past = Proj.trace Ep.project st.past in
   let point (id:N.sid) : Lemma (linked_at e z id ==> linked_at e u id) =
     if linked_at e z id then match F.lookup id (snd u) with | None -> () | Some v ->
-      (match a with | N.Disconnect other -> assert (id <> other) | _ -> ());
-      assert (F.lookup id (snd z) == Some v);
+      quiet_lookup (snd z) a id;
       let Some c = w.at id in assert (Atlas.KeySchedule.ActiveSessionChain.slot w st.past id);
       administrative_cell e.limits e.kernel w a native.world id c;
       preserve e.pr past tick c.local c.local v v.progress db db in
@@ -374,7 +386,7 @@ let installation (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:po
   (match F.lookup id (snd u) with | None -> () | Some slot ->
     if linked_at e z id then (
       assert (signature_receipt c.local slot);
-      match slot.progress with | F.Signature _ _ -> assert False
+      match slot.progress with | F.Signature _ _ | F.Finished _ -> assert False
       | F.Hellos | F.Extensions _ | F.Certificate _ | F.Signed _ -> assert (signature_receipt q.local' slot)));
   server_frame e z id offered cap c q u
 

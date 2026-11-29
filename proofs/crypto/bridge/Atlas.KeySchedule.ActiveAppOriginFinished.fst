@@ -48,6 +48,44 @@ let traffic (n:nat) (ep:Ep.local{P.selected n ep /\ TLS13.Impl.Server.Types.serv
       Atlas.KeySchedule.Reachable.server_handshake_material ep.conn server.shared (A.hellos server.messages) k;
       assert (v.server.value == X.encode (A.sht server)); X.decode_encode (A.sht server))
 
+let client_traffic (n:nat) (ep:Ep.local{P.selected n ep /\ TLS13.Impl.Server.Types.server_end_to_end_invariant ep.conn})
+  (v:F.entry) (ts:Atlas.KeySchedule.ActiveAppPeerHistory.past) (db:DB.state{Ag.linked ep v ts db}) :
+  Lemma (Ag.tail_key ep v) =
+  let h = ep.conn.cs_model.model_handshake in
+  match h.hs_keys.ks_client_handshake_traffic with | None -> () | Some k ->
+  eliminate exists (l:A.local) (sel:S.server_handshake_selection) (bit:bool).
+    Ag.anchored ep.conn l sel /\ F.matches v l /\ F.tracked ts v l.shared bit db with (
+      let server = Ag.complete n ep l sel in
+      P.checkpoint ep.conn;
+      assert (TLS13.Spec.StateMachine.Correspondence.transcript_checkpoint_bytes TLS13.Spec.StateMachine.KeyIdentifiers.TH_SH h ==
+        Some (A.hellos server.messages));
+      Atlas.KeySchedule.Reachable.client_handshake_material ep.conn server.shared (A.hellos server.messages) k;
+      assert (v.client.value == X.encode (A.cht server)))
+
+// The Finished write keeps the hello fields and key schedule, and extends
+// the transcript to the replayed `through`.
+let finished_frame (#n:nat) (tab:Atlas.KeySchedule.ActiveInstallLaw.tables n) (codec:P.functions n) (p:N.point)
+  (ep:Ep.local{P.selected n ep}) (av cap:nat) :
+  Lemma (let q = P.issue tab codec p ep av cap in Ag.hello_fields q.local'.conn == Ag.hello_fields ep.conn /\
+    q.local'.conn.cs_model.model_handshake.hs_keys == ep.conn.cs_model.model_handshake.hs_keys /\
+    F.transcript q.local' == After.through codec ep /\
+    q.local'.conn.cs_model.model_control == S.ControlHandshaking S.HsServerFinishedSent) = ()
+
+private let finish_receipt (#n:nat) (tab:Atlas.KeySchedule.ActiveInstallLaw.tables n) (codec:P.functions n) (p:N.point)
+  (ep:Ep.local{P.selected n ep /\ TLS13.Impl.Server.Types.server_end_to_end_invariant ep.conn}) (av cap:nat)
+  (v:F.entry) (ts:Atlas.KeySchedule.ActiveAppPeerHistory.past) (db:DB.state{Ag.linked ep v ts db}) (through:B.bytes) :
+  Lemma (requires through == After.through codec ep)
+    (ensures Ag.signature_receipt (P.issue tab codec p ep av cap).local' ({v with F.progress=F.Finished through})) =
+  finished_frame tab codec p ep av cap; client_traffic n ep v ts db;
+  let q = P.issue tab codec p ep av cap in let w = {v with F.progress=F.Finished through} in
+  assert (w.F.client == v.F.client);
+  assert (q.local'.conn.cs_model.model_handshake.hs_keys == ep.conn.cs_model.model_handshake.hs_keys);
+  assert (Ag.tail_key q.local' w);
+  assert (F.transcript q.local' == through);
+  assert (q.local'.conn.cs_model.model_control == S.ControlHandshaking S.HsServerFinishedSent);
+  assert (w.F.progress == F.Finished through);
+  assert (Ag.signature_receipt q.local' w) by (FStar.Tactics.V2.norm [delta_only [`%Ag.signature_receipt]; iota; zeta]; FStar.Tactics.V2.smt ())
+
 let exact (#n:nat) (codec:P.functions n) (mac:Mac.builder) (ep:Ep.local{P.selected n ep /\ TLS13.Impl.Server.Types.server_end_to_end_invariant ep.conn})
   (pc:F.state) (id cap:nat) (v:F.entry{F.lookup id pc.flights == Some v /\ v.progress == F.Signed (F.transcript ep)})
   (ts:Atlas.KeySchedule.ActiveAppPeerHistory.past) (db:DB.state{Ag.linked ep v ts db})
@@ -76,19 +114,35 @@ module Store = Atlas.KeySchedule.ActiveSharedSchedule
 module Ext = TLS.StateExtension
 module O = SSProve.Oracle
 
-let observed (index:nat) (pc:F.state) (id offered cap:nat) (r:N.reply) : F.state =
+// After a running Finished write the slot is kept, now recording the
+// transcript through server Finished, so the tail can be replayed.
+let kept (pc:F.state) (id:N.sid) (through:B.bytes) (r:N.reply) : option F.entry =
+  if F.running r then (match F.lookup id pc.flights with
+    | Some v -> Some ({v with F.progress=F.Finished through}) | None -> None) else None
+
+// A drive of session id, recording the arrival journal entry `arr` (Some
+// only when the server was reading) and the new slot `next`.
+let landed (index:nat) (pc:F.state) (id offered cap:nat) (r:N.reply) (next:option F.entry) (arr:option Plan.arrival) : F.state =
   let a = N.Drive id offered cap in let s = pc.base in
-  {base={s with log=(a,r)::s.log;monitor=J.advance_ticket index s.monitor J.Idle;arrivals=Plan.forget a s.arrivals};
-   flights=(id,None)::pc.flights}
+  {base={s with log=(a,r)::s.log;monitor=J.advance_ticket index s.monitor J.Idle;arrivals=(id,arr)::s.arrivals};
+   flights=(id,next)::pc.flights}
+
+let moved (index:nat) (pc:F.state) (id offered cap:nat) (r:N.reply) (next:option F.entry) : F.state =
+  landed index pc id offered cap r next None
+
+let arrived (t:Cut.tick Ep.local) : option Plan.arrival = match Plan.entry t with | Some (_,a) -> Some a | None -> None
+
+let observed (index:nat) (pc:F.state) (id offered cap:nat) (through:B.bytes) (r:N.reply) : F.state =
+  moved index pc id offered cap r (kept pc id through r)
 
 let command (index:nat) (pc:F.state) (id offered cap:nat) (out:output) : Atlas.KeySchedule.ActiveAppScheduler.code F.state =
-  O.bind (Atlas.KeySchedule.Plan.program out.ops) (fun () -> O.Ret (observed index pc id offered cap out.reply))
+  O.bind (Atlas.KeySchedule.Plan.program out.ops) (fun () -> O.Ret (observed index pc id offered cap out.through out.reply))
 
 let budget (index:nat) (pc:F.state) (id offered cap:nat) (out:output) :
   Lemma (SSProve.QueryBound.bounded (command index pc id offered cap out) 2) =
   Atlas.KeySchedule.Plan.bounded out.ops;
   SSProve.QueryBound.bind (Atlas.KeySchedule.Plan.program out.ops)
-    (fun () -> O.Ret (observed index pc id offered cap out.reply)) 2 0
+    (fun () -> O.Ret (observed index pc id offered cap out.through out.reply)) 2 0
 
 private let returned (p:TLS.Crypto.primitives) (track:N.agreement -> bool) (before:DB.state)
   (next:T.state Ep.local) (core:D.dist (E.result (unit & DB.state))) :
@@ -133,16 +187,41 @@ module Prov = Atlas.KeySchedule.ActiveCredentialUnion
 
 private let prefix_length (b:B.bytes) (n:nat{n <= B.length b}) : Lemma (B.length (B.take n b) == n) = ()
 
+private let slot_origin (native:T.state Ep.local) (after:DB.state) (rest:F.cache) (id:N.sid)
+  (c:N.cell Ep.local) (slot:F.entry) :
+  Lemma (requires native.world.at id == Some c /\ c.live /\ c.side == N.Server /\ F.lookup id rest == Some slot /\
+      Ag.signature_receipt c.local slot /\ Ag.linked c.local slot (Proj.trace Ep.project native.past) after)
+    (ensures Ag.origin_at native after rest id) = ()
+
+private let head_lookup (id:N.sid) (next:option F.entry) (xs:F.cache) : Lemma (F.lookup id ((id,next)::xs) == next) =
+  assert (F.lookup id ((id,next)::xs) == next) by (FStar.Tactics.norm [delta_only [`%F.lookup];iota;zeta;primops]; FStar.Tactics.smt ())
+
+private let rest_sound (ts:Hist.past) (xs:F.cache) (db:DB.state) (id:N.sid) (next:option F.entry) :
+  Lemma (requires F.sound ts xs db /\ (match next with | None -> True | Some w ->
+      (match F.lookup id xs with | Some v -> w == {v with F.progress=w.F.progress} | None -> False)))
+    (ensures F.sound ts ((id,next)::xs) db) =
+  match next with | None -> F.sound_tomb ts xs db id
+  | Some w -> let Some v = F.lookup id xs in F.sound_progress ts xs db id v w.F.progress
+
+private let tick_quiet (id:N.sid) (c:N.cell Ep.local) (input:B.bytes) (cap work:nat)
+  (q:N.quantum Ep.local c.side (B.length input) cap) :
+  Lemma (requires (match c.local.pc with | Ep.Server (Atlas.KeySchedule.ActiveServerClock.Tick _) -> True | _ -> False))
+    (ensures arrived (Cut.Ran id c input cap work q) == None) = ()
+
 let successor (e:C.setup) (z:W.state e) (id offered cap:nat{let w = (fst (fst z)).world in cap <= w.output_left /\ w.work_left > 0})
   (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Server /\ Ep.Server? c.local.pc})
   (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap{q.draws == []})
   (after:DB.state{let st,db = fst z in let av = min offered (B.length c.pending) in
     let u = T.driven e.kernel st id c av cap (min e.limits.per_drive st.world.work_left) (N.Drive id offered cap) q in
     J.ledger_for (Origin.policy Ep.project st) u.past after /\ Ext.extends db after /\ Store.valid e.pr after /\ after.exponents == db.exponents})
-  (_:unit{match c.local.pc with | Ep.Server (Atlas.KeySchedule.ActiveServerClock.Tick _) -> True | _ -> False}) :
+  (arr:option Plan.arrival{let st = fst (fst z) in let av = min offered (B.length c.pending) in
+    arr == arrived (Cut.Ran id c (B.take av c.pending) cap (min e.limits.per_drive st.world.work_left) q)})
+  (next:option F.entry{match next with | None -> True | Some w -> q.outcome == N.Running /\
+    (match F.lookup id (snd z) with | Some v -> w == {v with F.progress=w.F.progress} | None -> False) /\
+    Ag.signature_receipt q.local' w /\ Ag.hello_fields q.local'.conn == Ag.hello_fields c.local.conn}) :
   Tot (u:W.state e{let st = fst (fst z) in let av = min offered (B.length c.pending) in
     fst (fst u) == T.driven e.kernel st id c av cap (min e.limits.per_drive st.world.work_left) (N.Drive id offered cap) q /\
-    snd (fst u) == after /\ F.control e u == observed e.index (F.control e z) id offered cap (N.Output q.emitted q.outcome)}) =
+    snd (fst u) == after /\ F.control e u == landed e.index (F.control e z) id offered cap (N.Output q.emitted q.outcome) next arr}) =
   let st,db = fst z in let w = st.world in let pc = F.control e z in let xs = snd z in
   let a = N.Drive id offered cap in let av = min offered (B.length c.pending) in let work = min e.limits.per_drive w.work_left in
   prefix_length c.pending av; let input = B.take av c.pending in
@@ -150,21 +229,31 @@ let successor (e:C.setup) (z:W.state e) (id offered cap:nat{let w = (fst (fst z)
   let t = Proj.tick Ep.project tick in let ts = Proj.trace Ep.project st.past in
   Quiet.drive_counters e.index e.limits e.kernel st (Quiet.replay e.limits w.public_log) id c offered cap q;
   assert (Proj.trace Ep.project native.past == t::ts /\ Origin.issued t == None);
-  assert (L.offer_at tick == None /\ Plan.entry tick == None /\ J.event_of tick == J.Idle);
+  assert (L.offer_at tick == None /\ J.event_of tick == J.Idle);
+  assert (Plan.journal_at native.past == (id,arr)::Plan.journal_at st.past);
   let same (v:N.agreement) : Lemma (Origin.policy Ep.project native v == Origin.policy Ep.project st v) = () in
   FStar.Classical.forall_intro same; assert (L.ledger native after);
   C.rooted db after; Hist.offer_step e.dh ts t db after;
   FStar.List.Tot.Properties.append_l_nil w.rng;
   assert (C.valid e.limits e.pr e.dh native after);
   Atlas.KeySchedule.ActiveSessionChain.drive_table w id c av cap work q;
-  let rest:F.cache = (id,None)::xs in
+  let rest:F.cache = (id,next)::xs in
   let each (j:N.sid) : Lemma (Ag.origin_at native after rest j) =
-    match F.lookup j rest with | None -> () | Some slot ->
-    assert (j <> id /\ F.lookup j xs == Some slot); assert (Ag.linked_at e z j);
+    if j = id then (match next with | None -> () | Some slot ->
+      let Some v = F.lookup id xs in assert (Ag.linked_at e z id);
+      assert (Ag.linked c.local v ts db);
+      Ag.preserve e.pr ts t c.local q.local' v slot.F.progress db after;
+      let c' = {c with N.local=q.local';live=true;pending=B.drop q.consumed c.pending} in
+      assert (native.world.at id == Some c');
+      head_lookup id next xs; slot_origin native after rest id c' slot)
+    else match F.lookup j rest with | None -> () | Some slot ->
+    assert (F.lookup j xs == Some slot); assert (Ag.linked_at e z j);
     let Some cell = w.at j in assert (native.world.at j == Some cell);
     Ag.preserve e.pr ts t cell.local cell.local slot slot.progress db after in
   FStar.Classical.forall_intro each;
-  F.sound_advance e.pr ts t xs db after; F.sound_tomb (t::ts) xs after id; (native,after),rest
+  F.sound_advance e.pr ts t xs db after;
+  rest_sound (t::ts) xs after id next;
+  (native,after),rest
 
 module CW = Atlas.KeySchedule.ActiveAppCachedWalk
 module G = Atlas.KeySchedule.ActiveAppOriginDispatch
@@ -237,10 +326,10 @@ private let route (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
 private let scored (e:C.setup) (pc:F.state) (id offered cap:nat) (out:output) (db after:DB.state{
   E.run (H.program out.ops) (C.step e) db == D.Return (E.Normal ((),after))}) (test:E.result (F.state & DB.state) -> Tot real) :
   Lemma (D.expect (E.run (command e.index pc id offered cap out) (C.step e) db) test ==
-    test (E.Normal (observed e.index pc id offered cap out.reply,after))) =
-  [@@FStar.Attributes.inline_let_vc] let resume (_:unit) : Atlas.KeySchedule.ActiveAppScheduler.code F.state = O.Ret (observed e.index pc id offered cap out.reply) in
+    test (E.Normal (observed e.index pc id offered cap out.through out.reply,after))) =
+  [@@FStar.Attributes.inline_let_vc] let resume (_:unit) : Atlas.KeySchedule.ActiveAppScheduler.code F.state = O.Ret (observed e.index pc id offered cap out.through out.reply) in
   assert (command e.index pc id offered cap out == O.bind (H.program out.ops) resume) by (FStar.Tactics.trefl ());
-  assert (Bind.scored resume (C.step e) test (E.Normal ((),after)) == test (E.Normal (observed e.index pc id offered cap out.reply,after)));
+  assert (Bind.scored resume (C.step e) test (E.Normal ((),after)) == test (E.Normal (observed e.index pc id offered cap out.through out.reply,after)));
   Bind.bound_run (H.program out.ops) resume (C.step e) db test
 
 let resident_normal (e:C.setup) (mac:Mac.builder) (pc:F.state) (id offered cap:nat)
@@ -349,8 +438,14 @@ let law (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.prov
   returned e.pr (Origin.policy Ep.project st) db next core;
   let after = normal core in
     exponents #n f.mac e.pr e.parse dh point c.local v ts db after;
+    let next = kept pc id out.through out.reply in
+    (if F.running out.reply then (
+      assert (out.through == After.through f.protected.finished c.local);
+      finish_receipt f.protected.installs f.protected.finished point c.local av cap v ts db out.through));
     let Ep.Server (Atlas.KeySchedule.ActiveServerClock.Tick _) = c.local.pc in
-    let u = successor e z id offered cap c q after () in
+    let tick = Cut.Ran id c (B.take av c.pending) cap (min e.limits.per_drive st.world.work_left) q in
+    tick_quiet id c (B.take av c.pending) cap (min e.limits.per_drive st.world.work_left) q;
+    let u = successor e z id offered cap c q after None next in
     route keys bs f clock expand limit e rest z id offered cap img;
     let go = controller keys bs f clock expand limit e rest in
     assert (F.lookup id pc.flights == Some v /\ authorized e.parse f.mac v);
@@ -358,7 +453,7 @@ let law (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.prov
       by (FStar.Tactics.norm [delta_only [`%dispatch];iota;zeta]; FStar.Tactics.smt ());
     assert (go pc a == command e.index pc id offered cap out);
     assert (out.reply == N.Output q.emitted q.outcome);
-    assert (F.control e u == observed e.index pc id offered cap out.reply /\ snd (fst u) == after);
+    assert (F.control e u == observed e.index pc id offered cap out.through out.reply /\ snd (fst u) == after);
     assert (E.run (H.program out.ops) (C.step e) db == D.Return (E.Normal ((),after)));
     let right (r:E.result (F.state & DB.state) -> Tot real) : Lemma
       (D.expect (E.run (go pc a) (C.step e) db) r == r (E.Normal (F.control e u,snd (fst u)))) =

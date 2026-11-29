@@ -136,15 +136,15 @@ private let signed (#n:nat) input signer policy j s id offered cap ticks v (t:B.
     (Atlas.KeySchedule.ActiveSigningCall.observed signer (input t) nonce)) draw in
   Unread.sample d
 
-private let observed_ret (index:nat) (pc:F.state) (id offered cap:nat) (r:N.reply) (_:unit) :
-  Atlas.KeySchedule.ActiveAppScheduler.code F.state = O.Ret (Fin.observed index pc id offered cap r)
+private let observed_ret (index:nat) (pc:F.state) (id offered cap:nat) (through:B.bytes) (r:N.reply) (_:unit) :
+  Atlas.KeySchedule.ActiveAppScheduler.code F.state = O.Ret (Fin.observed index pc id offered cap through r)
 
 private let finished_command (index:nat) (pc:F.state) (id offered cap:nat) (out:Fin.output) :
   Lemma (Test.unread (Fin.command index pc id offered cap out)) =
   Unread.plan out.Fin.ops;
-  Unread.bind (Plan.program out.Fin.ops) (observed_ret index pc id offered cap out.Fin.reply);
+  Unread.bind (Plan.program out.Fin.ops) (observed_ret index pc id offered cap out.Fin.through out.Fin.reply);
   assert (Fin.command index pc id offered cap out ==
-    O.bind (Plan.program out.Fin.ops) (observed_ret index pc id offered cap out.Fin.reply))
+    O.bind (Plan.program out.Fin.ops) (observed_ret index pc id offered cap out.Fin.through out.Fin.reply))
     by (FStar.Tactics.norm [delta_only [`%Fin.command; `%observed_ret]; zeta; iota]; FStar.Tactics.trefl ())
 
 // ---- The controller, layer by layer (cf. ActiveAppControllerBudget.controller).

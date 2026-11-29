@@ -120,7 +120,10 @@ let signed (pc:F.state) (j id offered cap:nat) (ticks:pos) (v:F.entry{F.lookup i
 let finished (e:C.setup) (pc:F.state) (id offered cap:nat) (out:Fin.output)
   (db:DB.state{W.inv e pc db /\ Fin.backed pc db}) :
   Lemma (D.supported (E.run (Fin.command e.index pc id offered cap out) (C.step e) db) (H.outcome Fin.backed)) =
-  [@@FStar.Attributes.inline_let_vc] let next = Fin.observed e.index pc id offered cap out.reply in
+  [@@FStar.Attributes.inline_let_vc] let next = Fin.observed e.index pc id offered cap out.Fin.through out.reply in
   assert (Fin.command e.index pc id offered cap out == O.bind (P.program out.ops) (fun _ -> O.Ret next))
     by (FStar.Tactics.norm [delta_only [`%Fin.command];iota;zeta]; FStar.Tactics.smt ());
-  pushed pc next id None db; framed (P.program out.ops) (fun _ -> next) e pc db
+  let value = Fin.kept pc id out.Fin.through out.reply in
+  (match F.lookup id pc.flights with | Some v -> assert (Some? (Store.key db (P.address (F.nodes v).master))) | None -> ());
+  assert (match value with | None -> True | Some u -> Some? (Store.key db (P.address (F.nodes u).master)));
+  pushed pc next id value db; framed (P.program out.ops) (fun _ -> next) e pc db
