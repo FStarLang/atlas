@@ -184,6 +184,8 @@ _cache/Atlas.KeySchedule.ActiveAppRefusalCommand.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppRefusedState.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppRefusedTurn.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppSealedCoupling.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppServerTailReplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppServerTailDispatch.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppStreamLaw.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppSealedSecrecy.fst.checked \
 _cache/Atlas.KeySchedule.ActiveInstalledReaderBounds.fsti.checked _cache/Atlas.KeySchedule.ActiveInstalledReaderBounds.fst.checked \
