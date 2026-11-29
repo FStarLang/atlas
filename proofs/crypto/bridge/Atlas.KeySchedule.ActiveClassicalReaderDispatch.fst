@@ -176,7 +176,10 @@ let io_at (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
     budget rd.pc f.read_budget /\
     EP.widths f ep == g.profile.width)
     (ensures (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work ==
-      D.Return (Op.drive ep B.empty B.empty op [] input cap g.profile.width g.profile.other f.room)) =
+      D.Return (Op.drive ep B.empty B.empty op [] input cap g.profile.width g.profile.other f.room) /\
+      (op == R.LocalDrain ==> (Write.quiet_drain ep /\ (Write.drained ep (B.length input) cap).N.milestones == []) \/
+        (Drain.enabled Limit.limit f.leaf_bound ep /\
+         E.client_drain ep [] (B.length input) cap == Drain.issue (EP.drain_tools f) ep (B.length input) cap))) =
   Gate.selected_at g rd ep f.leaf_bound;
   let name = ep.conn.cs_model.model_config.config_server_name in let p = f.profiles name in
   let k = EP.kernel s bs f fuel tail () in let n = B.length input in let ck = EP.checks f tail in

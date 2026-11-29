@@ -371,6 +371,7 @@ let ingress_tick (j:nat) (v:control) (id offered cap:nat) (reader:Reader.reader)
   let input = Bytes.take (min offered (Bytes.length pending)) pending in
   O.Ret (arrival_view j v id offered cap (FlightPlan.receive reader waiting ticks input physical ahead))
 
+#push-options "--z3rlimit 40"
 let ingress (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   (keys:U.provisioning count) (bs:list (Alias.binding keys)) (f:Endpoints.parameters pub time n)
   (clock:FStar.SizeT.t) (tail:N.kernel Ep.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
@@ -404,6 +405,8 @@ let ingress (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   assert (e.kernel.drive N.Server x st.world.rng input cap work == D.Return q);
   T.driven_step e.limits e.kernel st id offered cap c;
   next,db
+
+#pop-options
 
 let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   (keys:U.provisioning count) (bs:list (Alias.binding keys)) (f:Endpoints.parameters pub time n)

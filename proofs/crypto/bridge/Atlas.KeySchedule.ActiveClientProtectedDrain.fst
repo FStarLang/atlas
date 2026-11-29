@@ -82,6 +82,9 @@ let deliver (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n le
     let after,events = p in let ev = S.ConnProtectedHandshake (C.pending_step st msg count) in
     after == D.next st /\ S.step_model st.cs_model ev == Some after.cs_model /\
     after.cs_event_log == st.cs_event_log @ [ev] /\ after.cs_model.model_config == st.cs_model.model_config /\
+    (match msg with
+     | M.Finished _ -> B.length after.cs_model.model_handshake.hs_transcript <= n /\ events == [A.mark f.installs f.point st.cs_model.model_handshake after.cs_model.model_handshake.hs_transcript]
+     | _ -> events == [] /\ after.cs_model.model_control <> S.ControlHandshaking S.HsServerFinishedVerified) /\
     (Reach.connection_state_consistent st ==> Read.events st after == Some events)}) =
   let m = st.cs_model in let h = m.model_handshake in let b = G.project m in let rem = G.leftover b in
   Atlas.KeySchedule.ActivePairDrainState.prefix rem msg count;
@@ -130,7 +133,9 @@ let deliver (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n le
 
 let run (#n #leaf:nat) (f:tools n leaf) (st:S.connection_state{selected n leaf st}) :
   Tot (p:(S.connection_state & list (N.milestone N.Client)){
-    fst p == D.next st /\ (Reach.connection_state_consistent st ==> Read.events st (fst p) == Some (snd p))}) =
+    fst p == D.next st /\ (Reach.connection_state_consistent st ==> Read.events st (fst p) == Some (snd p)) /\
+    (Cons? (snd p) ==> B.length (fst p).cs_model.model_handshake.hs_transcript <= n /\ snd p == [A.mark f.installs f.point st.cs_model.model_handshake (fst p).cs_model.model_handshake.hs_transcript]) /\
+    (Nil? (snd p) ==> fst p == st \/ (fst p).cs_model.model_control <> S.ControlHandshaking S.HsServerFinishedVerified)}) =
   let b = G.project st.cs_model in let rem = G.leftover b in let g = gate f st in
   if b.parsed < B.length b.bytes && B.length rem <= 16640 then (
     assert (f.parse rem == G.syntax_spec rem);
