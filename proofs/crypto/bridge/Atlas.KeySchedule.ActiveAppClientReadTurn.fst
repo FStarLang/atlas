@@ -159,7 +159,7 @@ private let simulated_of (p:P.profile) (s:Keyed.stage) (c:N.cell Ep.local) (t:RS
 // The native drive is the simulated read: one deterministic quantum with the
 // simulated status and no output, draws or milestones.
 let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
   (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x})
@@ -189,7 +189,7 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
     assert (Keyed.read_exact p k rt g r cell.local qq offered h cap work))
 
 let reached (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
   (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
   (rt:RS.tools)
@@ -234,7 +234,7 @@ private let exact (e:C.setup) (go:CW.drive e) (z u:O.state e)
     (ensures G.coupled e go z a 0.0R (D.Return (Inl u))) = ()
 
 let selected (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
   (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x}) (rest:CW.drive e)

@@ -62,7 +62,9 @@ noeq type tools = {
   hash:h:Hash.hash{Hash.realizes h};
   mac:m:Mac.mac{Mac.realizes m};
   expand:e:Write.expansions{forall alg s l. e alg s l == Tr.native alg s l};
-  opener:Open.family
+  opener:Open.family;
+  p256:(leaf:B.bytes{B.length leaf <= Cert.wire_bound} -> Tot (ok:bool{
+    ok <==> C.credential_signature_scheme leaf == TLS13.Types.Ecdsa_secp256r1_sha256}))
 }
 
 let opener (t:tools) (alg:C.aead_alg) (ks:C.secret) (seq:nat) : Rd.opener =

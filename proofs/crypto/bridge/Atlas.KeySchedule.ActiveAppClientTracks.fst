@@ -317,7 +317,7 @@ let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
   (tail:N.kernel Ep.local{Guard.implements CP.domain tail Ep.project Check.spec})
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ X.realizes f.x /\ PC.realizes_p256 f.p256 /\ Bound.limit <= n /\
-    n == Bound.limit /\ Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+    n == Bound.limit /\ Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
   (b:N.limits) (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript)
   (st:T.state Ep.local{ok f.profiles clock st /\ Client.tracks (End.kernel keys bs f clock tail ()) st.world /\
     Seed.tracks st.world}) (a:N.action) :

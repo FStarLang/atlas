@@ -44,6 +44,7 @@ module Proj = Atlas.KeySchedule.ActiveTraceProjection
 module V = Atlas.KeySchedule.ActivePairReaderState
 module J = Atlas.KeySchedule.ActivePairJointState
 module RS = Atlas.KeySchedule.ActiveAppReadSim
+module RL = Atlas.KeySchedule.ActiveAppReadLocal
 module Cert = Atlas.KeySchedule.ClientCertificate
 module Corr = TLS13.Spec.StateMachine.Correspondence
 module Id = TLS13.Spec.StateMachine.KeyIdentifiers
@@ -89,8 +90,7 @@ let rec sim (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS1
   | e::older -> match sim t p alg ks rd q older with | None -> None | Some (r,qq) ->
     match e with
     | Fed bs -> Some (r,B.append qq bs)
-    | Drove offered reply -> match RS.step t p alg ks r qq offered with | None -> None | Some (st,r',q') ->
-      if reply = N.Output B.empty st && st = N.Running then Some (r',q') else None
+    | Drove offered reply -> RL.advance t p alg ks r qq offered reply
 
 // The installed key-schedule origin is existential: the stage records only
 // public data (the ServerHello transcript and the cursor).
@@ -314,9 +314,21 @@ let read_exact (p:U.profile) (k:N.kernel Ep.local) (t:RS.tools) (g:J.reading) (r
       x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.milestones == [] /\
       x.outcome == status /\ B.drop x.consumed q == q' /\ (status == N.Running ==> RS.held g rd' x.local'))
 
+// Local checks the simulator covers are deterministic, read nothing and emit
+// nothing, for every input.
+let local_exact (p:U.profile) (k:N.kernel Ep.local) (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local)
+  (h:N.rng_history) (bs:B.bytes) (cap:nat) (work:pos) : prop =
+  (g.profile == p /\ RS.held g rd ep /\ Some? (RL.post t p rd)) ==>
+    (exists (x:N.quantum Ep.local N.Client (B.length bs) cap).
+      k.drive N.Client ep h bs cap work == D.Return x /\
+      x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.milestones == [] /\ x.consumed == 0 /\
+      (x.outcome == N.Running ==> RS.held g (Some?.v (RL.post t p rd)) x.local'))
+
 let reads_law (p:U.profile) (k:N.kernel Ep.local) : prop =
-  forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
-    (h:N.rng_history) (cap:nat) (work:pos). read_exact p k t g rd ep q offered h cap work
+  (forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
+    (h:N.rng_history) (cap:nat) (work:pos). read_exact p k t g rd ep q offered h cap work) /\
+  (forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (h:N.rng_history) (bs:B.bytes)
+    (cap:nat) (work:pos). local_exact p k t g rd ep h bs cap work)
 
 private let take_length (bs:B.bytes) (n:nat{n <= B.length bs}) : Lemma (B.length (B.take n bs) == n) = ()
 
@@ -562,7 +574,7 @@ let kernel (#pub:N.public_setup) (#time:SZ.t) (#n:nat{Bound.limit <= n}) (#count
 
 // The exact protected-read law of the classical kernel.
 let reader_kernel (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
-  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ RL.host_bound <= f.names /\ None? f.read_budget})
   (clock:SZ.t) (tail:N.kernel Ep.local) (_:unit{not TLS13.KEX.client_offers_hybrid}) (name:TLS13.Types.hostname) :
   Lemma (reads_law (f.profiles name) (End.kernel keys bs f clock tail ())) =
   let p = f.profiles name in let k = End.kernel keys bs f clock tail () in
@@ -580,6 +592,20 @@ let reader_kernel (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.pro
   introduce forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
     (h:N.rng_history) (cap:nat) (work:pos). read_exact p k t g rd ep q offered h cap work
   with one t g rd ep q offered h cap work
+  ;
+  let two (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (h:N.rng_history) (bs':B.bytes)
+    (cap:nat) (work:pos) : Lemma (local_exact p k t g rd ep h bs' cap work) =
+    introduce (g.profile == p /\ RS.held g rd ep /\ Some? (RL.post t p rd)) ==>
+      (exists (x:N.quantum Ep.local N.Client (B.length bs') cap).
+        k.drive N.Client ep h bs' cap work == D.Return x /\
+        x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.milestones == [] /\ x.consumed == 0 /\
+        (x.outcome == N.Running ==> RS.held g (Some?.v (RL.post t p rd)) x.local'))
+    with (
+      assert (ep.conn.cs_model.model_config.config_server_name == name);
+      RL.exact keys bs f clock tail () t g rd ep h bs' cap work) in
+  introduce forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (h:N.rng_history) (bs':B.bytes)
+    (cap:nat) (work:pos). local_exact p k t g rd ep h bs' cap work
+  with two t g rd ep h bs' cap work
 
 // Scheduler rounds, for every action including other sessions' turns.
 
@@ -621,7 +647,16 @@ private let read_one (p:U.profile) (k:N.kernel Ep.local{reads_law p k}) (x:W.loc
     | None -> FStar.Classical.forall_intro (FStar.Classical.move_requires witness); D.supported_all d post
     | Some (r,qq) ->
       match RS.step t p g.alg g.ks r qq offered with
-      | None -> FStar.Classical.forall_intro (FStar.Classical.move_requires witness); D.supported_all d post
+      | None ->
+        (match RL.post t p r with
+         | None -> FStar.Classical.forall_intro (FStar.Classical.move_requires witness); D.supported_all d post
+         | Some r' ->
+           assert (local_exact p k t g r c.local h bs cap work);
+           eliminate exists (y:N.quantum Ep.local N.Client (B.length bs) cap).
+             k.drive N.Client c.local h bs cap work == D.Return y /\
+             y.emitted == B.empty /\ y.draws == [] /\ y.attempts == [] /\ y.milestones == [] /\ y.consumed == 0 /\
+             (y.outcome == N.Running ==> RS.held g r' y.local')
+           with witness y)
       | Some (st,r',q') ->
         assert (bs == RS.input qq offered);
         assert (read_exact p k t g r c.local qq offered h cap work);
