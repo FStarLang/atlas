@@ -52,6 +52,13 @@ module SZ = FStar.SizeT
 module D = SSProve.Distribution
 module Oracle = SSProve.Oracle
 module E = SSProve.Stopped
+module NJ = Atlas.KeySchedule.ActiveAppNominationJoint
+module Names = Atlas.KeySchedule.ActiveAppClientNames
+module Accept = Atlas.KeySchedule.ActiveAppReadAccept
+module Replay = Atlas.KeySchedule.ActiveAppClientReplay
+module Ticket = Atlas.KeySchedule.ActiveAppClientTicket
+module Cut = Atlas.KeySchedule.ActiveCut
+module View = Atlas.KeySchedule.ActivePairReceiveState
 
 // The negotiated AEAD, read off the recorded ServerHello.
 let alg_of (x:W.local) : Cr.aead_alg =
@@ -74,36 +81,43 @@ let key_of (id:N.sid) (x:W.local) (s:F.state) : option (Cr.aead_alg & Cr.secret)
     else None
   | _ -> None
 
-// The simulated reply, when the simulator covers the drive: a protected read
-// replayed by ActiveAppReadSim, or a local check predicted with the endpoint
-// parameters' verifiers (ActiveAppReadLocal.status).
-let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n)
-  (name:TLS13.Types.hostname) (id offered:nat) (s:F.state) (st:Keyed.stage) : option N.status =
+// The simulated reply and journal event, when the simulator covers the
+// drive: a protected read replayed by ActiveAppReadSim, a local check
+// predicted with the endpoint parameters' verifiers (ActiveAppReadLocal.status),
+// or the drain that verifies the server Finished, whose acceptance event is
+// predicted by ActiveAppReadAccept.verdict for the peer the session was
+// started for (looked up by name in the public directory d).
+let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (d:N.directory)
+  (name:TLS13.Types.hostname) (id offered:nat) (s:F.state) (st:Keyed.stage) : option (N.status & NJ.event) =
   let p = f.End.profiles name in
   match st with
   | Keyed.Reading x _ rd q0 trail ->
     (match key_of id x s with | None -> None | Some (alg,ks) ->
      match Keyed.sim rt p alg ks rd q0 trail with | None -> None | Some (r,qq) ->
      match RS.step rt p alg ks r qq offered with
-     | Some (status,_,_) -> Some status
-     | None -> RL.status f name rt r)
+     | Some (status,_,_) -> Some (status,NJ.Idle)
+     | None -> match RS.finish rt p alg ks r with
+       | Some (status,v) -> (match r.V.projection with
+         | Some pre -> Some (status,NJ.Accept id (Names.point_of d name) (Accept.verdict f.End.point x pre v.View.transcript))
+         | None -> None)
+       | None -> match RL.status f name rt r with | Some status -> Some (status,NJ.Idle) | None -> None)
   | _ -> None
 
 let command (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0})
-  (id offered cap j:nat) (s:F.state) =
+  (d:N.directory) (id offered cap j:nat) (s:F.state) =
   match Reg.registration clock id s.base with | None -> None | Some (c,img) ->
     let p = f.End.profiles c.Reg.name in
     match Keyed.replay p id c.Reg.start (Some (Keyed.Offering img)) s.base.log with
     | None -> None | Some st ->
-    match reply rt f c.Reg.name id offered s st with | None -> None | Some status ->
-      Some (Turn.observed j s id offered cap (N.Output B.empty status))
+    match reply rt f d c.Reg.name id offered s st with | None -> None | Some (status,ev) ->
+      Some (Turn.observed_event j s id offered cap (N.Output B.empty status) ev)
 
-let select (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (j:nat) (s:F.state) (a:N.action) =
-  match a with | N.Drive id offered cap -> command rt f clock id offered cap j s | _ -> None
+let select (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (d:N.directory) (j:nat) (s:F.state) (a:N.action) =
+  match a with | N.Drive id offered cap -> command rt f clock d id offered cap j s | _ -> None
 
 let dispatch (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup)
   (rest:CW.drive e) : CW.drive e =
-  fun s a -> match select rt f clock e.index s a with | Some next -> Oracle.Ret next | None -> rest s a
+  fun s a -> match select rt f clock e.kernel.N.credentials e.index s a with | Some next -> Oracle.Ret next | None -> rest s a
 
 // The controller's key is the client's committed one.
 let committed (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (p:P.profile)
@@ -163,22 +177,58 @@ private let simulated_of (p:P.profile) (s:Keyed.stage) (c:N.cell Ep.local) (t:RS
       Keyed.schedule_of c.local == Some (g.alg,g.ks) /\
       (match Keyed.sim t p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r c.local /\ c.pending == qq))) = ()
 
-// The native drive is the simulated read: one deterministic quantum with the
-// simulated status and no output, draws or milestones.
+// The cut's name is the session's Start name.
+private let rec fresh_named (id:N.sid) (h:N.history) :
+  Lemma (ensures (match Replay.fresh id h with | Some name -> Names.named id h == Some name | None -> True)) (decreases h) =
+  match h with | [] -> () | _::prior -> fresh_named id prior
+
+private let rec cut_named (id:N.sid) (h:N.history) :
+  Lemma (ensures (match Reg.cut_at id h with | Some c -> Names.named id h == Some c.Reg.name | None -> True)) (decreases h) =
+  match h with | [] -> () | _::prior -> cut_named id prior; fresh_named id prior
+
+// The accepting drain: the native kernel returns the predicted status with
+// one acceptance milestone whose journal event is the predicted one.
+#push-options "--z3rlimit 100"
+private let accept_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (clock:SZ.t) (tail:N.kernel Ep.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (rt:RS.tools) (g:J.reading) (p:P.profile) (x:W.local) (r:V.result) (id:N.sid) (cell:N.cell Ep.local)
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma (requires RS.held g r cell.local /\ g.profile == p /\ Keyed.anchored p x cell.local /\ cell.side == N.Client /\
+      p == f.profiles cell.local.conn.cs_model.model_config.config_server_name /\ Some? (RS.finish rt p g.alg g.ks r))
+    (ensures (let Some (status,v) = RS.finish rt p g.alg g.ks r in
+      Some? r.V.projection /\ (let Some pre = r.V.projection in
+      (exists (q:N.quantum Ep.local N.Client (B.length input) cap).
+        (End.kernel keys bs f clock tail ()).drive N.Client cell.local h input cap work == D.Return q /\
+        q.emitted == B.empty /\ q.draws == [] /\ q.outcome == status /\
+        NJ.event_of (Cut.Ran id cell input cap work q) == NJ.Accept id cell.intended (Accept.verdict f.point x pre v.View.transcript))))) =
+  let Some (status,v) = RS.finish rt p g.alg g.ks r in
+  let ep = cell.local in let hs = ep.conn.cs_model.model_handshake in
+  RS.finished keys bs f clock tail () rt g r ep h input cap work;
+  assert (r.V.projection == Some (View.view ep.conn));
+  Keyed.held_schedule p x g r ep;
+  Lem.lemma_connection_state_consistent_shared_secret_supported_profile_key_schedule_lineage ep.conn;
+  assert (Some? hs.hs_keys.ks_handshake_secret);
+  Ticket.exact f.protected.installs f.point hs v.View.transcript;
+  Accept.agree f.point p x ep v.View.transcript
+#pop-options
+
+// The native drive is the simulated one: a deterministic quantum with the
+// simulated status and journal event and no output or draws.
 let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
   (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x})
-  (z:O.state e) (name:TLS13.Types.hostname) (id:N.sid) (x:W.local) (raw:B.bytes) (rd:V.result) (q0:B.bytes)
-  (trail:list Keyed.event) (cell:N.cell Ep.local) (offered cap work:nat) (h:N.rng_history) (status:N.status) :
+  (z:O.state e) (d:N.directory) (name:TLS13.Types.hostname) (id:N.sid) (x:W.local) (raw:B.bytes) (rd:V.result) (q0:B.bytes)
+  (trail:list Keyed.event) (cell:N.cell Ep.local) (offered cap work:nat) (h:N.rng_history) (status:N.status) (ev:NJ.event) :
   Lemma (requires (let p = f.profiles name in
-      Keyed.agrees p (Some (Keyed.Reading x raw rd q0 trail)) (Some cell) /\
-      reply rt f name id offered (F.control e z) (Keyed.Reading x raw rd q0 trail) == Some status /\ work > 0))
+      Keyed.agrees p (Some (Keyed.Reading x raw rd q0 trail)) (Some cell) /\ cell.intended == Names.point_of d name /\
+      reply rt f d name id offered (F.control e z) (Keyed.Reading x raw rd q0 trail) == Some (status,ev) /\ work > 0))
     (ensures (let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
-      let d = e.kernel.drive cell.side cell.local h input cap work in
-      D.Return? d /\ (let D.Return q = d in q.outcome == status /\ q.emitted == B.empty /\
-        q.draws == [] /\ q.milestones == []))) =
+      let dd = e.kernel.drive cell.side cell.local h input cap work in
+      D.Return? dd /\ (let D.Return q = dd in q.outcome == status /\ q.emitted == B.empty /\
+        q.draws == [] /\ NJ.event_of (Cut.Ran id cell input cap work q) == ev))) =
   let p = f.profiles name in let s = F.control e z in
   let stg = Keyed.Reading x raw rd q0 trail in
   let Some (alg,ks) = key_of id x s in
@@ -188,6 +238,8 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
   committed e p f.hello z id x cell.local (alg,ks);
   let k = e.kernel in
   Keyed.reader_kernel keys bs f clock tail () name;
+  let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
+  take_length cell.pending av;
   eliminate exists (g:J.reading). g.profile == p /\ Keyed.schedule_of cell.local == Some (g.alg,g.ks) /\
     (match Keyed.sim rt p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r cell.local /\ cell.pending == qq)
   with (
@@ -197,19 +249,22 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
     match RS.step rt p alg ks r qq offered with
     | Some _ -> assert (Keyed.read_exact p k rt g r cell.local qq offered h cap work)
     | None ->
-      let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
-      RL.exact keys bs f clock tail () rt g r cell.local h input cap work;
-      RL.predicted keys bs f clock tail () rt g r cell.local h input cap work status)
+      match RS.finish rt p alg ks r with
+      | Some _ -> accept_drive keys bs f clock tail () rt g p x r id cell h input cap work
+      | None ->
+        RL.exact keys bs f clock tail () rt g r cell.local h input cap work;
+        RL.predicted keys bs f clock tail () rt g r cell.local h input cap work status)
 
+#push-options "--z3rlimit 120"
 let reached (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
   (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
   (rt:RS.tools)
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x})
-  (z:O.state e{tracks e f.profiles clock z /\ Reg.tracks e f.profiles clock z})
+  (z:O.state e{tracks e f.profiles clock z /\ Reg.tracks e f.profiles clock z /\ Names.tracks e.kernel (fst (fst z)).T.world})
   (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\ (fst (fst z)).world.work_left > 0})
-  (pc:F.state{command rt f clock id offered cap e.index (F.control e z) == Some pc}) :
+  (pc:F.state{command rt f clock e.kernel.N.credentials id offered cap e.index (F.control e z) == Some pc}) :
   GTot (u:O.state e{T.step e.limits e.kernel (fst (fst z)) (N.Drive id offered cap) == D.Return (fst (fst u)) /\
     F.control e u == pc /\ snd (fst u) == snd (fst z) /\ snd u == snd z /\ Reg.tracks e f.profiles clock u}) =
   let s = F.control e z in let st = fst (fst z) in let w = st.world in
@@ -217,15 +272,20 @@ let reached (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provision
   let p = f.profiles c.Reg.name in
   let Some (Keyed.Reading x raw rd q0 trail) = Keyed.replay p id c.Reg.start (Some (Keyed.Offering img)) s.base.log in
   let stg = Keyed.Reading x raw rd q0 trail in
-  let Some status = reply rt f c.Reg.name id offered s stg in
+  let d = e.kernel.N.credentials in
+  let Some (status,ev) = reply rt f d c.Reg.name id offered s stg in
   assert (Keyed.agrees p (Some stg) (w.at id));
   let Some cell = w.at id in
   let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
   let work = min e.limits.per_drive w.work_left in
   take_length cell.pending av;
-  read_drive keys bs f clock tail () rt e z c.Reg.name id x raw rd q0 trail cell offered cap work w.rng status;
+  cut_named id s.base.log;
+  Names.driven e.limits e.kernel w id cell;
+  assert (cell.intended == Names.point_of d c.Reg.name);
+  read_drive keys bs f clock tail () rt e z d c.Reg.name id x raw rd q0 trail cell offered cap work w.rng status ev;
   let q : N.quantum Ep.local N.Client av cap = singleton (e.kernel.drive cell.side cell.local w.rng input cap work) in
-  assert (q.outcome == status /\ q.emitted == B.empty /\ q.draws == [] /\ q.milestones == []);
+  assert (q.outcome == status /\ q.emitted == B.empty /\ q.draws == [] /\
+    NJ.event_of (Cut.Ran id cell input cap work q) == ev);
   assert (e.kernel.drive cell.side cell.local w.rng input cap work == D.Return q);
   simulated_of p stg cell rt;
   started p x cell.local;
@@ -233,12 +293,14 @@ let reached (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provision
   assert (T.step e.limits e.kernel st (N.Drive id offered cap) ==
     T.drive_result e.kernel st id cell av cap work (N.Drive id offered cap) q);
   Atlas.KeySchedule.ActiveSessionChain.drive_table w id cell av cap work q;
-  let u = Turn.frame e z id offered cap cell q in
+  let u = Turn.framed e z id offered cap cell q in
   assert (T.step e.limits e.kernel st (N.Drive id offered cap) == D.Return (fst (fst u)));
   let profile (name:TLS13.Types.hostname) : Lemma (P.dispatch (f.profiles name) e.kernel) =
     End.dispatch keys bs f clock tail () name in
   FStar.Classical.forall_intro profile;
   Reg.frame e f.profiles clock z id offered cap u B.empty status; u
+
+#pop-options
 
 private let exact (e:C.setup) (go:CW.drive e) (z u:O.state e)
   (a:N.action{CW.enabled e (F.control e z) a}) :
@@ -251,13 +313,13 @@ let selected (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisio
   (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
   (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x}) (rest:CW.drive e)
-  (z:O.state e{tracks e f.profiles clock z /\ Reg.tracks e f.profiles clock z})
-  (a:N.action{CW.enabled e (F.control e z) a /\ Some? (select rt f clock e.index (F.control e z) a)}) :
+  (z:O.state e{tracks e f.profiles clock z /\ Reg.tracks e f.profiles clock z /\ Names.tracks e.kernel (fst (fst z)).T.world})
+  (a:N.action{CW.enabled e (F.control e z) a /\ Some? (select rt f clock e.kernel.N.credentials e.index (F.control e z) a)}) :
   Tot (d:D.dist (O.branch e){G.coupled e (dispatch rt f clock e rest) z a 0.0R d /\
     D.supported d (fun b -> match b with | Inl u -> Reg.tracks e f.profiles clock u | Inr _ -> True)}) =
   let s = F.control e z in let N.Drive id offered cap = a in
   Q.decide e.limits e.kernel (fst (fst z)).world (Q.replay e.limits s.base.log) a;
-  let Some pc = select rt f clock e.index s a in
+  let Some pc = select rt f clock e.kernel.N.credentials e.index s a in
   let native = T.step e.limits e.kernel (fst (fst z)) a in
   let evidence () : Lemma (exists (u:O.state e). native == D.Return (fst (fst u)) /\
     F.control e u == pc /\ snd (fst u) == snd (fst z) /\ snd u == snd z /\ Reg.tracks e f.profiles clock u) =
@@ -273,20 +335,20 @@ let selected (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisio
 
 let normal (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e)
   (norm:CW.normalized e rest) : CW.normalized e (dispatch rt f clock e rest) =
-  fun s a db -> match select rt f clock e.index s a with
+  fun s a db -> match select rt f clock e.kernel.N.credentials e.index s a with
     | Some next -> assert (E.run (Oracle.Ret next) (C.step e) db == D.Return (E.Normal (next,db)))
     | None -> norm s a db
 
 let served (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e)
   (s:F.state) (a:N.action{CW.enabled e s a}) :
-  Lemma (match select rt f clock e.index s a with
+  Lemma (match select rt f clock e.kernel.N.credentials e.index s a with
     | Some next -> dispatch rt f clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights
     | None -> dispatch rt f clock e rest s a == rest s a) = ()
 
 // A reading client has left the offer and key stages, so neither of their
 // dispatchers claims its turns.
-let quiet (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (j:nat) (s:F.state) (a:N.action) :
-  Lemma (requires Some? (select rt f clock j s a))
+let quiet (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (d:N.directory) (j:nat) (s:F.state) (a:N.action) :
+  Lemma (requires Some? (select rt f clock d j s a))
     (ensures None? (KT.select f.End.profiles clock j s a) /\
       (match a with | N.Drive id _ _ -> (match Reg.registration clock id s.base with | None -> False | Some (c,img) ->
         Turn.replay (f.End.profiles c.Reg.name) id c.Reg.start (Some img) s.base.log == None) | _ -> False)) =
