@@ -16,7 +16,9 @@ module B = TLS13.Bytes
 module SZ = FStar.SizeT
 
 type phase = | WriteInstall | ReadInstall | Extensions | Certificate | Sign | Verify | Finished
-type image = {alg:Cr.aead_alg; chain:Cert.chain; ticks:pos; stage:phase}
+module Tail = Atlas.KeySchedule.ActivePairServerTail
+
+type image = {alg:Cr.aead_alg; chain:Cert.chain; ticks:pos; stage:phase; saved:Tail.ingress; queue:B.bytes}
 
 let begin_flight (xs:list Reg.leaf) (v:I.image) : option image =
   match v.ep.pc,v.ep.conn.cs_model.model_handshake.hs_client_hello with
@@ -24,7 +26,8 @@ let begin_flight (xs:list Reg.leaf) (v:I.image) : option image =
     if n <= 1 || B.length v.leaf = 0 || not (I.gate xs v.ep) ||
       CM.client_hello_kex_group_for ch <> Cr.KexX25519 || None? (S.client_hello_kex ch Cr.KexX25519)
     then None else Some {alg=S.aead_alg_of_cipher_suite (CM.server_selected_suite v.ep.conn);
-      chain=v.leaf;ticks=n-1;stage=WriteInstall}
+      chain=v.leaf;ticks=n-1;stage=WriteInstall;
+      saved={Tail.physical=v.ep.physical;Tail.ahead=v.ep.ahead};queue=v.pending}
   | _,_ -> None
 
 module Buf = Atlas.KeySchedule.ActiveClassicalFlight
@@ -88,6 +91,8 @@ let update (xs:list Reg.leaf) (id:N.sid) (ingress:option I.image) (old:option im
     if status <> N.Running then None else
     (match ingress with | Some v -> begin_flight xs v
      | None -> match old with | Some v -> advance v bytes | None -> None)
+  | N.Feed i bs,N.Ok -> if i <> id then old else
+    (match old with | Some v -> Some {v with queue=B.append v.queue bs} | None -> None)
   | _ -> old
 
 let rec replay (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Reg.leaf)
@@ -248,7 +253,7 @@ let turn (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pro
 
 let idle (id:N.sid) (ev:N.action & N.reply) =
   match ev with
-  | N.Drive i _ _,N.Output _ _ | N.Start _ _,N.Started i | N.Disconnect i,N.Ok -> i <> id
+  | N.Drive i _ _,N.Output _ _ | N.Start _ _,N.Started i | N.Disconnect i,N.Ok | N.Feed i _,N.Ok -> i <> id
   | _ -> true
 
 let rec unchanged (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Reg.leaf)

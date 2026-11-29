@@ -186,9 +186,13 @@ let certificate_keys (ep:Ep.local) (img:R.image{certificate ep img})
         assert (l.shared == other.shared /\ l.messages.ch == other.messages.ch /\ l.messages.sh == other.messages.sh);
         assert (slot.server.value == X.encode (A.sht l)); X.decode_encode (A.sht l)))
 
+module Tail = Atlas.KeySchedule.ActivePairServerTail
+
+let holds (ep:Ep.local) (v:R.image) = ep.physical == v.saved.Tail.physical /\ ep.ahead == v.saved.Tail.ahead
+
 let agrees (n:nat) (img:option R.image) (slot:option (N.cell Ep.local)) =
   match img with | Some v -> (if install_stage n v then match slot with
-    | None -> False | Some c -> c.live /\ c.side == N.Server /\
+    | None -> False | Some c -> c.live /\ c.side == N.Server /\ holds c.local v /\ c.pending == v.queue /\
       (if R.Finished? v.stage then producing n c.local v else if R.Verify? v.stage then verifying c.local v else if R.Sign? v.stage then signing n c.local v else if R.Certificate? v.stage then certificate c.local v else B.length (F.transcript c.local) <= 16762 /\
         (B.length (F.transcript c.local) <= n ==> stage n c.local v))
     else True) | None -> True
@@ -197,7 +201,7 @@ let tracks (pub:N.public_setup) (clock:SZ.t) (rd:Read.reader) (xs:list Reg.leaf)
   forall id. agrees n (snd (R.replay pub clock rd xs id w.public_log)) (w.at id)
 
 private let result (#r:N.role) (#av #cap:nat) (n:nat) (img:R.image) (q:N.quantum Ep.local r av cap) : prop =
-  q.outcome == N.Running ==> (if R.Finished? img.stage then producing n q.local' img else if R.Verify? img.stage then verifying q.local' img else if R.Sign? img.stage then signing n q.local' img else if R.Certificate? img.stage then certificate q.local' img else
+  q.outcome == N.Running ==> q.consumed == 0 /\ holds q.local' img /\ (if R.Finished? img.stage then producing n q.local' img else if R.Verify? img.stage then verifying q.local' img else if R.Sign? img.stage then signing n q.local' img else if R.Certificate? img.stage then certificate q.local' img else
     B.length (F.transcript q.local') <= 16762 /\ (B.length (F.transcript q.local') <= n ==> stage n q.local' img))
 
 private let sampled (d:N.directory) (f:Flight.functions) (x:Atlas.KeySchedule.X25519.functions)
@@ -269,6 +273,9 @@ private let birth (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
       assert (Atlas.KeySchedule.ServerKeyInstallation.application_uninstalled q.local'.conn);
       assert (v.leaf == img.chain /\ img.stage == R.WriteInstall);
       assert (prepared q.local' img);
+      assert (img.saved == {Tail.physical=ep.physical;Tail.ahead=ep.ahead});
+      assert (holds q.local' img);
+      assert (q.consumed == 0);
       assert (B.length (F.transcript q.local') <= 16762);
       assert (B.length (F.transcript q.local') <= n ==> stage n q.local' img);
       assert (result n img q) by
@@ -285,6 +292,11 @@ private let previous (n:nat) (v:R.image) (wire:B.bytes) : Lemma (match R.advance
 private let next (#r:N.role) (#av #cap:nat) (n:nat) (img:option R.image) (q:N.quantum Ep.local r av cap) =
   match img with | Some v -> (match R.advance v q.emitted with | Some after ->
     install_stage n after ==> r == N.Server /\ result n after q | _ -> True) | _ -> True
+
+private let staged (#av #cap:nat) (n:nat) (u:R.image) (q:N.quantum Ep.local N.Server av cap) :
+  Lemma (requires q.outcome == N.Running ==> q.consumed == 0 /\ holds q.local' u /\
+      ((R.Certificate? u.stage /\ certificate q.local' u) \/ (R.Sign? u.stage /\ signing n q.local' u)))
+    (ensures result n u q) = ()
 
 private let sent (f:EE.functions) (ep:Ep.local{EE.selected ep /\ B.length (F.transcript ep) <= 16762})
   (img:R.image{img.stage == R.Extensions /\ prepared ep img /\ ep.pc == Ep.Server (Clock.Tick img.ticks) /\ RK.reads ep.conn img.alg})
@@ -356,8 +368,11 @@ let rec registered (pub:N.public_setup) (clock:SZ.t) (rd:Read.reader) (xs:list R
          (match v.stage with | R.WriteInstall | R.ReadInstall | R.Extensions | R.Certificate | R.Sign | R.Verify | R.Finished -> ()))
     | _,_ -> ()
 
+private let signed_advance (v:R.image{v.R.stage == R.Sign /\ v.R.ticks > 1}) (bytes:B.bytes{bytes == B.empty}) :
+  Lemma (R.advance v bytes == Some ({v with R.stage=R.Verify;ticks=v.R.ticks-1})) = ()
+
 private let signed (#n:nat) (input:Sig.input n) (src:Atlas.KeySchedule.ActiveAuthBranches.source)
-  (ep:Ep.local{src.cfg == ep.conn.cs_model.model_config}) (v:R.image{v.stage == R.Sign /\ signing n ep v /\ verify_table n /\ src.cred.identity == v.chain})
+  (ep:Ep.local{src.cfg == ep.conn.cs_model.model_config}) (v:R.image{v.stage == R.Sign /\ signing n ep v /\ verify_table n /\ src.cred.identity == v.chain /\ holds ep v})
   (av cap:nat) (nonce:option Atlas.KeySchedule.Signing.nonce) :
   Lemma (let q = Sig.sample input src ep v.ticks av cap nonce in next #N.Server #av #cap n (Some v) q) =
   let reply = Atlas.KeySchedule.ActiveSigningCall.observed src.signer (input (F.transcript ep)) nonce in
@@ -379,11 +394,16 @@ private let signed (#n:nat) (input:Sig.input n) (src:Atlas.KeySchedule.ActiveAut
       assert (CV.selected q.local');
       introduce exists (s:Auth.source). s.cred.identity == v.chain /\ s.cfg == q.local'.conn.cs_model.model_config with src and ();
       let u = {v with R.stage=R.Verify;ticks=v.ticks-1} in
-      assert (R.advance v q.emitted == Some u /\ address q.local' u);
+      assert (q.local'.physical == ep.physical /\ q.local'.ahead == ep.ahead);
+      assert (holds q.local' u);
+      assert (q.consumed == 0);
+      signed_advance v q.emitted;
+      assert (R.advance v q.emitted == Some u);
+      assert (address q.local' u);
       assert (result n u q))
 
 private let signed_support (#n:nat) (sign:Sig.input n) (src:Atlas.KeySchedule.ActiveAuthBranches.source)
-  (ep:Ep.local{src.cfg == ep.conn.cs_model.model_config}) (v:R.image{v.stage == R.Sign /\ signing n ep v /\ verify_table n /\ src.cred.identity == v.chain})
+  (ep:Ep.local{src.cfg == ep.conn.cs_model.model_config}) (v:R.image{v.stage == R.Sign /\ signing n ep v /\ verify_table n /\ src.cred.identity == v.chain /\ holds ep v})
   (av cap:nat) (work:pos) (weight:D.weight) :
   Lemma (D.supported #(N.quantum Ep.local N.Server av cap) (Sig.issue sign src ep av cap work weight)
     (next #N.Server #av #cap n (Some v))) =
@@ -397,7 +417,7 @@ private let signed_support (#n:nat) (sign:Sig.input n) (src:Atlas.KeySchedule.Ac
   D.supported_map #(option Atlas.KeySchedule.Signing.nonce) #(N.quantum Ep.local N.Server av cap) draws emit ok
 
 private let verified (n:nat{verify_table n}) (f:CV.functions) (ep:Ep.local)
-  (v:R.image{v.stage == R.Verify /\ verifying ep v}) (av cap:nat) :
+  (v:R.image{v.stage == R.Verify /\ verifying ep v /\ holds ep v}) (av cap:nat) :
   Lemma (let q = CV.issue f ep av cap in next #N.Server #av #cap n (Some v) q) =
   let q = CV.issue f ep av cap in
   if q.outcome = N.Running then (
@@ -414,6 +434,8 @@ private let verified (n:nat{verify_table n}) (f:CV.functions) (ep:Ep.local)
       CV.native f src ep av cap; P.after_verify n f src ep av cap;
       assert (valid q.local' /\ P.selected n q.local'));
     let u = {v with R.stage=R.Finished;ticks=v.ticks-1} in
+    assert (holds q.local' u);
+    assert (q.consumed == 0);
     assert (R.advance v q.emitted == Some u /\ producing n q.local' u))
 
 private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
@@ -450,6 +472,8 @@ private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
         assert (u.ticks == v.ticks-1 /\ u.stage == (if R.WriteInstall? v.stage then R.ReadInstall else R.Extensions));
         assert (writer q.local' v.alg);
         assert (prepared q.local' u);
+        assert (holds q.local' u);
+        assert (q.consumed == 0);
         assert (stage n q.local' u));
     assert (next n img q))
   else if n >= 16762 && R.Extensions? v.stage then (
@@ -457,13 +481,23 @@ private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
     let q = EE.issue f.protected.extensions ep av cap in
     assert (law == D.Return #(N.quantum Ep.local N.Server av cap) q);
     sent f.protected.extensions ep v av cap;
-    match R.advance v q.emitted with | None | Some _ -> ())
+    assert (q.local'.ahead == ep.ahead /\ q.local'.physical == ep.physical /\ q.consumed == 0);
+    (match R.advance v q.emitted with | None -> () | Some u ->
+      assert (u.R.saved == v.R.saved);
+      if q.outcome = N.Running then assert (holds q.local' u);
+      staged n u q);
+    assert (next n img q))
   else if n >= 16762 && R.Certificate? v.stage then (
     W.routed keys bs f clock tail () ep (W.Certificate v.chain) hist input cap work;
     let q = Cert.issue f.protected.certificate ep av cap in
     assert (law == D.Return #(N.quantum Ep.local N.Server av cap) q);
     certified n f.protected.certificate ep v av cap;
-    match R.advance v q.emitted with | None | Some _ -> ())
+    assert (q.local'.ahead == ep.ahead /\ q.local'.physical == ep.physical /\ q.consumed == 0);
+    (match R.advance v q.emitted with | None -> () | Some u ->
+      assert (u.R.saved == v.R.saved);
+      if q.outcome = N.Running then assert (holds q.local' u);
+      staged n u q);
+    assert (next n img q))
   else if verify_table n && R.Sign? v.stage then (
     Reg.registered (Alias.directory bs) v.chain;
     I.bound bs v.chain;
@@ -485,6 +519,21 @@ private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
     let each (q:N.quantum Ep.local c.side av cap) : Lemma (next n img q) = previous n v q.emitted in
     FStar.Classical.forall_intro each; D.supported_all law (next n img))
 
+private let appended (n:nat) (img:option R.image) (c:N.cell Ep.local) (bytes:B.bytes) :
+  Lemma (requires agrees n img (Some c))
+    (ensures agrees n (match img with | Some v -> Some {v with R.queue=B.append v.R.queue bytes} | None -> None)
+      (Some {c with N.pending=B.append c.N.pending bytes})) =
+  match img with | None -> () | Some v ->
+    let v' = {v with R.queue=B.append v.R.queue bytes} in
+    assert (install_stage n v' == install_stage n v);
+    assert (holds c.N.local v' <==> holds c.N.local v);
+    if install_stage n v then (
+      if R.Finished? v.R.stage then assert (producing n c.N.local v' <==> producing n c.N.local v)
+      else if R.Verify? v.R.stage then assert (verifying c.N.local v' <==> verifying c.N.local v)
+      else if R.Sign? v.R.stage then assert (signing n c.N.local v' <==> signing n c.N.local v)
+      else if R.Certificate? v.R.stage then assert (certificate c.N.local v' <==> certificate c.N.local v)
+      else assert (stage n c.N.local v' <==> stage n c.N.local v))
+
 let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
@@ -499,7 +548,14 @@ let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   | N.Start r name -> (match r,N.lookup name k.credentials with
     | N.Client,None | N.Client,Some _ | N.Server,None | N.Server,Some _ -> ())
   | N.CorruptSigningKey name -> (match N.lookup name k.credentials with | None | Some _ -> ())
-  | N.Feed id _ | N.Disconnect id -> (match w.at id with | None | Some _ -> ())
+  | N.Disconnect id -> (match w.at id with | None | Some _ -> ())
+  | N.Feed id bytes -> (match w.at id with | None -> () | Some c ->
+    if c.live && B.length bytes <= w.input_left then (
+      let u = N.put {w with N.input_left=w.input_left - B.length bytes} id {c with N.pending=B.append c.pending bytes} in
+      let slot (j:N.sid) : Lemma (agrees n (R.update xs j (fst (old j)) (snd (old j)) a N.Ok) (u.N.at j)) =
+        assert (agrees n (snd (old j)) (w.at j));
+        if j = id then appended n (snd (old j)) c bytes in
+      FStar.Classical.forall_intro slot) else ())
   | N.Drive i offered cap -> match w.at i with | None -> () | Some c ->
     if c.live && cap <= w.output_left && w.work_left > 0 then (
       let av = min offered (B.length c.pending) in let input = B.take av c.pending in let work = min b.per_drive w.work_left in
@@ -532,6 +588,8 @@ let round (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
           assert (agrees n (snd (old id)) (w.at id));
           if id = i && ok q && q.outcome = N.Running then (
             let Some after = u.at id in assert (after.live /\ after.local == q.local' /\ after.side == c.side);
+            if q.consumed = 0 then FStar.Seq.lemma_eq_intro (B.drop q.consumed c.pending) c.pending;
+            assert (after.pending == B.drop q.consumed c.pending);
             assert (fst (old id) == pre /\ snd (old id) == img);
             match pre,img with | None,Some p -> (match R.advance p q.emitted with | None | Some _ -> ())
             | Some v,_ -> (match R.begin_flight xs v with | None -> () | Some p ->
