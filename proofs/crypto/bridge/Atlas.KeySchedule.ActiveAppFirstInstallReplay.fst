@@ -59,6 +59,8 @@ let material (ep:Ep.local) (alg:Cr.aead_alg) (seq:nat) (hello:B.bytes) =
 
 let writer (ep:Ep.local) (alg:Cr.aead_alg) = material ep alg 0 (F.transcript ep)
 
+module RK = Atlas.KeySchedule.ActiveServerReadKeys
+
 let credential (ep:Ep.local) (chain:B.bytes) =
   let m = ep.conn.cs_model in
   match m.model_config.config_server,m.model_handshake.hs_server_selection with
@@ -75,7 +77,7 @@ let certificate (ep:Ep.local) (v:R.image) =
   (exists (l:A.local) (sel:CS.server_handshake_selection).
     Ag.anchored ep.conn l sel /\ ep.conn.cs_model.model_handshake.hs_keys.ks_handshake_secret == Some (A.hs l) /\
     F.transcript ep == B.append (A.hellos l.messages) (TLS13.Wire.Spec.serialize_handshake EE.message) /\
-    material ep v.alg 1 (A.hellos l.messages))
+    material ep v.alg 1 (A.hellos l.messages)) /\ RK.reads ep.conn v.alg
 
 let prepared (ep:Ep.local) (v:R.image) =
   let m = ep.conn.cs_model in let h = m.model_handshake in
@@ -108,12 +110,13 @@ let signing (n:nat) (ep:Ep.local) (v:R.image) =
   (exists (l:A.local) (sel:CS.server_handshake_selection). Ag.anchored ep.conn l sel /\
     ep.conn.cs_model.model_handshake.hs_keys.ks_handshake_secret == Some (A.hs l) /\
     F.transcript ep == B.append (B.append (A.hellos l.messages) (TLS13.Wire.Spec.serialize_handshake EE.message)) (certificate_body v.chain) /\
-    material ep v.alg 2 (A.hellos l.messages))
+    material ep v.alg 2 (A.hellos l.messages)) /\ RK.reads ep.conn v.alg
 
 let verify_table (n:nat) = n >= 16762 && n >= TLS13.Impl.ConnectionState.Bounds.max_transcript_len
 let address (ep:Ep.local) (v:R.image) =
   valid ep /\ provisioned ep v.chain /\ credential ep v.chain /\
-  ep.pc == Ep.Server (Clock.Tick v.ticks) /\ ep.conn.cs_model.model_record.record_write.alg == v.alg
+  ep.pc == Ep.Server (Clock.Tick v.ticks) /\ ep.conn.cs_model.model_record.record_write.alg == v.alg /\
+  RK.reads ep.conn v.alg
 
 let verifying (ep:Ep.local) (v:R.image) =
   address ep v /\ CV.selected ep /\ B.length (F.transcript ep) <= signing_limit /\
@@ -146,7 +149,8 @@ let signing_keys (n:nat) (ep:Ep.local) (v:R.image{signing n ep v})
 let stage (n:nat) (ep:Ep.local) (v:R.image) =
   if R.Certificate? v.stage then certificate ep v else
     prepared ep v /\ ep.pc == Ep.Server (Clock.Tick v.ticks) /\
-    (if R.Extensions? v.stage then EE.selected ep else R.installing n ep v)
+    (if R.Extensions? v.stage then EE.selected ep /\ RK.reads ep.conn v.alg else
+      R.installing n ep v /\ Atlas.KeySchedule.ServerKeyInstallation.application_uninstalled ep.conn)
 
 module W = Atlas.KeySchedule.ActiveAppProtectedWrite
 module Traffic = Atlas.KeySchedule.ActiveTrafficFinished
@@ -262,6 +266,7 @@ private let birth (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
         with l sel and ());
       assert (origin q.local');
       assert (Atlas.KeySchedule.ServerKeyInstallation.pending q.local'.conn);
+      assert (Atlas.KeySchedule.ServerKeyInstallation.application_uninstalled q.local'.conn);
       assert (v.leaf == img.chain /\ img.stage == R.WriteInstall);
       assert (prepared q.local' img);
       assert (B.length (F.transcript q.local') <= 16762);
@@ -282,7 +287,7 @@ private let next (#r:N.role) (#av #cap:nat) (n:nat) (img:option R.image) (q:N.qu
     install_stage n after ==> r == N.Server /\ result n after q | _ -> True) | _ -> True
 
 private let sent (f:EE.functions) (ep:Ep.local{EE.selected ep /\ B.length (F.transcript ep) <= 16762})
-  (img:R.image{img.stage == R.Extensions /\ prepared ep img /\ ep.pc == Ep.Server (Clock.Tick img.ticks)})
+  (img:R.image{img.stage == R.Extensions /\ prepared ep img /\ ep.pc == Ep.Server (Clock.Tick img.ticks) /\ RK.reads ep.conn img.alg})
   (av cap:nat) :
   Lemma (let q = EE.issue f ep av cap in q.outcome == N.Running ==>
     (match R.advance img q.emitted with | None -> False | Some v -> certificate q.local' v)) =
@@ -290,7 +295,7 @@ private let sent (f:EE.functions) (ep:Ep.local{EE.selected ep /\ B.length (F.tra
   if q.outcome = N.Running then (
     let w = ep.conn.cs_model.model_record.record_write in let Some k = w.key in let Some iv = w.static_iv in
     let after = EE.sent f ep.conn (f.packet w.alg k iv) in
-    assert (q.local'.conn == after);
+    assert (q.local'.conn == after); RK.kept ep.conn after img.alg;
     Cert.boundary img.ticks after;
     assert (img.ticks > 1 /\ q.local'.pc == Ep.Server (Clock.Tick (img.ticks-1)));
     eliminate exists (src:Auth.source). src.cred.identity == img.chain /\ src.cfg == ep.conn.cs_model.model_config
@@ -315,7 +320,7 @@ private let certified (n:nat) (f:Cert.functions) (ep:Ep.local)
   if q.outcome = N.Running then (
     let w = ep.conn.cs_model.model_record.record_write in let Some k = w.key in let Some iv = w.static_iv in
     let cert,body,wire = f w.alg k iv v.chain in let after = Cert.sent ep.conn v.chain cert body wire in
-    assert (q.local'.conn == after); Cert.boundary v.ticks after;
+    assert (q.local'.conn == after); RK.kept ep.conn after v.alg; Cert.boundary v.ticks after;
     assert (q.local'.pc == Ep.Server (Clock.Tick (v.ticks-1)) /\ v.ticks > 1);
     let ready (src:Auth.source{src.cred.identity == v.chain /\ src.cfg == q.local'.conn.cs_model.model_config}) :
       Lemma (BS.ready q.local' (v.ticks-1) src v.chain) =
@@ -360,6 +365,7 @@ private let signed (#n:nat) (input:Sig.input n) (src:Atlas.KeySchedule.ActiveAut
   assert (Atlas.KeySchedule.ActiveBufferedSigner.resume ep (Sig.replay input ep.conn v.ticks av cap) reply == Some q);
   let Some update = Atlas.KeySchedule.ActiveServerSignStep.resume (F.transcript ep) reply in
   assert (q.local'.conn == Sig.commit input ep.conn update);
+  (match update.cv with | None -> () | Some _ -> RK.kept ep.conn q.local'.conn v.alg);
   if q.outcome = N.Running then (
     match update.cv with | None -> assert False | Some _ ->
       Cert.boundary v.ticks q.local'.conn;
@@ -398,7 +404,7 @@ private let verified (n:nat{verify_table n}) (f:CV.functions) (ep:Ep.local)
     let h = ep.conn.cs_model.model_handshake in let Some cv = h.hs_certificate_verify in
     let w = ep.conn.cs_model.model_record.record_write in let Some k = w.key in let Some iv = w.static_iv in
     let body,wire = f w.alg k iv cv.TLS13.Wire.Generated.CertificateVerify.signature in
-    assert (q.local'.conn == CV.sent ep.conn cv body wire);
+    assert (q.local'.conn == CV.sent ep.conn cv body wire); RK.kept ep.conn q.local'.conn v.alg;
     Cert.boundary v.ticks q.local'.conn;
     assert (v.ticks > 1 /\ q.local'.pc == Ep.Server (Clock.Tick (v.ticks-1)));
     TLS13.Impl.Server.Send.lemma_serialize_handshake_certificate_verify_len cv;
@@ -432,8 +438,12 @@ private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
       let mat = f.protected.installs CS.TrafficHandshake dir v.alg base h.hs_transcript in
       let ev = {CS.install_role=CS.ServerEndpoint;install_payload={CS.install_epoch=CS.TrafficHandshake;install_direction=dir;install_material=mat}} in
       Install.native f.protected.installs ep av cap;
-      if R.ReadInstall? v.stage then EE.after_reader f.protected.installs ep v.ticks av cap;
+      if R.ReadInstall? v.stage then (EE.after_reader f.protected.installs ep v.ticks av cap;
+        Atlas.KeySchedule.ActiveServerInstallStep.generates ep.conn B.empty B.empty;
+        assert (q.local'.conn == (Atlas.KeySchedule.ActiveServerInstallStep.local_step ep.conn).after);
+        RK.installed ep.conn);
       assert (q.local'.conn == CM.installed_traffic_keys_for_role_state ep.conn ev);
+      assert (Atlas.KeySchedule.ServerKeyInstallation.application_uninstalled q.local'.conn);
       assert (Ag.hello_fields q.local'.conn == Ag.hello_fields ep.conn);
       frame ep q.local';
       match R.advance v q.emitted with | None -> () | Some u ->
