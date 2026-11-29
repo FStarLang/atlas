@@ -135,6 +135,7 @@ _cache/Atlas.KeySchedule.ActiveAppFlightCache.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppCachedWalk.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppCachedStartup.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppClientReplay.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientNames.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppFlightWrite.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppProtectedWrite.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppWriterReplay.fst.checked \

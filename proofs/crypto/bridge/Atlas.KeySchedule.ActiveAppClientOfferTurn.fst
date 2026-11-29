@@ -26,32 +26,36 @@ module D = SSProve.Distribution
 let reply (#n:nat) (op:W.operation n) =
   match op with | W.Output r -> r | W.Input _ status -> N.Output B.empty status
 
-let observed (j:nat) (s:F.state) (id offered cap:nat) (r:N.reply) : F.state =
+let observed_event (j:nat) (s:F.state) (id offered cap:nat) (r:N.reply) (ev:J.event) : F.state =
   let pc = s.base in let act = N.Drive id offered cap in
-  {s with base={pc with log=(act,r)::pc.log;monitor=J.advance_ticket j pc.monitor J.Idle;
+  {s with base={pc with log=(act,r)::pc.log;monitor=J.advance_ticket j pc.monitor ev;
     arrivals=FP.forget act pc.arrivals}}
+
+let observed (j:nat) (s:F.state) (id offered cap:nat) (r:N.reply) : F.state =
+  observed_event j s id offered cap r J.Idle
 
 private let journal (id:N.sid) (c:N.cell Ep.local{c.side == N.Client}) (input:B.bytes) (cap work:nat)
   (q:N.quantum Ep.local c.side (B.length input) cap) (past:list (Cut.tick Ep.local)) :
   Lemma (FP.journal_at (Cut.Ran id c input cap work q::past) == (id,None)::FP.journal_at past) =
   assert (FP.entry (Cut.Ran id c input cap work q) == None)
 
-let frame (e:C.setup) (z:OW.state e) (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\
+let framed (e:C.setup) (z:OW.state e) (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\
   (fst (fst z)).world.work_left > 0})
   (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Client /\
     Some? c.local.conn.cs_model.model_handshake.hs_start})
-  (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap{q.draws == [] /\ q.milestones == []}) :
+  (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap{q.draws == []}) :
   GTot (u:OW.state e{let st,db = fst z in let act = N.Drive id offered cap in
     fst (fst u) == T.driven e.kernel st id c (min offered (B.length c.pending)) cap
       (min e.limits.per_drive st.world.work_left) act q /\
     snd (fst u) == db /\ snd u == snd z /\
-    F.control e u == observed e.index (F.control e z) id offered cap (N.Output q.emitted q.outcome)}) =
+    F.control e u == observed_event e.index (F.control e z) id offered cap (N.Output q.emitted q.outcome)
+      (J.event_of (Cut.Ran id c (B.take (min offered (B.length c.pending)) c.pending) cap (min e.limits.per_drive (fst (fst z)).world.work_left) q))}) =
   let (st,db),xs = z in let w = st.world in let act = N.Drive id offered cap in
   let av = min offered (B.length c.pending) in let input = B.take av c.pending in let work = min e.limits.per_drive w.work_left in
   let next = T.driven e.kernel st id c av cap work act q in let head = Cut.Ran id c input cap work q in
   let past = Proj.trace Ep.project st.past in let t = Proj.tick Ep.project head in
   Q.drive_counters e.index e.limits e.kernel st (Q.replay e.limits w.public_log) id c offered cap q;
-  assert (L.offer_at head == None /\ Origin.issued t == None /\ J.event_of head == J.Idle);
+  assert (L.offer_at head == None /\ Origin.issued t == None);
   journal id c input cap work q st.past;
   FStar.List.Tot.Properties.append_l_nil w.rng;
   TLS.StateExtension.reflexive db; L.grow st next head db db; H.offer_step e.dh past t db db;
@@ -69,6 +73,18 @@ let frame (e:C.setup) (z:OW.state e) (id offered cap:nat{cap <= (fst (fst z)).wo
         F.advance e.pr past t v k bit db db;
         introduce exists key b. F.tracked (t::past) v key b db with k bit and ())) in
   FStar.Classical.forall_intro_2 sound; (next,db),xs
+
+let frame (e:C.setup) (z:OW.state e) (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\
+  (fst (fst z)).world.work_left > 0})
+  (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Client /\
+    Some? c.local.conn.cs_model.model_handshake.hs_start})
+  (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap{q.draws == [] /\ q.milestones == []}) :
+  GTot (u:OW.state e{let st,db = fst z in let act = N.Drive id offered cap in
+    fst (fst u) == T.driven e.kernel st id c (min offered (B.length c.pending)) cap
+      (min e.limits.per_drive st.world.work_left) act q /\
+    snd (fst u) == db /\ snd u == snd z /\
+    F.control e u == observed e.index (F.control e z) id offered cap (N.Output q.emitted q.outcome)}) =
+  framed e z id offered cap c q
 
 let turn (e:C.setup) (p:U.profile{U.dispatch p e.kernel}) (z:OW.state e)
   (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\ (fst (fst z)).world.work_left > 0})
