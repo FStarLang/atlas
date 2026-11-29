@@ -97,14 +97,23 @@ let input (q:B.bytes) (offered:nat) = B.take (min offered (B.length q)) q
 let accepting (post:V.result) =
   match post.projection with Some v -> v.meta.control = W.accepted | None -> true
 
+// The Finished tag a waiting network read would verify, if any. Reads that
+// verify the server Finished are excluded from `step` (see `wait_finish`).
+let waits (p:G.parser) (r:V.reader) (left:nat) (wire:B.bytes) (o:Rd.opener) (test:Mac.word -> bool)
+  : option Mac.word =
+  let pre = r.pre in let m = pre.meta in let len = B.length pre.transcript in
+  if left = 0 || m.control <> W.waiting then None else
+  let how = Rd.choose o (CI.structurally_ready m pre.seq len) m pre.seq pre.buf (Atlas.KeySchedule.Encoding.from_bytes wire) in
+  let _,_,tag = Ready.eval (W.decide p m pre.seq len pre.buf how) test in tag
+
 let step (t:tools) (p:U.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) (q:B.bytes) (offered:nat)
   : option (N.status & V.result & B.bytes) =
   match rd.projection with None -> None | Some view ->
   match V.prepare rd.pc view rd.physical' rd.ahead' with None -> None | Some r ->
   match r.operation with
   | V.NetworkRead ->
-    if r.pre.meta.control = W.waiting then None else
     let fr = F.receive (input q offered) r.physical r.ahead In.capacity r.ticks p.width in
+    if Some? (waits p.parser r fr.left fr.buffered (opener t alg ks r.pre.seq) (test t alg ks r.pre.transcript)) then None else
     let post = Succ.observed r fr.physical fr.buffered fr.left (opener t alg ks r.pre.seq) p.parser
       (test t alg ks r.pre.transcript) in
     Some (K.public_status post.pc,(post <: V.result),B.drop fr.used q)
@@ -174,6 +183,34 @@ private let unwaiting (x:E.local{E.reads x /\ x.conn.cs_model.model_config.confi
     SZ.v resp.consumed_len <= B.length r.buffered /\ a.consumed == r.used /\ left == B.drop (SZ.v resp.consumed_len) r.buffered
   with Input.read_phase cs q.local'.conn In.capacity f resp r.buffered net net app app
 
+// A waiting read that records an acceptance verifies a Finished tag.
+private let quiet_wait (x:E.local{E.reads x /\ x.conn.cs_model.model_config.config_role == CS.ClientEndpoint /\
+    x.conn.cs_model.model_record.record_read.epoch == TLS13.Record.Spec.Handshake /\
+    x.conn.cs_model.model_control == W.waiting})
+  (ticks:pos{x.pc == E.Client (K.Read ticks)}) (history:TLS13.Crypto.RandomTrace.trace)
+  (offered:B.bytes) (cap:nat) (width:nat -> nat) (server_fuel:SZ.t{SZ.v server_fuel > 0}) (net app:B.bytes)
+  (f:Rd.opener{Rd.opens In.capacity x.conn.cs_model.model_record.record_read f})
+  (p:G.parser{G.parses 16640 p}) (hash:Hash.hash{Hash.realizes hash}) (mac:Mac.mac{Mac.realizes mac}) :
+  Lemma (requires (E.read x history offered cap width server_fuel net app).milestones <> [])
+    (ensures (let cs = x.conn in let r = F.receive offered x.physical x.ahead In.capacity ticks width in
+      let t = cs.cs_model.model_handshake.hs_transcript in
+      let _,_,tag = Ready.eval (W.open_input p (CI.structural cs) cs.cs_model.model_record.record_read.seq (B.length t)
+        (G.project cs.cs_model) f (Atlas.KeySchedule.Encoding.from_bytes r.buffered)) (D.test hash mac cs) in
+      r.left > 0 /\ Some? tag)) =
+  let cs = x.conn in
+  let q = E.read x history offered cap width server_fuel net app in
+  let r = F.receive offered x.physical x.ahead In.capacity ticks width in
+  CR.receipt cs history offered x.ahead width (SZ.uint_to_t ticks) net app cap;
+  CJ.first_journal cs (Proj.quantum E.project q);
+  let _,left,a = CR.client_quantum cs history offered x.ahead width (SZ.uint_to_t ticks) net app cap in
+  assert (a == Proj.quantum E.project q);
+  assert (r.left > 0);
+  eliminate exists (resp:CT.client_buffer_response). DR.network cs a.local' resp r.buffered net net app app /\
+    SZ.v resp.consumed_len <= B.length r.buffered /\ a.consumed == r.used /\ left == B.drop (SZ.v resp.consumed_len) r.buffered
+  with (
+    Input.read cs q.local'.conn hash mac p In.capacity f resp r.buffered net net app app;
+    W.network hash mac p cs q.local'.conn In.capacity f resp r.buffered net net app app)
+
 private let drain_view (g:J.reading) (rd:V.result) (ep:E.local{held g rd ep})
   (r:V.reader{ep.pc == E.Client (K.Drain r.ticks) /\ r.pre == View.view ep.conn /\
     r.physical == ep.physical /\ r.ahead == ep.ahead})
@@ -223,7 +260,9 @@ let exact (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
   | V.NetworkRead ->
     Exact.network ep r [] bs' cap p.width p.other B.empty B.empty o p.parser t.hash t.mac;
     Cont.network_at g rd ep r [] bs' cap p.width p.other B.empty B.empty o p.parser t.hash t.mac;
-    if Cons? x.milestones then unwaiting ep r.ticks [] bs' cap p.width p.other B.empty B.empty o
+    if Cons? x.milestones then (
+      unwaiting ep r.ticks [] bs' cap p.width p.other B.empty B.empty o;
+      quiet_wait ep r.ticks [] bs' cap p.width p.other B.empty B.empty o p.parser t.hash t.mac)
   | V.LocalDrain ->
     drain_view g rd ep r [] (B.length bs') cap p.parser t.hash t.mac;
     Cont.drain_at g rd ep r [] (B.length bs') cap p.parser t.hash t.mac
