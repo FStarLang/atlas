@@ -63,7 +63,8 @@ private let same (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters pu
     (ensures (client f k).drive N.Client ep h bytes cap work == (client f j).drive N.Client ep h bytes cap work) =
   let eq (x y:N.kernel E.local) = x.drive N.Client ep h bytes cap work == y.drive N.Client ep h bytes cap work in
   let tools = EP.drain_tools f in
-  let direct x = Direct.kernel tools f.open_record (EP.widths f) f.read_budget x in
+  assert (eq (EP.inner f k) (EP.inner f j));
+  let direct x = Direct.kernel tools f.open_record (EP.widths f) f.read_budget (EP.inner f x) in
   assert (eq (direct k) (direct j));
   assert (eq (EP.protected_io f k) (EP.protected_io f j));
   let fin x = Fin.kernel f.protected.installs f.protected.finished f.point (EP.protected_io f x) in

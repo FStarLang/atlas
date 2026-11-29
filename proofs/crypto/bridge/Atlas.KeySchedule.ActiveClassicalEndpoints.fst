@@ -21,6 +21,7 @@ module Finished = Atlas.KeySchedule.Finished
 module CVInput = Atlas.KeySchedule.ClientAuthenticationInput
 module Direct = Atlas.KeySchedule.ActiveProtectedRecordStep
 module Open = Atlas.KeySchedule.ActiveProtectedOpening
+module CFin = Atlas.KeySchedule.ActiveClientFinishedLaw
 module Check = Atlas.KeySchedule.ActiveClientCheckProjection
 module Guard = Atlas.KeySchedule.ActiveInitializedProjection
 module Flight = Atlas.KeySchedule.ActiveEndpointClassicalFlight
@@ -53,7 +54,8 @@ noeq type parameters (pub:N.public_setup) (time:SZ.t) (n:nat) = {
   read_budget:option SZ.t;
   x:Atlas.KeySchedule.X25519.functions;
   p256:Atlas.KeySchedule.ClientHelloSampling.p256_public_function;
-  policy:Atlas.KeySchedule.RandomTrace.failure_policy
+  policy:Atlas.KeySchedule.RandomTrace.failure_policy;
+  client_finished:CFin.functions n
 }
 
 let drain_tools (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n) : Drain.tools n f.leaf_bound =
@@ -62,8 +64,11 @@ let drain_tools (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub ti
 let widths (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n) (ep:E.local) =
   (f.profiles ep.conn.cs_model.model_config.config_server_name).width
 
+let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n) (tail:N.kernel E.local) =
+  CFin.kernel f.client_finished tail
+
 let protected_io (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n) (tail:N.kernel E.local) =
-  Drain.kernel (drain_tools f) (Direct.kernel (drain_tools f) f.open_record (widths f) f.read_budget tail)
+  Drain.kernel (drain_tools f) (Direct.kernel (drain_tools f) f.open_record (widths f) f.read_budget (inner f tail))
 
 let drain_preserves (#n #leaf:nat) (f:Drain.tools n leaf)
   (tail:N.kernel E.local{Guard.implements Check.domain tail E.project Check.spec}) :
@@ -91,12 +96,13 @@ let after_offer (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub ti
 let protected_preserves (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n{Some? f.read_budget})
   (tail:N.kernel E.local{Guard.implements Check.domain tail E.project Check.spec}) :
   Lemma (Guard.implements Check.domain (Install.kernel f.protected.installs (checks f tail)) E.project Check.spec) =
-  let g = drain_tools f in let io = Direct.kernel g f.open_record (widths f) f.read_budget tail in
+  CFin.preserves f.client_finished tail;
+  let g = drain_tools f in let io = Direct.kernel g f.open_record (widths f) f.read_budget (inner f tail) in
   introduce forall (r:N.role) (ep:E.local) (h:N.rng_history) (bs:B.bytes) (cap w:nat). Check.domain r ep ==>
     D.supported (io.drive r ep h bs cap w) (fun q -> Check.domain r q.local' /\
       Check.spec r (E.project ep) h bs cap w (Atlas.KeySchedule.ActiveTraceProjection.quantum E.project q))
   with (if Check.domain r ep then (
-    Guard.at Check.domain E.project Check.spec tail r ep h bs cap w;
+    Guard.at Check.domain E.project Check.spec (inner f tail) r ep h bs cap w;
     match r with | N.Server -> () | N.Client ->
     if w > 0 && Direct.waiting f.read_budget ep then (
       Direct.probe #f.read_budget ep [] 0 (B.length bs) cap;
@@ -362,7 +368,7 @@ let first_read (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.pro
     assert (not (Startup.select ep)); client s bs f fuel tail () ep rng input cap work;
     io_drive f tail ep rng input cap work;
     assert (not (Drain.enabled n f.leaf_bound ep));
-    let io = Direct.kernel g f.open_record (widths f) f.read_budget tail in
+    let io = Direct.kernel g f.open_record (widths f) f.read_budget (inner f tail) in
     assert (k.drive N.Client ep rng input cap work == io.drive N.Client ep rng input cap work);
     assert (q == E.read ep hist input cap (widths f ep) 1sz net app);
     receipt k b st i c o cap q
