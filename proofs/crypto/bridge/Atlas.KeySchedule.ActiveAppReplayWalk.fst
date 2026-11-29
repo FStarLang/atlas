@@ -172,7 +172,7 @@ private let limited (#pub:N.public_setup) (#time:SZ.t) (#n:nat{n == Atlas.KeySch
 // reads) are served by the verified client dispatchers, ahead of the
 // writer-side controller.
 let chosen (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t) (j:nat) (pc:F.state) (a:N.action) =
-  if SZ.v clock > 0 then (match RT.select rt f.profiles clock j pc a with | Some next -> Some next | None ->
+  if SZ.v clock > 0 then (match RT.select rt f clock j pc a with | Some next -> Some next | None ->
     match KT.select f.profiles clock j pc a with
     | Some next -> Some next | None -> CD.select f clock j pc a) else None
 
@@ -180,7 +180,7 @@ let controller (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (rt:RS.tools) (expand:Write.expansions)
   (limit:nat) (e:C.setup) (rest:CW.drive e) : CW.drive e =
   let go = Fin.controller keys bs f clock expand limit e rest in
-  if SZ.v clock > 0 then RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e go)) else go
+  if SZ.v clock > 0 then RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e go)) else go
 
 let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
@@ -192,7 +192,7 @@ let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pro
   (residual:B.costs e (replay keys bs f clock tail profile e)) : B.costs e (replay keys bs f clock tail profile e) =
   fun z a -> let pc = F.control e z in
     if Some? (chosen rt f clock e.index pc a) then
-      (if SZ.v clock > 0 && None? (RT.select rt f.profiles clock e.index pc a) &&
+      (if SZ.v clock > 0 && None? (RT.select rt f clock e.index pc a) &&
         None? (KT.select f.profiles clock e.index pc a) then CD.risk f clock e z a else 0.0R) else
     R.charge f.x f.policy pc (snd (fst z)) (route keys bs f clock e.index pc a)
       (if handled keys bs f clock pc a then 0.0R else residual z a)
@@ -299,7 +299,7 @@ private let fallthrough (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
   (limit:nat) (e:C.setup) (rest:CW.drive e) (pc:F.state) (a:N.action{CW.enabled e pc a /\ chosen rt f clock e.index pc a == None}) :
   Lemma (controller keys bs f clock rt expand limit e rest pc a == Fin.controller keys bs f clock expand limit e rest pc a) =
   if SZ.v clock > 0 then (
-    assert (RT.select rt f.profiles clock e.index pc a == None /\
+    assert (RT.select rt f clock e.index pc a == None /\
       KT.select f.profiles clock e.index pc a == None /\ CD.select f clock e.index pc a == None);
     assert (controller keys bs f clock rt expand limit e rest pc a == Fin.controller keys bs f clock expand limit e rest pc a) by
       (FStar.Tactics.norm [delta_only [`%controller;`%RT.dispatch;`%KT.dispatch;`%CD.dispatch];iota;zeta];
@@ -309,9 +309,9 @@ private let selecting (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (rt:RS.tools) (expand:Write.expansions)
   (limit:nat) (e:C.setup) (rest:CW.drive e) (pc:F.state) (a:N.action{CW.enabled e pc a}) :
   Lemma (controller keys bs f clock rt expand limit e rest pc a ==
-    RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))) pc a) =
+    RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))) pc a) =
   assert (controller keys bs f clock rt expand limit e rest pc a ==
-    RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))) pc a) by
+    RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest))) pc a) by
     (FStar.Tactics.norm [delta_only [`%controller];iota;zeta]; FStar.Tactics.smt ())
 
 let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
@@ -340,8 +340,8 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
       selecting keys bs f clock rt expand limit e rest pc a;
       let cd = CD.dispatch f clock e go in
       let kt = KT.dispatch f.profiles clock e cd in
-      RT.served rt f.profiles clock e kt pc a;
-      if Some? (RT.select rt f.profiles clock e.index pc a) then
+      RT.served rt f clock e kt pc a;
+      if Some? (RT.select rt f clock e.index pc a) then
         RT.selected keys bs (limited f) clock tail () rt e kt z a
       else (
         KT.served f.profiles clock e cd pc a;
@@ -367,7 +367,7 @@ let blind_cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   Lemma (requires Atlas.KeySchedule.X25519CurveGuard.scalar_blind /\
       Some? (chosen rt f clock e.index (F.control e z) a))
     (ensures cost keys bs f clock tail profile rt e residual z a == 0.0R) =
-  if SZ.v clock > 0 && None? (RT.select rt f.profiles clock e.index (F.control e z) a) &&
+  if SZ.v clock > 0 && None? (RT.select rt f clock e.index (F.control e z) a) &&
     None? (KT.select f.profiles clock e.index (F.control e z) a) then (
     Tracks.registration e f.profiles clock z;
     CD.no_risk f () clock e z a)
@@ -388,9 +388,9 @@ let normalized (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   let inner = Atlas.KeySchedule.ActiveAppBackedController.controller keys bs f clock expand limit () e rest norm in
   fun s a db -> if SZ.v clock > 0 then (
       selecting keys bs f clock rt expand limit e rest s a;
-      RT.served rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e go)) s a;
+      RT.served rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e go)) s a;
       KT.served f.profiles clock e (CD.dispatch f clock e go) s a; CD.served f clock e go s a;
-      match RT.select rt f.profiles clock e.index s a,KT.select f.profiles clock e.index s a,CD.select f clock e.index s a with
+      match RT.select rt f clock e.index s a,KT.select f.profiles clock e.index s a,CD.select f clock e.index s a with
       | Some next,_,_ | None,Some next,_ | None,None,Some next ->
         assert (E.run (SSProve.Oracle.Ret next) (C.step e) db == D.Return (E.Normal (next,db)))
       | None,None,None -> inner s a db)
@@ -403,22 +403,22 @@ private let unfolded (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (k
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (rt:RS.tools) (expand:Write.expansions)
   (limit:nat) (e:C.setup) (rest:CW.drive e) :
   Lemma (controller keys bs f clock rt expand limit e rest == (if SZ.v clock > 0
-    then RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
+    then RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
     else Fin.controller keys bs f clock expand limit e rest)) =
   assert (controller keys bs f clock rt expand limit e rest == (if SZ.v clock > 0
-    then RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
+    then RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
     else Fin.controller keys bs f clock expand limit e rest)) by
     (FStar.Tactics.norm [delta_only [`%controller];zeta]; FStar.Tactics.trefl ())
 
-private let unread_reads (rt:RS.tools) (profiles:TLS13.Types.hostname -> Atlas.KeySchedule.ActivePairOfferCoupling.profile)
+private let unread_reads (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n)
   (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (go:CW.drive e) (u:CU.unread_drive e go) :
-  CU.unread_drive e (RT.dispatch rt profiles clock e go) =
-  fun s a -> match RT.select rt profiles clock e.index s a with Some _ -> () | None -> u s a
+  CU.unread_drive e (RT.dispatch rt f clock e go) =
+  fun s a -> match RT.select rt f clock e.index s a with Some _ -> () | None -> u s a
 
-private let bounded_reads (rt:RS.tools) (profiles:TLS13.Types.hostname -> Atlas.KeySchedule.ActivePairOfferCoupling.profile)
+private let bounded_reads (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n)
   (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (go:CW.drive e) (calls:nat) (u:Budget.bounded e go calls) :
-  Budget.bounded e (RT.dispatch rt profiles clock e go) calls =
-  fun s a -> match RT.select rt profiles clock e.index s a with Some _ -> () | None -> u s a
+  Budget.bounded e (RT.dispatch rt f clock e go) calls =
+  fun s a -> match RT.select rt f clock e.index s a with Some _ -> () | None -> u s a
 
 // The replay drive never reads a sealed application key.
 let reads (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
@@ -427,9 +427,9 @@ let reads (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   Lemma (Atlas.KeySchedule.ActiveAppCoreTest.unread (CW.tick e (controller keys bs f clock rt expand limit e rest) s a)) =
   unfolded keys bs f clock rt expand limit e rest;
   let u : CU.unread_drive e (if SZ.v clock > 0
-    then RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
+    then RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
     else Fin.controller keys bs f clock expand limit e rest) =
-    fun s a -> if SZ.v clock > 0 then unread_reads rt f.profiles clock e _ (CU.dispatched keys bs f clock expand limit e rest tail) s a
+    fun s a -> if SZ.v clock > 0 then unread_reads rt f clock e _ (CU.dispatched keys bs f clock expand limit e rest tail) s a
       else CU.controller keys bs f clock expand limit e rest tail s a in
   CU.tick e (controller keys bs f clock rt expand limit e rest) u s a
 
@@ -440,9 +440,9 @@ let budget (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
   Lemma (SSProve.QueryBound.bounded (CW.tick e (controller keys bs f clock rt expand limit e rest) s a) calls) =
   unfolded keys bs f clock rt expand limit e rest;
   let u : Budget.bounded e (if SZ.v clock > 0
-    then RT.dispatch rt f.profiles clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
+    then RT.dispatch rt f clock e (KT.dispatch f.profiles clock e (CD.dispatch f clock e (Fin.controller keys bs f clock expand limit e rest)))
     else Fin.controller keys bs f clock expand limit e rest) calls =
-    fun s a -> if SZ.v clock > 0 then bounded_reads rt f.profiles clock e _ calls (Budget.dispatched keys bs f clock expand limit e rest calls tail) s a
+    fun s a -> if SZ.v clock > 0 then bounded_reads rt f clock e _ calls (Budget.dispatched keys bs f clock expand limit e rest calls tail) s a
       else Budget.controller keys bs f clock expand limit e rest calls tail s a in
   Budget.tick e (controller keys bs f clock rt expand limit e rest) calls u s a
 

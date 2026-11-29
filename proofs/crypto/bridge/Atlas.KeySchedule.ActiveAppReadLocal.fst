@@ -224,3 +224,96 @@ let exact (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
     if x.N.outcome = N.Running then (
       assert (LD.matches x rd');
       cv_post_at g rd r.V.ticks ep [] B.empty n cap rd')
+
+// Predicted public outcomes of the covered local checks, computed from the
+// endpoint parameters' executable verifiers.
+
+module Enc = Atlas.KeySchedule.Encoding
+module Prefix = Atlas.KeySchedule.ActivePrefix
+module SigV = Atlas.KeySchedule.ClientSignature
+
+let cv_check (#pub:N.public_setup) (#time:SZ.t) (#m:nat) (f:EP.parameters pub time m)
+  (leaf:B.bytes) (pre:View.projection) : option bool =
+  match pre.View.evidence.View.signature with
+  | None -> None
+  | Some cv ->
+    let sg = Sem.certificateVerify_signature_bytes cv in
+    let n = 8 + B.length sg in
+    let tr = pre.View.transcript in
+    if B.length sg <= Prefix.signature_limit && n <= B.length tr && B.length tr <= Limit.limit then
+      Some (Sem.certificateVerify_scheme cv = T.Ecdsa_secp256r1_sha256 &&
+        f.EP.signature.Sig.verify (Enc.from_bytes leaf)
+          (f.EP.cv_input (Enc.from_bytes (B.take (B.length tr - n) tr))) (Enc.from_bytes sg))
+    else None
+
+let status (#pub:N.public_setup) (#time:SZ.t) (#m:nat) (f:EP.parameters pub time m)
+  (name:T.hostname) (t:RS.tools) (rd:V.result) : option N.status =
+  match post t (f.EP.profiles name) rd with None -> None | Some _ ->
+  match rd.V.projection with None -> None | Some view ->
+  match V.prepare rd.V.pc view rd.V.physical' rd.V.ahead' with None -> None | Some r ->
+  match r.V.operation with
+  | V.ValidateChain ->
+    if B.length name <= f.EP.names
+    then Some (if L.check_chain (f.EP.chains name) r.V.pre then N.Running else N.Failure) else None
+  | V.VerifyCV ->
+    (match leaf_of r.V.pre with
+     | None -> None
+     | Some leaf -> match cv_check f leaf r.V.pre with
+       | None -> None | Some ok -> Some (if ok then N.Running else N.Failure))
+  | _ -> None
+
+private let cv_passes (#pub:N.public_setup) (#time:SZ.t) (f:EP.parameters pub time Limit.limit)
+  (ep:E.local) (ok:bool) :
+  Lemma (requires Reach.connection_state_consistent ep.E.conn /\
+      ep.E.conn.CS.cs_model.CS.model_control == CS.ControlHandshaking CS.HsCertificateVerifyReceived /\
+      Some? ep.E.conn.CS.cs_model.CS.model_handshake.CS.hs_validated_peer /\
+      (let leaf = (Some?.v ep.E.conn.CS.cs_model.CS.model_handshake.CS.hs_validated_peer).X.leaf_public_key in
+       B.length leaf <= f.EP.leaf_bound /\ C.credential_signature_scheme leaf == T.Ecdsa_secp256r1_sha256 /\
+       cv_check f leaf (View.view ep.E.conn) == Some ok))
+    (ensures ok <==> CVStep.passes ep.E.conn) =
+  let hs = ep.E.conn.CS.cs_model.CS.model_handshake in
+  Origin.reachable ep.E.conn;
+  let Some peer = hs.CS.hs_validated_peer in let leaf = peer.X.leaf_public_key in
+  let Some cv = hs.CS.hs_certificate_verify in
+  eliminate exists (p:X.peer_identity) (tt:B.bytes) (cv':TLS13.Wire.Generated.CertificateVerify.certificateVerify).
+    hs.CS.hs_validated_peer == Some p /\ Origin.validated ep.E.conn.CS.cs_model.CS.model_config p /\
+    hs.CS.hs_certificate_verify == Some cv' /\ hs.CS.hs_transcript == Origin.cv_transcript tt cv' /\
+    hs.CS.hs_buffers.CS.hb_certificate_verify_input == Some (Prefix.input_spec tt <: B.bytes)
+  with (
+    let wire = TLS13.Wire.Spec.serialize_handshake (TLS13.Messages.CertificateVerify cv) in
+    TLS13.Impl.Server.Send.lemma_serialize_handshake_certificate_verify_len cv;
+    FStar.Seq.Properties.append_slices tt wire;
+    let sg = Sem.certificateVerify_signature_bytes cv in
+    let tr = hs.CS.hs_transcript in
+    assert (B.take (B.length tr - (8 + B.length sg)) tr == tt);
+    Enc.bytes_inverse tt;
+    let input : B.bytes = Prefix.input_spec tt in
+    assert (f.EP.cv_input (Enc.from_bytes tt) == Enc.from_bytes input);
+    SigV.correspondence f.EP.leaf_bound 130 Prefix.signature_limit f.EP.signature.Sig.verify leaf input sg)
+
+// The prediction is the native outcome.
+let predicted (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
+  (s:Prov.provisioning count) (bs:list (Alias.binding s))
+  (f:EP.parameters pub time Limit.limit{Cert.wire_bound <= f.EP.leaf_bound /\ host_bound <= f.EP.names})
+  (fuel:SZ.t) (tail:N.kernel E.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (t:RS.tools) (g:J.reading) (rd:V.result) (ep:E.local{RS.held g rd ep /\
+    g.J.profile == f.EP.profiles ep.E.conn.CS.cs_model.CS.model_config.CS.config_server_name})
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) (st:N.status) :
+  Lemma (requires status f ep.E.conn.CS.cs_model.CS.model_config.CS.config_server_name t rd == Some st)
+    (ensures exists (x:N.quantum E.local N.Client (B.length input) cap).
+      (EP.kernel s bs f fuel tail ()).N.drive N.Client ep h input cap work == D.Return x /\ x.N.outcome == st) =
+  J.prepared_at g rd ep;
+  J.enabled_at g rd ep 0 0;
+  let name = ep.E.conn.CS.cs_model.CS.model_config.CS.config_server_name in
+  let Some r = V.prepare rd.V.pc (View.view ep.E.conn) rd.V.physical' rd.V.ahead' in
+  let n = B.length input in
+  match r.V.operation with
+  | V.ValidateChain ->
+    validate_at s bs f fuel tail () ep h input cap work;
+    L.chain_exact ep [] B.empty f.EP.room n cap (f.EP.chains name)
+  | V.VerifyCV ->
+    leaf_key ep;
+    verify_at s bs f fuel tail () ep h input cap work;
+    let Some leaf = leaf_of r.V.pre in
+    let Some ok = cv_check f leaf r.V.pre in
+    cv_passes f ep ok
