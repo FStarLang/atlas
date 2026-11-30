@@ -49,11 +49,13 @@ let aligned (cfg:CS.connection_config) (network:nat) (v:W.local) (x:E.local) =
          x.conn.cs_model.model_handshake.hs_server_hello == None /\
          (O.ReadBeforeOffer? phase ==> network < 1766) /\
          (not (V.sent phase) /\ 1766 <= network ==> x.conn == CM.started_handshake_state (CS.initial cfg) s) /\
-         (V.sent phase ==> Corr.transcript_checkpoint_bytes Id.TH_CH x.conn.cs_model.model_handshake == Some (V.transcript phase))
+         (V.sent phase ==> Corr.transcript_checkpoint_bytes Id.TH_CH x.conn.cs_model.model_handshake == Some (V.transcript phase) /\
+           x.conn.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start s) /\ CM.valid_start s)
         | W.Received sh raw ticks _ ->
           x.pc == E.Client (K.Tick ticks) /\ SZ.fits ticks /\
           x.conn.cs_model.model_handshake.hs_server_hello == Some sh /\
           Corr.transcript_checkpoint_bytes Id.TH_SH x.conn.cs_model.model_handshake == Some raw /\
+          x.conn.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start s) /\ CM.valid_start s /\
           (W.prior cfg v).projection == Some (P.view x.conn)
         | _ -> False)))
 

@@ -68,6 +68,7 @@ let matches (before after:CS.connection_state) (out:result) : prop =
     after.cs_model.model_control == CS.ControlHandshaking CS.HsServerHelloReceived /\
     after.cs_model.model_handshake.hs_server_hello == Some sh /\ after.cs_model.model_handshake.hs_transcript == raw /\
     after.cs_model.model_handshake.hs_start == before.cs_model.model_handshake.hs_start /\
+    after.cs_model.model_handshake.hs_client_hello == before.cs_model.model_handshake.hs_client_hello /\
     after.cs_model.model_handshake.hs_keys == before.cs_model.model_handshake.hs_keys /\
     after.cs_model.model_record == before.cs_model.model_record /\
     (Corr.transcript_checkpoint_bytes Id.TH_CH before.cs_model.model_handshake == Some before.cs_model.model_handshake.hs_transcript ==>

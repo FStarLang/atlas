@@ -66,6 +66,7 @@ private let ticket (i:nat) (u:T.state E.local) (client:N.sid) (c:N.cell E.local{
   assert (Pos.start client i ts == Some s);
   assert (Pos.ticket i ts == Some s.start_client_key_share_public)
 
+#push-options "--z3rlimit 40"
 let exact (client:N.sid) (i j:nat{i < j}) (b:N.limits) (p:U.profile) (k:R.kernel p) (a:N.strategy) (h:H.hash)
   (z:Z.cut client p{viable client i j p k z})
   (f:X.functions{X.realizes f}) (pub:Hello.p256_public_function{Hello.realizes_p256 pub}) (policy:RNG.failure_policy) :
@@ -125,3 +126,4 @@ let exact (client:N.sid) (i j:nat{i < j}) (b:N.limits) (p:U.profile) (k:R.kernel
   D.supported_conj law (fun q -> valid (state q)) implies;
   D.supported_mono law (fun q -> valid (state q) /\ implies q) ok;
   equal law before after
+#pop-options
