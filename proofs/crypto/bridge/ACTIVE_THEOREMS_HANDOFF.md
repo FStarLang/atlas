@@ -1,8 +1,23 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `aeaeed11` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` at `04bbb460` | full `verify-classical` green.**
 
 Current status, newest first:
+- **Miss risk: the DH-mismatch half is discharged (04bbb460).**
+  `ActiveAppSeedCells.held` (opaque; established and preserved by
+  `ReplayWalk.replay` across every session's turns) says each live client's
+  offered public share is the public key of a scalar issued by the seed
+  table, and that Core's resident exponent is that scalar.
+  `ActiveAppMissCovered.covered` proves `MT.covered == reply_covered`,
+  and `ReplayWalk.miss_cost` gives
+  `MT.risk == (if reply_covered then 0 else 1)`. So Core's DH value always
+  equals the native X25519 shared secret on reachable states. The
+  share-collision charges (`TurnRisk.charge`, `guarded_risk`) stay explicit.
+  Remaining: **simulator totality.** Show that `reply_covered` (the
+  simulated keyed reply exists) holds on reachable Reading stages, i.e. a
+  `Some? Keyed.sim \/ Some? Keyed.after` invariant. This needs an explicit
+  honest-PKI config premise: validated chains have P-256 leaves, and the
+  server name is at most `host_bound`.
 - **Handshake turns now have exact couplings (cost 0).** Since `dda3f424`:
   - `ActiveAppClientReadTurn` (813c2141, key-parametric `reply_keys`)
     serves registered clients' protected reads, local checks, the server
