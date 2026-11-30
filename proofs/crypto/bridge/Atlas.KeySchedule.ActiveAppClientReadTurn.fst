@@ -123,14 +123,17 @@ let client_key_of (rt:RS.tools) (flight:Atlas.KeySchedule.ActiveClassicalFlight.
 // started for (looked up by name in the public directory d).
 // Past the server Finished the reply is the post-accept phase machine's, with
 // the client Finished record computed from the cached client secret.
-let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (d:N.directory)
-  (name:TLS13.Types.hostname) (id offered cap:nat) (s:F.state) (st:Keyed.stage) : option (B.bytes & N.status & NJ.event) =
+// `reply_keys` takes the two traffic secrets as functions of the cursor, so
+// a dispatcher that obtains them from Core (a cache miss) reuses it.
+let reply_keys (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (d:N.directory)
+  (name:TLS13.Types.hostname) (id offered cap:nat) (ko:W.local -> option (Cr.aead_alg & Cr.secret))
+  (kco:W.local -> option Cr.secret) (st:Keyed.stage) : option (B.bytes & N.status & NJ.event) =
   let p = f.End.profiles name in
   match st with
   | Keyed.Reading x _ rd q0 trail ->
-    (match key_of rt f.End.hello id x s with | None -> None | Some (alg,ks) ->
+    (match ko x with | None -> None | Some (alg,ks) ->
      match Keyed.after rt p alg ks rd q0 trail with
-     | Some (ps,_) -> (match client_key_of rt f.End.hello id x s with | None -> None | Some kc ->
+     | Some (ps,_) -> (match kco x with | None -> None | Some kc ->
        match PA.step f.End.client_finished alg kc ps cap with
        | Some (out,status,_) -> Some (out,status,NJ.Idle) | None -> None)
      | None ->
@@ -147,6 +150,15 @@ let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.param
          | None -> None)
        | None -> match RL.status f name rt r with | Some status -> Some (B.empty,status,NJ.Idle) | None -> None)
   | _ -> None
+
+let cache_keys (rt:RS.tools) (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (id:N.sid) (s:F.state)
+  (x:W.local) : option (Cr.aead_alg & Cr.secret) = key_of rt flight id x s
+let cache_client_keys (rt:RS.tools) (flight:Atlas.KeySchedule.ActiveClassicalFlight.functions) (id:N.sid) (s:F.state)
+  (x:W.local) : option Cr.secret = client_key_of rt flight id x s
+
+let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (d:N.directory)
+  (name:TLS13.Types.hostname) (id offered cap:nat) (s:F.state) (st:Keyed.stage) : option (B.bytes & N.status & NJ.event) =
+  reply_keys rt f d name id offered cap (cache_keys rt f.End.hello id s) (cache_client_keys rt f.End.hello id s) st
 
 let command (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0})
   (d:N.directory) (id offered cap j:nat) (s:F.state) =
@@ -362,6 +374,65 @@ private let wait_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Pro
   Accept.agree f.point p x ep through
 #pop-options
 
+// The native drive is the simulated one, for any key functions that give
+// the client's committed server key and its client handshake secret.
+let read_drive_keys (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget})
+  (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
+  (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x})
+  (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.dh == f.x})
+  (d:N.directory) (name:TLS13.Types.hostname) (id:N.sid) (x:W.local) (raw:B.bytes) (rd:V.result) (q0:B.bytes)
+  (trail:list Keyed.event) (cell:N.cell Ep.local) (offered cap work:nat) (h:N.rng_history) (out:B.bytes) (status:N.status) (ev:NJ.event)
+  (ko:W.local -> option (Cr.aead_alg & Cr.secret)) (kco:W.local -> option Cr.secret) :
+  Lemma (requires (let p = f.profiles name in
+      Keyed.agrees p (Some (Keyed.Reading x raw rd q0 trail)) (Some cell) /\ cell.intended == Names.point_of d name /\
+      (match ko x with | Some k -> Keyed.schedule_of cell.local == Some k | None -> True) /\
+      (match kco x with | Some kc -> (forall (alg:Cr.aead_alg) (kc':Cr.secret).
+        cell.local.conn.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret alg kc') ==> kc == kc')
+       | None -> True) /\
+      reply_keys rt f d name id offered cap ko kco (Keyed.Reading x raw rd q0 trail) == Some (out,status,ev) /\ work > 0))
+    (ensures (let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
+      let dd = e.kernel.drive cell.side cell.local h input cap work in
+      D.Return? dd /\ (let D.Return q = dd in q.outcome == status /\ q.emitted == out /\
+        q.draws == [] /\ NJ.event_of (Cut.Ran id cell input cap work q) == ev))) =
+  let p = f.profiles name in
+  let stg = Keyed.Reading x raw rd q0 trail in
+  let Some (alg,ks) = ko x in
+  simulated_of p stg cell rt;
+  assert (Keyed.anchored p x cell.local /\ Keyed.reading p.cfg raw cell.local /\ CP.domain N.Client cell.local);
+  let k = e.kernel in
+  Keyed.reader_kernel keys bs f clock tail () name;
+  let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
+  take_length cell.pending av;
+  eliminate exists (g:J.reading). g.profile == p /\ Keyed.schedule_of cell.local == Some (g.alg,g.ks) /\
+    (match Keyed.sim rt p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r cell.local /\ cell.pending == qq) /\
+    Keyed.followed g (Keyed.after rt p g.alg g.ks rd q0 trail) cell
+  with (
+    assert (g.alg == alg /\ g.ks == ks);
+    match Keyed.after rt p alg ks rd q0 trail with
+    | Some (ps,_) ->
+      let Some kc = kco x in
+      assert (PA.held Bound.limit g.alg g.kc ps cell.local);
+      (if ps.PA.phase = PA.Closing then assert (PA.held Bound.limit alg kc ps cell.local)
+       else assert (kc == g.kc));
+      assert (cell.local.conn.cs_model.model_config.config_role == CS.ClientEndpoint);
+      PA.exact keys bs f clock tail () alg kc ps cell.local h input cap work
+    | None ->
+    let Some (r,qq) = Keyed.sim rt p alg ks rd q0 trail in
+    assert (RS.held g r cell.local /\ cell.pending == qq);
+    assert (cell.local.conn.cs_model.model_config.config_server_name == name);
+    match RS.step rt p alg ks r qq offered with
+    | Some _ -> assert (Keyed.read_exact p k rt g r cell.local qq offered h cap work)
+    | None ->
+      match RS.finish rt p alg ks r with
+      | Some _ -> accept_drive keys bs f clock tail () rt g p x r id cell h input cap work
+      | None ->
+      match RW.finish rt p alg ks r qq offered with
+      | Some _ -> wait_drive keys bs f clock tail () rt g p x r id cell qq offered h cap work
+      | None ->
+        RL.exact keys bs f clock tail () rt g r cell.local h input cap work;
+        RL.predicted keys bs f clock tail () rt g r cell.local h input cap work status)
+
 // The native drive is the simulated one: a deterministic quantum with the
 // simulated status and journal event and no output or draws.
 let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
@@ -380,42 +451,26 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
         q.draws == [] /\ NJ.event_of (Cut.Ran id cell input cap work q) == ev))) =
   let p = f.profiles name in let s = F.control e z in
   let stg = Keyed.Reading x raw rd q0 trail in
+  assert (reply rt f d name id offered cap s stg ==
+    reply_keys rt f d name id offered cap (cache_keys rt f.hello id s) (cache_client_keys rt f.hello id s) stg);
   let Some (alg,ks) = key_of rt f.hello id x s in
   simulated_of p stg cell rt;
-  assert (Keyed.anchored p x cell.local /\ Keyed.reading p.cfg raw cell.local /\ CP.domain N.Client cell.local);
   committed rt e p f.hello z id x cell.local (alg,ks);
-  let k = e.kernel in
-  Keyed.reader_kernel keys bs f clock tail () name;
-  let av = min offered (B.length cell.pending) in let input = B.take av cell.pending in
-  take_length cell.pending av;
-  eliminate exists (g:J.reading). g.profile == p /\ Keyed.schedule_of cell.local == Some (g.alg,g.ks) /\
-    (match Keyed.sim rt p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r cell.local /\ cell.pending == qq) /\
-    Keyed.followed g (Keyed.after rt p g.alg g.ks rd q0 trail) cell
-  with (
-    assert (g.alg == alg /\ g.ks == ks);
-    match Keyed.after rt p alg ks rd q0 trail with
-    | Some (ps,_) ->
-      let Some kc = client_key_of rt f.hello id x s in
-      assert (PA.held Bound.limit g.alg g.kc ps cell.local);
-      (if ps.PA.phase = PA.Closing then assert (PA.held Bound.limit alg kc ps cell.local)
-       else committed_client rt e p f.hello z id x cell.local kc g.alg g.kc);
-      assert (cell.local.conn.cs_model.model_config.config_role == CS.ClientEndpoint);
-      PA.exact keys bs f clock tail () alg kc ps cell.local h input cap work
-    | None ->
-    let Some (r,qq) = Keyed.sim rt p alg ks rd q0 trail in
-    assert (RS.held g r cell.local /\ cell.pending == qq);
-    assert (cell.local.conn.cs_model.model_config.config_server_name == name);
-    match RS.step rt p alg ks r qq offered with
-    | Some _ -> assert (Keyed.read_exact p k rt g r cell.local qq offered h cap work)
-    | None ->
-      match RS.finish rt p alg ks r with
-      | Some _ -> accept_drive keys bs f clock tail () rt g p x r id cell h input cap work
-      | None ->
-      match RW.finish rt p alg ks r qq offered with
-      | Some _ -> wait_drive keys bs f clock tail () rt g p x r id cell qq offered h cap work
-      | None ->
-        RL.exact keys bs f clock tail () rt g r cell.local h input cap work;
-        RL.predicted keys bs f clock tail () rt g r cell.local h input cap work status)
+  let client () : Lemma (match cache_client_keys rt f.hello id s x with
+      | Some kc -> (forall (alg:Cr.aead_alg) (kc':Cr.secret).
+        cell.local.conn.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret alg kc') ==> kc == kc')
+      | None -> True) =
+    match client_key_of rt f.hello id x s with
+    | None -> ()
+    | Some kc ->
+      let one (alg:Cr.aead_alg) (kc':Cr.secret) : Lemma
+        (cell.local.conn.cs_model.model_handshake.hs_keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret alg kc') ==> kc == kc') =
+        FStar.Classical.move_requires (committed_client rt e p f.hello z id x cell.local kc alg) kc' in
+      FStar.Classical.forall_intro_2 one in
+  client ();
+  assert (cache_keys rt f.hello id s x == Some (alg,ks));
+  read_drive_keys keys bs f clock tail () rt e d name id x raw rd q0 trail cell offered cap work h out status ev
+    (cache_keys rt f.hello id s) (cache_client_keys rt f.hello id s)
 
 #push-options "--z3rlimit 120"
 let reached (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
