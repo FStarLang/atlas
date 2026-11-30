@@ -132,3 +132,62 @@ let local (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (
     e.C.pr (Top.lim b sec) a sec.Top.preprocess sec.Top.entry sec.Top.sodh sec.Top.xtr sec.Top.xpd sec.Top.hash sec.Top.endpoint_hash sec.Top.early sec.Top.outputs
     (collision_term b.N.actions sec.Top.calls)
 #pop-options
+
+module SR = Atlas.KeySchedule.ActiveAppShareRounds
+module SC = Atlas.KeySchedule.ActiveAppShareCount
+module EP = Atlas.KeySchedule.ActiveClassicalEndpoints
+module Server = Atlas.KeySchedule.ActiveClassicalServerProjection
+module Startup = Atlas.KeySchedule.ActiveEndpointStartup
+module Init = Atlas.KeySchedule.ActiveEndpointInitialization
+module Alias = Atlas.KeySchedule.ActiveAliases
+
+// The excluded mass of the tested index: an authentication failure, or a
+// client share that collides with an earlier one (`ActiveAppShareCount`).
+let excluded (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t{SZ.v fuel > 0}) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (x:S.checked p time fuel TB.limit ()) (b:N.limits) (a:N.strategy) (j:nat) :
+  Lemma (D.probability (T.experiment b (S.endpoint x ()) a)
+      (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) j) <=.
+    N.auth_probability b (S.endpoint x ()) a +. SC.ceiling b.N.actions 0) =
+  let f = x.S.tools in let v = x.S.spec in let bs = x.S.aliases in
+  let k = EP.kernel x.S.keys bs f fuel x.S.tail () in
+  Startup.initial x.S.pub (Alias.directory bs) fuel time (EP.rest x.S.keys bs f x.S.tail) f.EP.policy f.EP.x f.EP.p256 ();
+  Init.provision fuel time x.S.pub k v;
+  Server.initialized fuel time x.S.pub k v; Server.projection x.S.keys bs f fuel v x.S.tail ();
+  SR.guarded x.S.keys bs f fuel x.S.tail () v b a j;
+  SC.initial f.EP.x b v (Server.domain v) k a
+
+private let same_probability (#a:Type0) (d1 d2:D.dist a) (ev1 ev2:a -> Tot bool) :
+  Lemma (requires d1 == d2 /\ ev1 == ev2) (ensures D.probability d1 ev1 == D.probability d2 ev2) = ()
+
+#push-options "--z3rlimit 50"
+private let at_setup (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go)
+  (cost:BW.costs e dom) (run:BW.turns e dom go cost) (adv:N.adversary)
+  (b:N.limits) (k:N.kernel E.local) (st:N.strategy) (j:nat) (bnd:real) :
+  Lemma (requires e.C.kernel == k /\ e.C.limits == b /\ e.C.strategy == st /\ e.C.index == j /\
+      D.probability (T.experiment b k st) (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) j) <=. bnd)
+    (ensures remainder e dom go norm cost run adv <=. bnd) =
+  BW.remainder_bound e dom go norm cost run adv;
+  assert (remainder e dom go norm cost run adv == D.expect (W.walk (BW.model e dom go norm cost run) e.C.limits.N.actions (BW.initial e dom))
+    (Test.remainder (Policy.policy E.project) adv e.C.index CW.view)) by (FStar.Tactics.V2.norm [delta_only [`%remainder]]; FStar.Tactics.V2.trefl ());
+  same_probability (T.experiment e.C.limits e.C.kernel e.C.strategy) (T.experiment b k st)
+    (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) e.C.index)
+    (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) j)
+#pop-options
+
+#push-options "--z3rlimit 100"
+let remainder_ceiling (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t{SZ.v fuel > 0}) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (x:S.checked p time fuel TB.limit ()) (s:HB.settings{Top.ready () x s}) (sec:Top.secrecy) (b:N.limits) (a:N.adversary) (j:nat) :
+  Lemma (local_remainder () x s sec b a j <=. N.auth_probability b (S.endpoint x ()) a.N.act +. SC.ceiling b.N.actions 0) =
+  let e = Top.setup () x sec b a j in let sh = Top.shape s in let f = x.S.tools in
+  Top.profiled () x s;
+  let dom = RW.replay x.S.keys x.S.aliases f fuel x.S.tail sh () e in let rest = TD.fallback x.S.keys x.S.aliases f fuel sh e in
+  let residual = TD.residual x.S.keys x.S.aliases f fuel x.S.tail sh () e in
+  let expand = sec.Top.rt.RS.expand in
+  excluded () x b a.N.act j;
+  at_setup e dom (RW.controller x.S.keys x.S.aliases f fuel sec.Top.rt expand TB.limit e rest)
+    (RW.normalized x.S.keys x.S.aliases f fuel sec.Top.rt expand TB.limit e rest (TD.fallback_normal x.S.keys x.S.aliases f fuel sh e))
+    (RW.cost x.S.keys x.S.aliases f fuel x.S.tail sh () sec.Top.rt e residual)
+    (RW.turns x.S.keys x.S.aliases f fuel x.S.tail sh () sec.Top.rt e expand TB.limit rest (TD.fallback_normal x.S.keys x.S.aliases f fuel sh e) residual
+      (TD.other x.S.keys x.S.aliases f fuel x.S.tail sh () sec.Top.rt e expand TB.limit)) a
+    b (S.endpoint x ()) a.N.act j (N.auth_probability b (S.endpoint x ()) a.N.act +. SC.ceiling b.N.actions 0)
+#pop-options

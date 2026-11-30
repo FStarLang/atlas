@@ -57,6 +57,25 @@ let charge_bound (#s #v #z:Type0) (m:W.model s v z) (track:J.tracking s) (a:N.ad
   D.expect_ext d (charge track a j view) (fun w -> D.indicator W.hit w +. rest w);
   D.expect_add d (D.indicator W.hit) rest; W.cost m fuel u; W.bounded_hit m risk local fuel u
 
+let remainder_bound (#s #v #z:Type0) (m:W.model s v z) (track:J.tracking s) (a:N.adversary)
+  (j:nat) (view:v -> J.view) (laws:(u:z -> act:N.action -> f:(T.state s -> Tot real) ->
+    g:(E.result (v & DB.state) -> Tot real) -> Lemma (W.local_law m u act f g))) (fuel:nat) (u:z) :
+  Lemma (D.expect (W.walk m fuel u) (remainder track a j view) <=.
+    D.probability (T.run m.b m.k m.a fuel (m.native u)) (J.excluded track j)) =
+  [@@FStar.Attributes.inline_let_vc] let d = W.walk m fuel u in
+  [@@FStar.Attributes.inline_let_vc] let rest = remainder track a j view in
+  [@@FStar.Attributes.inline_let_vc] let ind (w:W.marked s v) = D.indicator (J.excluded track j) (W.left w) in
+  let ok (b:W.boundary s v) : prop = E.Normal? (snd b) in
+  W.supported m ok (fun _ -> ()) fuel u;
+  let point (w:W.marked s v) : Lemma ((not (W.hit w) ==> ok (snd w)) ==> rest w <=. ind w) =
+    if W.hit w then () else (match W.right w with
+      | E.Win -> () | E.Normal (pc,db) ->
+        assert (J.residual track a j (boundary view w) == 0.0R)) in
+  FStar.Classical.forall_intro point;
+  D.supported_mono d (fun w -> not (W.hit w) ==> ok (snd w)) (fun w -> rest w <=. ind w);
+  D.expect_mono d rest ind;
+  W.marginals m laws fuel u (D.indicator (J.excluded track j)) (fun _ -> 0.0R)
+
 private let score (#v:Type0) (a:N.adversary) (view:v -> J.view) (step:E.handler C.request C.response DB.state)
   (g:Test.real_end -> Tot real) (out:E.result (v & DB.state)) :
   Lemma (Bind.scored (J.finish a) step g (present view out) == Bind.scored (fun pc -> J.finish a (view pc)) step g out) =

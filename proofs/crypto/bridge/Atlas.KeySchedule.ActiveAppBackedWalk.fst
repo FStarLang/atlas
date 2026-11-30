@@ -304,3 +304,17 @@ let closed (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go
   let red = reduction e dom go norm cost run calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
   assert (SSProve.Oracle.bind red.before red.after == Test.program (model e dom go norm cost run) adv CW.view e.limits.actions (initial e dom));
   application e dom go norm cost run reads red
+
+// The prefix-test remainder is at most the native probability that the
+// tested index is excluded by the share-origin policy.
+let remainder_bound (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:costs e dom) (run:turns e dom go cost)
+  (adv:N.adversary) :
+  Lemma (D.expect (W.walk (model e dom go norm cost run) e.limits.actions (initial e dom))
+      (Test.remainder (Policy.policy Ep.project) adv e.index CW.view) <=.
+    D.probability (T.experiment e.limits e.kernel e.strategy)
+      (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy Ep.project) e.index)) =
+  [@@FStar.Attributes.inline_let_vc] let m = model e dom go norm cost run in
+  let law (u:state e dom) (a:N.action) (l:T.state Ep.local -> Tot real) (r:E.result (F.state & DB.state) -> Tot real) :
+    Lemma (W.local_law m u a l r) = local e dom go norm cost run u a l r in
+  Test.remainder_bound m (Policy.policy Ep.project) adv e.index CW.view law e.limits.actions (initial e dom);
+  assert (T.run m.b m.k m.a e.limits.actions (m.native (initial e dom)) == T.experiment e.limits e.kernel e.strategy)
