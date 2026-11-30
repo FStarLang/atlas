@@ -46,6 +46,7 @@ module D = SSProve.Distribution
 module TCore = TLS.Core
 module TOut = TLS.OutputFunctionality
 module FOn = Atlas.KeySchedule.ActiveFinishedOnline
+module Residue = Atlas.KeySchedule.ActiveClientResidueLaw
 
 // A Tick of a client past the server Finished check selects none of the
 // handshake layers before Install.
@@ -90,20 +91,60 @@ let send_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.pro
   if B.length name <= f.EP.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.N.trust_anchors time) ep));
   assert (not (PD.enabled n f.EP.leaf_bound ep) /\ not (Direct.waiting f.EP.read_budget ep) /\
     not (Direct.select n f.EP.leaf_bound f.EP.read_budget ep))
+
+// A drain with plaintext left after the server Finished, and a Tick whose
+// client Finished cannot be sent, reach the residue law.
+let parked_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
+  (bs:list (A.binding s)) (f:EP.parameters pub time n) (fuel:SZ.t) (tail:N.kernel E.local)
+  (_:unit{not TLS13.KEX.client_offers_hybrid}) (ep:E.local{Residue.parked ep})
+  (rng:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma ((EP.kernel s bs f fuel tail ()).drive N.Client ep rng input cap work ==
+    D.Return #(N.quantum E.local N.Client (B.length input) cap) (Residue.parked_drain ep (B.length input) cap)) =
+  let name = ep.conn.cs_model.model_config.config_server_name in
+  let p = f.EP.profiles name in
+  assert (not (Startup.select ep) /\ not (OL.quiet_drain ep) /\ not (OL.idle (SZ.v p.OC.network) ep) /\
+    not (OL.selected p.OC.cfg (SZ.v p.OC.network) ep) /\ not (Peer.selected ep) /\ not (Derive.selected ep));
+  EP.client s bs f fuel tail () ep rng input cap work;
+  assert (None? (Install.selection n ep) /\ not (Sig.selected f.EP.signature ep) /\ not (Accept.selected n f.EP.leaf_bound ep));
+  if B.length name <= f.EP.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.N.trust_anchors time) ep));
+  assert (not (PD.enabled n f.EP.leaf_bound ep) /\ not (Direct.waiting f.EP.read_budget ep) /\
+    not (Direct.select n f.EP.leaf_bound f.EP.read_budget ep) /\ not (CFin.selected n ep))
+
+let stall_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
+  (bs:list (A.binding s)) (f:EP.parameters pub time n) (fuel:SZ.t) (tail:N.kernel E.local)
+  (_:unit{not TLS13.KEX.client_offers_hybrid}) (ep:E.local{Residue.stalled ep})
+  (rng:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma ((EP.kernel s bs f fuel tail ()).drive N.Client ep rng input cap work ==
+    D.Return #(N.quantum E.local N.Client (B.length input) cap) (Residue.stall ep (B.length input) cap)) =
+  let name = ep.conn.cs_model.model_config.config_server_name in
+  past_setup f ep; EP.client s bs f fuel tail () ep rng input cap work;
+  assert (None? (Install.selection n ep) /\ not (Sig.selected f.EP.signature ep) /\ not (Accept.selected n f.EP.leaf_bound ep));
+  if B.length name <= f.EP.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.N.trust_anchors time) ep));
+  assert (not (PD.enabled n f.EP.leaf_bound ep) /\ not (Direct.waiting f.EP.read_budget ep) /\
+    not (Direct.select n f.EP.leaf_bound f.EP.read_budget ep));
+  assert_norm (pow2 64 == 18446744073709551616);
+  assert (not (CFin.selected n ep)); assert (not (Residue.parked ep))
 #pop-options
 
 
 // The post-accept phase machine. Every quantity a phase's reply depends on is
-// public (the tick budget and the transcript of the verified view), except the
-// client Finished record, which depends on the client handshake traffic
-// secret and the negotiated AEAD.
+// public (the tick budget, the transcript of the verified view, and whether
+// the client Finished fits: nothing is buffered after the server Finished and
+// the transcript has room), except the client Finished record, which depends
+// on the client handshake traffic secret and the negotiated AEAD. Without
+// room, the drain and send drives are the public residue law.
 type phase = | Installing | Draining | Sending | Closing
-noeq type post = {phase:phase; ticks:pos; transcript:B.bytes}
+noeq type post = {phase:phase; ticks:pos; transcript:B.bytes; room:bool}
+
+let fits (ep:E.local) : prop =
+  let h = ep.conn.cs_model.model_handshake in let b = h.hs_buffers in
+  B.length b.hb_encrypted_server_handshake_bytes == 0 /\ b.hb_encrypted_server_handshake_parsed == 0 /\
+  B.length h.hs_transcript + 36 <= Bounds.max_transcript_len
 
 let common (n:nat) (alg:C.aead_alg) (kc:C.secret) (ps:post) (ep:E.local) : prop =
   let m = ep.conn.cs_model in let h = m.model_handshake in
   h.hs_transcript == ps.transcript /\ B.length ps.transcript <= n /\
-  B.length ps.transcript + 36 <= Bounds.max_transcript_len /\
+  (ps.room <==> fits ep) /\
   m.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified /\ None? h.hs_client_finished /\
   Some? h.hs_keys.ks_server_application_traffic /\
   (match h.hs_keys.ks_master_secret with | Some s -> B.length s == 32 | None -> False) /\
@@ -112,9 +153,9 @@ let common (n:nat) (alg:C.aead_alg) (kc:C.secret) (ps:post) (ep:E.local) : prop 
 
 let held (n:nat) (alg:C.aead_alg) (kc:C.secret) (ps:post) (ep:E.local) : prop =
   let m = ep.conn.cs_model in let b = m.model_handshake.hs_buffers in
-  B.length b.hb_encrypted_server_handshake_bytes == 0 /\ b.hb_encrypted_server_handshake_parsed == 0 /\
   (match ps.phase with
-   | Closing -> ep.pc == E.Client (K.Drain ps.ticks) /\ m.model_control == CS.ControlApplicationData
+   | Closing -> B.length b.hb_encrypted_server_handshake_bytes == 0 /\ b.hb_encrypted_server_handshake_parsed == 0 /\
+     ep.pc == E.Client (K.Drain ps.ticks) /\ m.model_control == CS.ControlApplicationData
    | Installing -> common n alg kc ps ep /\ ep.pc == E.Client (K.Tick ps.ticks) /\
      None? m.model_handshake.hs_keys.ks_client_application_traffic
    | Draining -> common n alg kc ps ep /\ ep.pc == E.Client (K.Drain ps.ticks) /\
@@ -132,7 +173,7 @@ let step (#n:nat) (cf:CFin.functions n) (alg:C.aead_alg) (kc:C.secret) (ps:post)
   | Installing -> Some (B.empty,N.Running,{ps with phase=Draining})
   | Draining -> if ps.ticks = 1 then Some (B.empty,N.Failure,ps)
     else Some (B.empty,N.Running,{ps with phase=Sending;ticks=ps.ticks-1})
-  | Sending -> if B.length ps.transcript <= n then
+  | Sending -> if not ps.room then Some (B.empty,N.Failure,ps) else if B.length ps.transcript <= n then
       (let w = wire cf alg kc ps.transcript in
        if B.length w <= cap then Some (w,N.Running,{ps with phase=Closing}) else Some (B.take cap w,N.Failure,ps))
     else None
@@ -165,12 +206,18 @@ private let drain_phase (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
     exists (x:N.quantum E.local N.Client (B.length input) cap).
     (EP.kernel s bs f fuel tail ()).drive N.Client ep rng input cap work == D.Return x /\
     exact_post n alg kc out status ps' x) =
-  assert (OL.quiet_drain ep);
-  quiet_drive s bs f fuel tail () ep rng input cap work;
-  let x = OL.drained ep (B.length input) cap in
   let Some (out,status,ps') = step f.EP.client_finished alg kc ps cap in
-  assert (x.local'.conn == ep.conn);
-  assert (exact_post n alg kc out status ps' x)
+  if OL.quiet_drain ep then (
+    quiet_drive s bs f fuel tail () ep rng input cap work;
+    let x = OL.drained ep (B.length input) cap in
+    assert (x.local'.conn == ep.conn);
+    assert (exact_post n alg kc out status ps' x))
+  else (
+    assert (Residue.parked ep);
+    parked_drive s bs f fuel tail () ep rng input cap work;
+    let x = Residue.parked_drain ep (B.length input) cap in
+    assert (x.local'.conn == ep.conn);
+    assert (exact_post n alg kc out status ps' x))
 
 private let send_phase (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
   (bs:list (A.binding s)) (f:EP.parameters pub time n) (fuel:SZ.t) (tail:N.kernel E.local)
@@ -181,6 +228,11 @@ private let send_phase (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) 
     (EP.kernel s bs f fuel tail ()).drive N.Client ep rng input cap work == D.Return x /\
     exact_post n alg kc out status ps' x) =
   let h = ep.conn.cs_model.model_handshake in
+  if not ps.room then (
+    assert (Residue.stalled ep);
+    stall_drive s bs f fuel tail () ep rng input cap work;
+    let x = Residue.stall ep (B.length input) cap in
+    assert (exact_post n alg kc B.empty N.Failure ps x)) else (
   assert (B.length (CS.traffic_key_material_for_secret alg kc).CS.traffic_secret == 32);
   assert (CFin.selected n ep);
   send_drive s bs f fuel tail () ep rng input cap work;
@@ -188,7 +240,7 @@ private let send_phase (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) 
   let Some (out,status,ps') = step f.EP.client_finished alg kc ps cap in
   let w = wire f.EP.client_finished alg kc ps.transcript in
   assert (x.emitted == B.take (min cap (B.length w)) w);
-  assert (exact_post n alg kc out status ps' x)
+  assert (exact_post n alg kc out status ps' x))
 #pop-options
 
 // Every post-accept drive is the predicted deterministic quantum, for every
@@ -216,16 +268,18 @@ let next (ps:post) : post = match ps.phase with
 let step_next (#n:nat) (cf:CFin.functions n) (alg:C.aead_alg) (kc:C.secret) (ps:post) (cap:nat) :
   Lemma (match step cf alg kc ps cap with | Some (_,status,ps') -> status == N.Running ==> ps' == next ps | None -> True) = ()
 
+// Whether the verified view leaves room for the client Finished.
+let room (v:View.projection) : bool =
+  B.length v.View.buf.G.bytes = 0 && v.View.buf.G.parsed = 0 &&
+  B.length v.View.transcript + 36 <= Bounds.max_transcript_len
+
 // The public condition under which the accepting drain enters the phase
-// machine: budget left for the install, nothing buffered after the server
-// Finished, and room for the client Finished in the transcript.
+// machine: budget left for the install.
 let accept_post (t:RS.tools) (p:OC.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) : option post =
   match RS.finish t p alg ks rd with | None -> None | Some (_,v) ->
   match rd.V.pc with
   | K.Drain ticks ->
-    if ticks > 1 && B.length v.View.buf.G.bytes = 0 && v.View.buf.G.parsed = 0 &&
-       B.length v.View.transcript + 36 <= Bounds.max_transcript_len
-    then Some ({phase=Installing;ticks=ticks-1;transcript=v.View.transcript}) else None
+    if ticks > 1 then Some ({phase=Installing;ticks=ticks-1;transcript=v.View.transcript;room=room v}) else None
   | _ -> None
 
 let accept_finish (t:RS.tools) (p:OC.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) :
@@ -266,9 +320,8 @@ let entry (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisioning coun
     assert (K.boundary (ticks-1) x.local'.conn == K.Tick (ticks-1));
     let m' = x.local'.conn.cs_model in let h' = m'.model_handshake in
     assert (ps.transcript == h'.hs_transcript);
-    assert (B.length h'.hs_buffers.hb_encrypted_server_handshake_bytes == 0 /\ h'.hs_buffers.hb_encrypted_server_handshake_parsed == 0);
     assert (B.length ps.transcript <= Limit.limit);
-    assert (B.length ps.transcript + 36 <= Bounds.max_transcript_len);
+    assert (ps.room <==> fits x.local');
     assert (m'.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified);
     assert (None? h'.hs_client_finished);
     assert (Some? h'.hs_keys.ks_server_application_traffic);
@@ -288,16 +341,13 @@ let entry (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisioning coun
 #pop-options
 
 // The public condition under which the accepting network read enters the
-// phase machine: the read returns Running at a tick, with nothing buffered
-// after the server Finished and room for the client Finished.
+// phase machine: the read returns Running at a tick.
 let accept_net (t:RS.tools) (p:OC.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) (q:B.bytes) (offered:nat) :
   option (post & B.bytes) =
   match RW.finish t p alg ks rd q offered with None -> None | Some (status,_,post,q') ->
   match status,post.V.projection,post.V.pc with
   | N.Running,Some v,K.Tick ticks ->
-    if B.length v.View.buf.G.bytes = 0 && v.View.buf.G.parsed = 0 &&
-       B.length v.View.transcript + 36 <= Bounds.max_transcript_len
-    then Some ({phase=Installing;ticks=ticks;transcript=v.View.transcript},q') else None
+    Some ({phase=Installing;ticks=ticks;transcript=v.View.transcript;room=room v},q')
   | _ -> None
 
 let net_finish (t:RS.tools) (p:OC.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) (q:B.bytes) (offered:nat) :
@@ -340,8 +390,8 @@ let net_entry (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisioning 
   with (
     let m' = x.local'.conn.cs_model in let h' = m'.model_handshake in
     assert (ps.transcript == h'.hs_transcript);
-    assert (B.length h'.hs_buffers.hb_encrypted_server_handshake_bytes == 0 /\ h'.hs_buffers.hb_encrypted_server_handshake_parsed == 0);
     assert (B.length ps.transcript <= Limit.limit);
+    assert (ps.room <==> fits x.local');
     assert (m'.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified);
     assert (None? h'.hs_client_finished);
     assert (h'.hs_keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret g.alg g.kc));
