@@ -33,6 +33,8 @@ module RS = Atlas.KeySchedule.ActiveAppReadSim
 module E = SSProve.Stopped
 module Names = Atlas.KeySchedule.ActiveAppClientNames
 module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
+module SC = Atlas.KeySchedule.ActiveAppSeedCells
+module MCov = Atlas.KeySchedule.ActiveAppMissCovered
 
 let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
@@ -46,19 +48,21 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     RD.domain pub clock f.reader e.kernel st.world /\
     First.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n st.world /\ Seed.tracks st.world /\
     Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\
-    Tl.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world} =
+    Tl.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world /\
+    SC.held st} =
   I.provisioned keys bs f clock tail ();
   let xs = Reg.leaves (Alias.directory bs) in
   [@@FStar.Attributes.inline_let_vc] let first (st:T.state Ep.local) = First.tracks pub clock f.reader xs n st.world in
   [@@FStar.Attributes.inline_let_vc] let tl (st:T.state Ep.local) = Tl.tracks pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world in
   [@@FStar.Attributes.inline_let_vc] let ok (st:T.state Ep.local) = RD.domain pub clock f.reader e.kernel st.world /\ first st /\
-    Seed.tracks st.world /\ Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\ tl st in
+    Seed.tracks st.world /\ Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\ tl st /\ SC.held st in
   let start () : Lemma (ok (fst (fst (Origin.initial e)))) =
     I.initial pub clock f.reader e.limits; Seed.initial #Ep.local e.limits;
     assert ((fst (fst (Origin.initial e))).world == N.initial e.limits);
     Tracks.initial f.profiles clock (fst (fst (Origin.initial e)));
     Names.initial e.kernel e.limits;
-    Tl.initial pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) e.limits in
+    Tl.initial pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) e.limits;
+    SC.held_initial (fst (fst (Origin.initial e))) in
   let round (st:T.state Ep.local{ok st}) (a:N.action) :
     Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> ok u)) =
     [@@FStar.Attributes.inline_let_vc] let d = T.step e.limits e.kernel st a in
@@ -80,12 +84,15 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     Tl.shaped keys bs f clock sh tail () e.limits st.world a;
     Atlas.KeySchedule.ActivePairStartupResidual.pull d (fun u -> u.T.world) (Tl.tracks pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other));
     D.supported_conj d (fun u -> (base u /\ extra u) /\ Names.tracks e.kernel u.T.world) tl;
-    D.supported_mono d (fun u -> ((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) (fun u -> ok u) in
+    SC.kernel keys bs f clock tail (); SC.held_round e.limits e.kernel st a;
+    D.supported_conj d (fun u -> ((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) SC.held;
+    D.supported_mono d (fun u -> (((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) /\ SC.held u) (fun u -> ok u) in
   let transfer (x:T.state Ep.local{ok x}) (y:T.state Ep.local{Atlas.KeySchedule.ActiveAppReachableCells.matches x y}) :
     Lemma (ok y) =
     First.transfer pub clock f.reader xs n x y; Seed.transfer pub clock f.reader x y;
     Tracks.transfer pub f.reader f.profiles clock x y; Names.transfer e.kernel x y;
     Tl.transfer pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) x y;
+    SC.held_transfer x y;
     RD.transfer pub clock f.reader e.kernel x.world y.world
       (fun id -> Atlas.KeySchedule.ActiveAppReachableCells.at x y id) in
   Atlas.KeySchedule.ActiveAppReachableCells.domain e ok start round transfer
@@ -449,6 +456,22 @@ let blind_cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
     None? (KT.select f.profiles clock e.index (F.control e z) a) then (
     Tracks.registration e f.profiles clock z;
     CD.no_risk f () clock e z a)
+
+// On reachable states the X25519 miss turn is charged only when the read
+// simulator does not cover the read under the client's native handshake
+// keys: Core's DH value never differs from the client's shared secret.
+let miss_cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0})
+  (tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec})
+  (sh:Tl.shape)
+  (profile:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
+    Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
+    n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
+  (rt:RS.tools) (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub /\ e.dh == f.x})
+  (z:B.state e (replay keys bs f clock tail sh profile e)) (a:N.action) :
+  Lemma (MT.risk rt f clock e z a == (if MCov.reply_covered rt f clock e z a then 0.0R else 1.0R)) =
+  KT.registration e f.profiles clock z;
+  MCov.covered rt f clock e z a
 
 module CU = Atlas.KeySchedule.ActiveAppControllerUnread
 module Budget = Atlas.KeySchedule.ActiveAppControllerBudget
