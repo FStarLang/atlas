@@ -34,10 +34,17 @@ Current status, newest first:
   bound under `Sec.usable`/`Sec.crypto`/`S.checked`. It is unchanged.
 - **Next:** shrink the charged set. (1) Show the read simulators are total
   on reachable registered-client states, or name the residual event.
-  (2) Bound `MissTurn.risk` (Core exponent vs native scalar; X25519
-  rejection). (3) Make the collision charges numeric: `X25519Preimage`
-  bounds each startup/refresh share-collision term by `64*2^-256` per prior
-  share (BDEFKK `UNQdh`).
+  (2) Bound `MissTurn.risk`. Without a share collision the resident
+  exponent is the client's own scalar; collisions are already bounded.
+  (3) Done (c52e6cfb): `X25519Preimage.point`/`startup_risk` bound each
+  startup/refresh share-collision term by `64*2^-256` per prior Core share.
+  This is the concrete analogue of BDEFKK's `UNQdh`/`1/q`.
+  (4) **Strength gap vs BDEFKK.** The sealed route seals *every* session's
+  CAT/SAT, so a pre-nomination record turn of *any* session costs 1. BDEFKK
+  let the adversary obtain non-tested keys. To match them, switch step 2 to
+  the GET-all ideal functionality (`TLS.Security.bound`). The controller can
+  then GET non-nominated keys and simulate their record turns at cost 0,
+  charging only use of the guessed (pair-loss `P`) nominee's keys.
 
 Earlier status (kept for history):
 The checked server path reaches production of Finished and derives both
