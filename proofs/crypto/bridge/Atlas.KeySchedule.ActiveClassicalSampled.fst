@@ -137,6 +137,14 @@ let setup (#c:pos) (#p:Public.implementation E.local c) (#time #fuel:SZ.t) (#n:n
   normalized #(checked p time fuel n ()) d;
   D.expect_map_as d (tls #c #p #time #fuel #n ()) (fun _ -> 1.0R) (fun _ -> 1.0R); D.map (tls ()) d
 
+// The authentication bound of one sampled configuration and adversary.
+let authentic (#c:pos) (#p:Public.implementation E.local c{p.project == E.project})
+  (#time:SZ.t) (#fuel:SZ.t{SZ.v fuel > 1}) (#n:nat) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (x:checked p time fuel n ()) (h:Hash.hash{Hash.realizes h}) (b:N.limits) (a:N.adversary) :
+  Lemma (N.auth_probability b (endpoint x ()) a.act <=. cost x () h b a) =
+  Auth.authentication x.keys x.aliases x.tools fuel x.tail () b x.spec h a.act
+    (Public.monitor p x.keys x.signed) (p.run x.pub)
+
 let sampled (#c:pos) (p:Public.implementation E.local c{p.project == E.project})
   (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (n:nat) (_:unit{not TLS13.KEX.client_offers_hybrid})
   (h:Hash.hash{Hash.realizes h}) (b:N.limits)
@@ -146,8 +154,7 @@ let sampled (#c:pos) (p:Public.implementation E.local c{p.project == E.project})
     G.expect d (fun x -> G.expect coins (fun rho -> cost x () h b (f x.pub rho)))) =
   let one (x:checked p time fuel n ()) (rho:t) :
     Lemma (let (|pub,k|) = tls () x in N.auth_probability b k (f pub rho).act <=. cost x () h b (f x.pub rho)) =
-    Auth.authentication x.keys x.aliases x.tools fuel x.tail () b x.spec h (f x.pub rho).act
-      (Public.monitor p x.keys x.signed) (p.run x.pub) in
+    authentic () x h b (f x.pub rho) in
   FStar.Classical.forall_intro_2 one;
   lift b d (tls ()) (setup () d) coins f (fun x rho -> cost x () h b (f x.pub rho))
 
