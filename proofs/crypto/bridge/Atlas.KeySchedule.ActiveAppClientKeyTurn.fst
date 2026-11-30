@@ -150,5 +150,6 @@ let normal (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock >
 let served (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e)
   (s:F.state) (a:N.action{CW.enabled e s a}) :
   Lemma (match select profiles clock e.index s a with
-    | Some next -> dispatch profiles clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights
+    | Some next -> dispatch profiles clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights /\
+      next.F.base.C.offers == s.F.base.C.offers
     | None -> dispatch profiles clock e rest s a == rest s a) = ()

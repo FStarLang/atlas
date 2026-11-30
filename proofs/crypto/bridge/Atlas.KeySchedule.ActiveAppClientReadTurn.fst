@@ -504,7 +504,8 @@ let normal (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.para
 let served (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e)
   (s:F.state) (a:N.action{CW.enabled e s a}) :
   Lemma (match select rt f clock e.kernel.N.credentials e.index s a with
-    | Some next -> dispatch rt f clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights
+    | Some next -> dispatch rt f clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights /\
+      next.F.base.C.offers == s.F.base.C.offers
     | None -> dispatch rt f clock e rest s a == rest s a) = ()
 
 // A reading client has left the offer and key stages, so neither of their

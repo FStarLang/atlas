@@ -158,7 +158,8 @@ let normal (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub tim
 let served (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n)
   (clock:SZ.t{SZ.v clock > 0}) (e:C.setup) (rest:CW.drive e) (s:F.state) (a:N.action{CW.enabled e s a}) :
   Lemma (match select f clock e.index s a with
-    | Some next -> dispatch f clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights
+    | Some next -> dispatch f clock e rest s a == Oracle.Ret next /\ next.F.flights == s.F.flights /\
+      next.F.base.C.offers == s.F.base.C.offers
     | None -> dispatch f clock e rest s a == rest s a) = ()
 
 // The charged X25519 event is empty for every share in the curve class

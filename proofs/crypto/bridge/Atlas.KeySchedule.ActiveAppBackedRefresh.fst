@@ -26,6 +26,7 @@ module Cr = TLS13.Crypto.Spec
 module Ref = Atlas.KeySchedule.ActiveFocusedRefresh
 module Ent = Atlas.KeySchedule.Entropy
 module FP = Atlas.KeySchedule.ActiveAppFlightPlan
+module Grown = Atlas.KeySchedule.ActiveAppGrownExponents
 
 let saved (pc:F.state) (id offered cap index:nat) (peer:Cr.x25519_public) (h:N.rng_history)
   (rc:Flight.receipt) (answers:option (A.answer & A.answer)) (db:DB.state{Fin.backed pc db})
@@ -95,8 +96,11 @@ let refresh (e:C.setup) (codec:Atlas.KeySchedule.ActiveClassicalFlight.functions
   let build = FP.build codec p.flight in let ready = Flight.probe e.dh p.pk in let room = FP.room p.flight in
   let k = R.on_draw h e.parse limit p.pk build ready room cap p.ticks finish in
   let step = C.step e in let post = H.outcome Fin.backed in
-  [@@FStar.Attributes.inline_let_vc] let gen (pk:nat) (s:DB.state) = Slot.slot e.dh s pk /\ s.stores == db.stores in
+  [@@FStar.Attributes.inline_let_vc] let slot (pk:nat) (s:DB.state) = Slot.slot e.dh s pk /\ s.stores == db.stores in
+  [@@FStar.Attributes.inline_let_vc] let gen (pk:nat) (s:DB.state) = slot pk s /\ Grown.grown db s in
   Atlas.KeySchedule.ActiveSharedSlots.generated_slot e.pr e.parse e.dh db;
+  Grown.checked e.pr e.parse (DH.completion e.dh) db (TLS.Core.Generate DH.group_id) db;
+  H.join (step (TLS.Core.Generate DH.group_id) db) slot (fun _ s -> Grown.grown db s) gen;
   let fresh (r:Ref.nonce) : Lemma (D.supported (E.run (Ref.fresh k r) step db) post) =
     let each (pk:nat) (s:DB.state) : Lemma (gen pk s ==> D.supported (E.run (Ref.tail k r pk) step s) post) =
       introduce _ ==> _ with (

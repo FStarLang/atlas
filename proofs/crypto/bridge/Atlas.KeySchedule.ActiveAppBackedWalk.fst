@@ -53,7 +53,7 @@ let backed (pc:F.state) (db:DB.state) : b:bool{b <==> Fin.backed pc db} =
   scan_spec pc.flights seek db;
   let each (id:N.sid) (v:F.entry) : Lemma (b /\ seek id == Some v ==> Some? (Store.key db (P.address (F.nodes v).master))) =
     found id pc.flights in
-  FStar.Classical.forall_intro_2 each; b
+  FStar.Classical.forall_intro_2 each; b && Atlas.KeySchedule.ActiveAppOfferExponents.check pc.base.C.offers db
 
 let good (out:E.result (F.state & DB.state)) =
   match out with | E.Win -> true | E.Normal (s,db) -> backed s db
