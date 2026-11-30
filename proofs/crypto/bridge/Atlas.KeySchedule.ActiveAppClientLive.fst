@@ -160,8 +160,8 @@ let live_w (profiles:TLS13.Types.hostname -> U.profile) (clock:SZ.t{SZ.v clock >
 let live (profiles:TLS13.Types.hostname -> U.profile) (clock:SZ.t) (st:T.state Ep.local) : prop =
   if SZ.v clock > 0 then (forall (id:N.sid). live_w profiles clock (Tracks.offers st) st.world id) else True
 
-let initial (profiles:TLS13.Types.hostname -> U.profile) (clock:SZ.t) (st:T.state Ep.local) :
-  Lemma (requires st.world.at == (fun _ -> None)) (ensures live profiles clock st) =
+let initial (profiles:TLS13.Types.hostname -> U.profile) (clock:SZ.t) (b:N.limits) (st:T.state Ep.local) :
+  Lemma (requires st.world == N.initial b) (ensures live profiles clock st) =
   if SZ.v clock > 0 then (
     let one (id:N.sid) : Lemma (live_w profiles clock (Tracks.offers st) st.world id) =
       assert (st.world.at id == None) in

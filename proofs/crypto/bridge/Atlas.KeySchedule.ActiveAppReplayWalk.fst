@@ -35,6 +35,7 @@ module Names = Atlas.KeySchedule.ActiveAppClientNames
 module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
 module SC = Atlas.KeySchedule.ActiveAppSeedCells
 module MCov = Atlas.KeySchedule.ActiveAppMissCovered
+module Live = Atlas.KeySchedule.ActiveAppClientLive
 
 let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t)
@@ -49,20 +50,21 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     First.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n st.world /\ Seed.tracks st.world /\
     Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\
     Tl.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world /\
-    SC.held st} =
+    SC.held st /\ Live.live f.profiles clock st} =
   I.provisioned keys bs f clock tail ();
   let xs = Reg.leaves (Alias.directory bs) in
   [@@FStar.Attributes.inline_let_vc] let first (st:T.state Ep.local) = First.tracks pub clock f.reader xs n st.world in
   [@@FStar.Attributes.inline_let_vc] let tl (st:T.state Ep.local) = Tl.tracks pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world in
   [@@FStar.Attributes.inline_let_vc] let ok (st:T.state Ep.local) = RD.domain pub clock f.reader e.kernel st.world /\ first st /\
-    Seed.tracks st.world /\ Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\ tl st /\ SC.held st in
+    Seed.tracks st.world /\ Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\ tl st /\ SC.held st /\ Live.live f.profiles clock st in
   let start () : Lemma (ok (fst (fst (Origin.initial e)))) =
     I.initial pub clock f.reader e.limits; Seed.initial #Ep.local e.limits;
     assert ((fst (fst (Origin.initial e))).world == N.initial e.limits);
     Tracks.initial f.profiles clock (fst (fst (Origin.initial e)));
     Names.initial e.kernel e.limits;
     Tl.initial pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) e.limits;
-    SC.held_initial (fst (fst (Origin.initial e))) in
+    SC.held_initial (fst (fst (Origin.initial e)));
+    Live.initial f.profiles clock e.limits (fst (fst (Origin.initial e))) in
   let round (st:T.state Ep.local{ok st}) (a:N.action) :
     Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> ok u)) =
     [@@FStar.Attributes.inline_let_vc] let d = T.step e.limits e.kernel st a in
@@ -86,13 +88,15 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     D.supported_conj d (fun u -> (base u /\ extra u) /\ Names.tracks e.kernel u.T.world) tl;
     SC.kernel keys bs f clock tail (); SC.held_round e.limits e.kernel st a;
     D.supported_conj d (fun u -> ((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) SC.held;
-    D.supported_mono d (fun u -> (((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) /\ SC.held u) (fun u -> ok u) in
+    Live.round keys bs f clock tail () e.limits st a;
+    D.supported_conj d (fun u -> (((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) /\ SC.held u) (Live.live f.profiles clock);
+    D.supported_mono d (fun u -> ((((base u /\ extra u) /\ Names.tracks e.kernel u.T.world) /\ tl u) /\ SC.held u) /\ Live.live f.profiles clock u) (fun u -> ok u) in
   let transfer (x:T.state Ep.local{ok x}) (y:T.state Ep.local{Atlas.KeySchedule.ActiveAppReachableCells.matches x y}) :
     Lemma (ok y) =
     First.transfer pub clock f.reader xs n x y; Seed.transfer pub clock f.reader x y;
     Tracks.transfer pub f.reader f.profiles clock x y; Names.transfer e.kernel x y;
     Tl.transfer pub clock f.reader xs sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) x y;
-    SC.held_transfer x y;
+    SC.held_transfer x y; Live.transfer f.profiles clock x y;
     RD.transfer pub clock f.reader e.kernel x.world y.world
       (fun id -> Atlas.KeySchedule.ActiveAppReachableCells.at x y id) in
   Atlas.KeySchedule.ActiveAppReachableCells.domain e ok start round transfer
@@ -332,7 +336,10 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
           (match addr.Write.msg with | Write.Extensions -> First.extensions cell.local img slot ts (snd (fst z)) (expand img.alg)
            | Write.Certificate _ -> First.certificate_keys cell.local img slot ts (snd (fst z)) (expand img.alg)
            | Write.Verify _ -> false_elim ());
-          OW.protected_write keys bs f clock tail () expand e limit fin z id offered cap cell addr slot in
+          let d = OW.protected_write keys bs f clock tail () expand e limit fin z id offered cap cell addr slot in
+          assert (G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a cost d) by
+            (FStar.Tactics.norm [delta_only [`%Fin.controller];iota;zeta]; FStar.Tactics.smt ());
+          d in
       R.drive keys bs f clock tail () expand e limit fin z id offered cap cost remaining
     | _ -> other z a
 
