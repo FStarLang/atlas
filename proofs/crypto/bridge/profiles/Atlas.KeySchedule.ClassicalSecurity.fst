@@ -52,3 +52,8 @@ let nominated_records #c p time fuel =
   Build.profile (); Atlas.KeySchedule.ActiveClassicalRecordBound.nominated #c p time fuel ()
 let charged_nominated_records #c p time fuel =
   Build.profile (); Atlas.KeySchedule.ActiveClassicalRecordBound.charged_nominated #c p time fuel ()
+
+// Sampled App0 key secrecy with the tailored ideal-Core walk: the
+// authentication bound plus, per acceptance index, the walk's averaged
+// charge; the only secrecy hypotheses are DR/RH/ER at the scheduled program.
+let sampled_secrecy #c p time fuel = Build.profile (); Atlas.KeySchedule.ActiveAppTopSecrecy.application #c p time fuel ()
