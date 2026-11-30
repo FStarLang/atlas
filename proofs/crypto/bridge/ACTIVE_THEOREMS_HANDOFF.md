@@ -1,8 +1,21 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `cf37963e` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` at `fb4e5929` | full `verify-classical` green.**
 
 Current status, newest first:
+- **Sampled App0 secrecy is end to end (fb4e5929).**
+  `ClassicalSecurity.sampled_secrecy` (= `ActiveAppTopSecrecy.application`)
+  instantiates `ServerTailDispatch.tailored` for every checked configuration,
+  coin and nomination index, averages over the sampled setup, and adds the
+  authentication bound. The result is `N.meets_budget b (S.setup () d) coins f
+  auth (auth + sum sampled_charge)`. Premises: `HB.configured`, `HB.reductions`,
+  `TopSecrecy.primitive` (DR/RH/ER primitive gaps at each reduction), and the
+  deployment bound `RL.host_bound <= f.names`. The charge is still
+  `Core.cost + 2*(W.budget + E[Test.remainder])`. Inside `W.budget`, MT.risk = 0
+  (`miss_free`) and CD.risk = 0 (`scalar_blind`). What remains is the
+  share-collision terms and `TD.residual = 1` on enabled drives that are not
+  chosen, routed, handled or tail-selected. Non-vacuity therefore needs a
+  coverage theorem: those drives are exactly application-key uses.
 - **Miss risk is fully discharged (cf37963e).** `ActiveAppReplyTotal.miss_free`
   proves `MT.risk == 0` on every reachable state of `ReplayWalk.replay`
   (any attacker input, any session interleaving), so the simulator-totality
