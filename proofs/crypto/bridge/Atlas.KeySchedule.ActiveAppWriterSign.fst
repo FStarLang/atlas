@@ -298,6 +298,7 @@ let issue_map (#n:nat) (input:Sig.input n) (src:Auth.source) (ep:Ep.local{Sig.se
 private let change (#a #b:Type0) (native actual:D.dist a{native == actual}) (finish:a -> D.dist b)
   (step:D.dist b{step == D.bind native finish}) : Lemma (step == D.bind actual finish) = ()
 
+#push-options "--z3rlimit 40"
 let law (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid}) (e:C.setup{e.kernel == End.kernel keys bs f clock tail ()})
@@ -352,3 +353,4 @@ let law (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.prov
   FStar.Classical.forall_intro right;
   sample_law #(option Sign.nonce) #(N.quantum Ep.local N.Server av cap) #(T.state Ep.local) #(E.result (F.state & DB.state)) #(Walk.branch e)
     draw emit finish tag (fun b -> fst (Walk.boundary e b)) (fun b -> snd (Walk.boundary e b)) Inr? answer native_dist (E.run cmd (C.step e) db) ()
+#pop-options

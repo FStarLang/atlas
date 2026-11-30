@@ -45,22 +45,25 @@ noeq type sample = {
   draw:J.draw
 }
 
-let mark (f:X.functions) (peer:TLS13.Crypto.Spec.x25519_public) (db:DB.state)
+// Client shares issued so far; a refresh draw landing on one of them is charged.
+let shares (st:T.state Ep.local) = Atlas.KeySchedule.ActiveSeedTable.shares (Projection.trace Ep.project st.past)
+
+let mark (f:X.functions) (peer:TLS13.Crypto.Spec.x25519_public) (db:DB.state) (xs:list nat)
   (left:J.draw -> T.state Ep.local) (right:J.draw -> J.end_of_turn) (v:J.draw) : sample =
-  {native=left v;core=right v;prior_hit=J.hit f db v;mismatch=Flight.probe_mismatch f peer v;draw=v}
+  {native=left v;core=right v;prior_hit=J.guarded_hit f db xs v;mismatch=Flight.probe_mismatch f peer v;draw=v}
 
 let native (z:sample) = z.native
 let core (z:sample) = z.core
 let hit (z:sample) = z.prior_hit
 let mismatch (z:sample) = z.mismatch
 
-private let rec marginals (f:X.functions) (peer:TLS13.Crypto.Spec.x25519_public) (db:DB.state)
+private let rec marginals (f:X.functions) (peer:TLS13.Crypto.Spec.x25519_public) (db:DB.state) (xs:list nat)
   (left:J.draw -> T.state Ep.local) (right:J.draw -> J.end_of_turn) (d:D.dist J.draw) :
-  Lemma (ensures (let law = D.map (mark f peer db left right) d in
+  Lemma (ensures (let law = D.map (mark f peer db xs left right) d in
     D.map native law == D.map left d /\ D.map core law == D.map right d /\
-    D.probability law hit == D.probability d (J.hit f db) /\
+    D.probability law hit == D.probability d (J.guarded_hit f db xs) /\
     D.probability law mismatch == D.probability d (Flight.probe_mismatch f peer))) (decreases d) =
-  match d with | D.Choice l r | D.Weighted _ l r -> marginals f peer db left right l; marginals f peer db left right r | _ -> ()
+  match d with | D.Choice l r | D.Weighted _ l r -> marginals f peer db xs left right l; marginals f peer db xs left right r | _ -> ()
 
 private let history (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions)
   (st:T.state Ep.local) (act:N.action) (db:DB.state) (peer:TLS13.Crypto.Spec.x25519_public) (z:sample) =
@@ -82,13 +85,31 @@ let drawn_share (f:X.functions) (z:sample) =
     match receipt.issued,z.draw with | None,_ -> True | Some _,None -> False
     | Some (y,_),Some m -> y == Atlas.KeySchedule.DH.encode (f.public (Flight.exponent m))
 
+let exponent_of (v:J.draw) = match v with | None -> None | Some m -> Some (Flight.exponent m)
+
+// The Core state after the draw is the exponent write of the drawn seed.
+[@@"opaque_to_smt"]
+let written_core (f:X.functions) (db:DB.state) (z:sample) =
+  match z.core with | E.Win -> False | E.Normal (_,s) ->
+    s == Atlas.KeySchedule.ActiveExponentPrefix.advance f db (exponent_of z.draw)
+
+[@@"opaque_to_smt"]
+let drawn_hit (f:X.functions) (db:DB.state) (st:T.state Ep.local) (z:sample) =
+  z.prior_hit == J.guarded_hit f db (shares st) z.draw
+
+let issued_key (f:X.functions) (z:sample) (y:nat) (m:B.bytes_of_len 128) :
+  Lemma (requires drawn_share f z /\ z.draw == Some m /\
+    (match z.core with | E.Normal (r,_) -> (match r.Flight.issued with | Some (y',_) -> y' == y | None -> False) | _ -> False))
+    (ensures y == Atlas.KeySchedule.DH.encode (f.public (Flight.exponent m))) =
+  reveal_opaque (`%drawn_share) (drawn_share f z)
+
 let related (j limit:nat) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions)
   (st:T.state Ep.local) (act:N.action) (db:DB.state) (peer:TLS13.Crypto.Spec.x25519_public) (z:sample) =
   history j limit p parse f st act db peer z /\
   (match z.core with | E.Win -> False | E.Normal (receipt,s) -> Start.preserves_slots f db s /\
     (match receipt.issued with | None -> True | Some (y,_) ->
       (exists (seed:TLS13.Crypto.Spec.x25519_private). y == Atlas.KeySchedule.DH.encode (f.public seed) /\
-        s.exponents y == Some (Atlas.KeySchedule.DH.encode seed)))) /\ drawn_share f z
+        s.exponents y == Some (Atlas.KeySchedule.DH.encode seed)))) /\ drawn_share f z /\ written_core f db z /\ drawn_hit f db st z
 
 let scheduled (b:N.limits) (st:T.state Ep.local) (act:N.action) (z:sample) =
   (Quiet.synchronized b st ==> Quiet.synchronized b z.native) /\
@@ -127,8 +148,12 @@ private let slots (f:X.functions) (db:DB.state) (build:Flight.builder) (ready ro
       (Ex.written f sk db).exponents y == Some (Atlas.KeySchedule.DH.encode seed) with sk and ()
 
 let drawn (f:X.functions) (db:DB.state) (build:Flight.builder) (ready room:bool) (cap:nat) (ticks:pos) (z:sample) :
-  Lemma (requires z.core == J.endpoint f db build ready room cap ticks z.draw) (ensures drawn_share f z) =
-  reveal_opaque (`%drawn_share) (drawn_share f z)
+  Lemma (requires z.core == J.endpoint f db build ready room cap ticks z.draw) (ensures drawn_share f z /\ written_core f db z) =
+  reveal_opaque (`%drawn_share) (drawn_share f z);
+  reveal_opaque (`%written_core) (written_core f db z);
+  match z.draw with | None -> () | Some m ->
+    assert (Ex.written f (Flight.exponent m) db == Atlas.KeySchedule.ActiveExponentPrefix.advance f db (Some (Flight.exponent m)))
+      by (FStar.Tactics.trefl ())
 
 private let leaf (b:N.limits) (k:N.kernel Ep.local) (id offered cap:nat)
   (st:T.state Ep.local{cap <= st.world.output_left}) (c:Pair.cell st id) (src:Auth.source) (ticks:pos)
@@ -140,13 +165,14 @@ private let leaf (b:N.limits) (k:N.kernel Ep.local) (id offered cap:nat)
   (v:J.draw{run v == Mixed.issue src ticks ep (min offered (B.length c.pending)) cap v}) :
   Lemma (let left v = J.advance b k id offered cap st c (run v) in
     let right = J.endpoint f db (Hello.builder (Hello.header_of ep.conn)) (SH.ready ep.conn && Flight.probe f peer) (SH.send_room ep.conn) cap ticks in
-    history j limit p parse f st (N.Drive id offered cap) db peer (mark f peer db left right v)) =
+    history j limit p parse f st (N.Drive id offered cap) db peer (mark f peer db (shares st) left right v)) =
   let av = min offered (B.length c.pending) in let input:B.bytes_of_len av = B.take av c.pending in
   let q = run v in let u = J.advance b k id offered cap st c q in
   let tick:Tick.tick Ep.local = Tick.Ran id c input cap (min b.per_drive st.world.work_left) q in
   let build = Hello.builder (Hello.header_of ep.conn) in
   Flight.probe_reply src ticks ep av cap f peer build v;
   Peer.native_issuance src ticks ep av cap limit p parse f db peer v;
+  J.widen f db (shares st) v;
   let after:DB.state = match v with | None -> db | Some m -> Ex.written f (Flight.exponent m) db in
   (match v with | None | Some _ -> ());
   assert (db.stores == after.stores);
@@ -171,17 +197,17 @@ let coupling (l:D.dist (T.state Ep.local)) (r:D.dist J.end_of_turn) (ok:sample -
   exists (law:D.dist sample). D.map native law == l /\ D.equivalent #J.end_of_turn (D.map core law) r /\
     D.supported law ok /\ D.probability law hit <=. price /\ D.probability law mismatch == probe
 
-private let join (f:X.functions) (peer:TLS13.Crypto.Spec.x25519_public) (db:DB.state)
+private let join (f:X.functions) (peer:TLS13.Crypto.Spec.x25519_public) (db:DB.state) (xs:list nat)
   (left:J.draw -> T.state Ep.local) (right:J.draw -> J.end_of_turn) (d:D.dist J.draw)
   (l:D.dist (T.state Ep.local)) (r:D.dist J.end_of_turn) (ok:sample -> prop) :
   Lemma (requires D.map left d == l /\ D.equivalent #J.end_of_turn (D.map right d) r /\
-    (forall v. ok (mark f peer db left right v)) /\ D.probability d (J.hit f db) <=. J.risk f db)
-    (ensures coupling l r ok (J.risk f db) (D.probability d (Flight.probe_mismatch f peer))) =
-  [@@FStar.Attributes.inline_let_vc] let tagged = mark f peer db left right in
+    (forall v. ok (mark f peer db xs left right v)) /\ D.probability d (J.guarded_hit f db xs) <=. J.guarded_risk f db xs)
+    (ensures coupling l r ok (J.guarded_risk f db xs) (D.probability d (Flight.probe_mismatch f peer))) =
+  [@@FStar.Attributes.inline_let_vc] let tagged = mark f peer db xs left right in
   D.supported_all d (fun v -> ok (tagged v)); D.supported_map d tagged ok;
-  marginals f peer db left right d;
+  marginals f peer db xs left right d;
   introduce exists (law:D.dist sample). D.map native law == l /\ D.equivalent #J.end_of_turn (D.map core law) r /\
-    D.supported law ok /\ D.probability law hit <=. J.risk f db /\ D.probability law mismatch == D.probability d (Flight.probe_mismatch f peer)
+    D.supported law ok /\ D.probability law hit <=. J.guarded_risk f db xs /\ D.probability law mismatch == D.probability d (Flight.probe_mismatch f peer)
     with (D.map tagged d) and ()
 
 // The mark, including the refresh draw, lives only in the joint proof.
@@ -199,7 +225,7 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     let build = Hello.builder (Hello.header_of ep.conn) in let ready = SH.ready ep.conn && Flight.probe f.x peer in
     let turn = Flight.turn (f.policy h 128) build ready (SH.send_room ep.conn) cap ticks in
     coupling (T.step b k st act) (E.run turn (Focus.step p f.x parse) db)
-      (related j limit p parse f.x st act db peer) (J.risk f.x db) (D.probability #J.draw d (Flight.probe_mismatch f.x peer))) =
+      (related j limit p parse f.x st act db peer) (J.guarded_risk f.x db (shares st)) (D.probability #J.draw d (Flight.probe_mismatch f.x peer))) =
   [@@FStar.Attributes.inline_let_vc] let k = End.kernel keys bs f clock tail () in
   [@@FStar.Attributes.inline_let_vc] let act = N.Drive id offered cap in
   [@@FStar.Attributes.inline_let_vc] let av = min offered (B.length c.pending) in
@@ -212,16 +238,18 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   [@@FStar.Attributes.inline_let_vc] let left v = J.advance b k id offered cap st c (run v) in
   [@@FStar.Attributes.inline_let_vc] let right = J.endpoint f.x db build ready (SH.send_room ep.conn) cap ticks in
   [@@FStar.Attributes.inline_let_vc] let ok = related j limit p parse f.x st act db peer in
-  [@@FStar.Attributes.inline_let_vc] let tagged = mark f.x peer db left right in
+  [@@FStar.Attributes.inline_let_vc] let tagged = mark f.x peer db (shares st) left right in
   let each (v:J.draw) : Lemma (ok (tagged v)) =
     Atlas.KeySchedule.ActiveClassicalPreplay.equal_draw (A.directory bs) f.hello f.x f.p256 src ticks ep av cap v;
     slots f.x db build ready (SH.send_room ep.conn) cap ticks v;
     drawn f.x db build ready (SH.send_room ep.conn) cap ticks (tagged v);
+    reveal_opaque (`%drawn_hit) (drawn_hit f.x db st (tagged v));
     leaf b k id offered cap st c src ticks ep f.x peer j limit p parse db run v in
   FStar.Classical.forall_intro each;
   Cut.arbitrary_peer_cut keys bs f clock tail () b id offered cap st c src ticks ep peer p parse db;
   J.marginal p parse f.x db (RNG.ideal_source f.policy) f.policy (St.representative h) build ready (SH.send_room ep.conn) cap ticks;
-  join f.x peer db left right d (T.step b k st act) (E.run turn (Focus.step p f.x parse) db) ok
+  J.attempted_guard f.x db (shares st) (RNG.ideal_source f.policy) f.policy (St.representative h);
+  join f.x peer db (shares st) left right d (T.step b k st act) (E.run turn (Focus.step p f.x parse) db) ok
 
 module Bind = Atlas.KeySchedule.ActiveAppPlanBind
 module O = SSProve.Oracle
@@ -406,17 +434,17 @@ let clocked_law (#a:Type0) (h:N.rng_history) (parse:TLS.Check.transcript) (limit
   (peer:TLS13.Crypto.Spec.x25519_public) (finish:resume a) (step:E.handler Core.request Core.response DB.state)
   (d:D.dist sample) : D.dist (resumed a) = D.bind d (clocked_joint h parse limit peer finish step)
 
-let clocked_core (#a:Type0) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions) (db:DB.state)
+let clocked_core (#a:Type0) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions) (db:DB.state) (xs:list nat)
   (policy:RNG.failure_policy) (h:N.rng_history) (limit:nat) (peer:TLS13.Crypto.Spec.x25519_public)
   (build:Flight.builder) (ready room:bool) (cap:nat) (ticks:pos) (finish:resume a)
   (left:J.draw -> T.state Ep.local) (test:E.result (a & DB.state) -> Tot real) :
   Lemma (let step = Focus.step p f parse in let d = RNG.ideal_source policy (St.representative h) 128 in
-    let tag = mark f peer db left (J.endpoint f db build ready room cap ticks) in
+    let tag = mark f peer db xs left (J.endpoint f db build ready room cap ticks) in
     D.expect #(resumed a) (D.bind #sample #(resumed a) (D.map #J.draw #sample tag d) (clocked_joint h parse limit peer finish step)) (fun r -> test (snd r)) ==
       D.expect (E.run (clocked policy h parse limit peer build ready room cap ticks finish) step db) test) =
   [@@FStar.Attributes.inline_let_vc] let step = Focus.step p f parse in
   [@@FStar.Attributes.inline_let_vc] let d = RNG.ideal_source policy (St.representative h) 128 in
-  [@@FStar.Attributes.inline_let_vc] let tag = mark f peer db left (J.endpoint f db build ready room cap ticks) in
+  [@@FStar.Attributes.inline_let_vc] let tag = mark f peer db xs left (J.endpoint f db build ready room cap ticks) in
   [@@FStar.Attributes.inline_let_vc] let k = clocked_joint h parse limit peer finish step in
   [@@FStar.Attributes.inline_let_vc] let obs (r:resumed a) = test (snd r) in
   let fail:Peer.code a = O.Ret (finish (record_draw h false) Flight.failed None) in
@@ -555,7 +583,7 @@ let refresh_draw (#a:Type0) (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat)
   let h = st.world.rng in let d = RNG.ideal_source f.policy (St.representative h) 128 in
   let run = F.emit dir f.hello f.x f.p256 ep (min offered (B.length c.pending)) cap in
   let left v = J.advance b kernel id offered cap st c (run v) in
-  let tag = mark f.x peer db left (J.endpoint f.x db build ready room cap ticks) in
+  let tag = mark f.x peer db (shares st) left (J.endpoint f.x db build ready room cap ticks) in
   clocked_law h parse limit peer finish (Focus.step p f.x parse) (D.map #J.draw #sample tag d)
 
 private let same_endpoint (f:X.functions) (s:DB.state) (g h:Flight.builder{forall r pk. g r pk == h r pk})
@@ -584,7 +612,7 @@ let clocked_refresh (#a:Type0) (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:n
     D.expect law (fun r -> native_test (native (fst r))) == D.expect (T.step b kernel st act) native_test /\
     D.expect law (fun r -> core_test (snd r)) ==
       D.expect (E.run (clocked f.policy h parse limit peer build ready room cap ticks finish) step db) core_test /\
-    D.probability law (fun r -> hit (fst r)) <=. J.risk f.x db /\
+    D.probability law (fun r -> hit (fst r)) <=. J.guarded_risk f.x db (shares st) /\
     D.probability law (fun r -> mismatch (fst r)) == D.probability #J.draw d (Flight.probe_mismatch f.x peer) /\
     D.supported law (read_post p f.x db) /\ D.supported law (observed_read limit p parse f.x peer finish) /\
     D.supported law (pre_read b j limit p parse f.x st act db peer)) =
@@ -598,7 +626,7 @@ let clocked_refresh (#a:Type0) (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:n
   [@@FStar.Attributes.inline_let_vc] let room = SH.send_room ep.conn in
   [@@FStar.Attributes.inline_let_vc] let left v = J.advance b kernel id offered cap st c (run v) in
   [@@FStar.Attributes.inline_let_vc] let right = J.endpoint f.x db build ready room cap ticks in
-  [@@FStar.Attributes.inline_let_vc] let tag = mark f.x peer db left right in
+  [@@FStar.Attributes.inline_let_vc] let tag = mark f.x peer db (shares st) left right in
   [@@FStar.Attributes.inline_let_vc] let base = D.map #J.draw #sample tag d in
   let ok = related j limit p parse f.x st act db peer in
   let each (v:J.draw) : Lemma (ok (tag v)) =
@@ -607,6 +635,7 @@ let clocked_refresh (#a:Type0) (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:n
     same_endpoint f.x db build reference ready room cap ticks v;
     slots f.x db build ready room cap ticks v;
     drawn f.x db build ready room cap ticks (tag v);
+    reveal_opaque (`%drawn_hit) (drawn_hit f.x db st (tag v));
     leaf b kernel id offered cap st c src ticks ep f.x peer j limit p parse db run v in
   FStar.Classical.forall_intro each; D.supported_all #J.draw d (fun v -> ok (tag v)); D.supported_map #J.draw #sample d tag ok;
   [@@FStar.Attributes.inline_let_vc] let prior (z:sample) = ok z /\ scheduled b st act z in
@@ -626,11 +655,12 @@ let clocked_refresh (#a:Type0) (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:n
   D.supported_bind base next keep;
   assert (D.supported (clocked_law h parse limit peer finish step base) keep);
   Cut.arbitrary_peer_cut keys bs f clock tail () b id offered cap st c src ticks ep peer p parse db;
-  marginals f.x peer db left right d;
+  marginals f.x peer db (shares st) left right d;
+  J.attempted_guard f.x db (shares st) (RNG.ideal_source f.policy) f.policy (St.representative h);
   clocked_native j limit p parse f.x st act db peer finish base (fun z -> native_test (native z));
   D.expect_map_as #sample #(T.state Ep.local) base native native_test (fun z -> native_test (native z));
   assert (D.map native base == T.step b kernel st act);
   clocked_native j limit p parse f.x st act db peer finish base (D.indicator hit);
   clocked_native j limit p parse f.x st act db peer finish base (D.indicator mismatch);
   clocked_supported j limit p parse f.x st act db peer finish base;
-  clocked_core p parse f.x db f.policy h limit peer build ready room cap ticks finish left core_test
+  clocked_core p parse f.x db (shares st) f.policy h limit peer build ready room cap ticks finish left core_test

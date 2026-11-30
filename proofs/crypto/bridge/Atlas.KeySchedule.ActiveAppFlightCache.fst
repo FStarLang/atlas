@@ -188,12 +188,15 @@ let sound_map (ts ts':Slots.past) (xs:cache) (db db':DB.state) :
   FStar.Classical.forall_intro_2 each; archive_sound ts' xs db'
 
 private let issuance_offers (e:C.setup) (z:C.joint e) (act:N.action) (limit:nat) (peer:Cr.x25519_public)
-  (out:R.resumed state{R.pre_read e.limits e.index limit e.pr e.parse e.dh (fst z) act (snd z) peer out}) :
+  (out:R.resumed state{R.pre_read e.limits e.index limit e.pr e.parse e.dh (fst z) act (snd z) peer out /\ not (fst out).prior_hit}) :
   Lemma (match (fst out).core with | E.Win -> False | E.Normal (_,mid) ->
     Slots.offers e.dh (Proj.trace Ep.project (fst out).native.past) mid) =
   let sample,_ = out in let E.Normal (_,mid) = sample.core in
   let prior = Proj.trace Ep.project (fst z).past in let t::_ = sample.native.past in
-  Slots.offer_step e.dh prior (Proj.tick Ep.project t) (snd z) mid;
+  reveal_opaque (`%R.written_core) (R.written_core e.dh (snd z) sample);
+  reveal_opaque (`%R.drawn_hit) (R.drawn_hit e.dh (snd z) (fst z) sample);
+  assert (R.shares (fst z) == Atlas.KeySchedule.ActiveSeedTable.shares prior);
+  Slots.flight_offers e.pr e.parse e.dh prior (Proj.tick Ep.project t) (snd z) mid (R.exponent_of sample.draw) None;
   assert (Proj.trace Ep.project sample.native.past == Proj.tick Ep.project t::prior)
 
 private let read_entry (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:Atlas.KeySchedule.X25519.functions)
@@ -318,11 +321,12 @@ let sampled (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     law == refresh_draw (Alias.directory bs) f e z old id offered cap c ep limit p /\
     D.expect law (fun out -> l (R.native (fst out))) == D.expect (T.step e.limits e.kernel (fst z) act) l /\
     D.expect law (fun out -> r (snd out)) == D.expect (E.run (command e f.hello f.policy ctl id offered cap limit p) (C.step e) (snd z)) r /\
-    D.probability law (fun out -> R.hit (fst out)) <=. Shared.risk f.x (snd z) /\
+    D.probability law (fun out -> R.hit (fst out)) <=. Shared.guarded_risk f.x (snd z) (R.shares (fst z)) /\
     D.probability law (fun out -> R.mismatch (fst out)) == D.probability #Shared.draw
       (RNG.ideal_source f.policy (St.representative ctl.base.rng) 128) (F.probe_mismatch f.x p.pk) /\
     D.supported law (R.read_post e.pr e.dh (snd z)) /\
     D.supported law (R.pre_read e.limits e.index limit e.pr e.parse e.dh (fst z) act (snd z) p.pk) /\
+    D.supported law (R.observed_read limit e.pr e.parse e.dh p.pk (finish e.index ctl id offered cap p.pk)) /\
     D.supported law (fun out -> not (fst out).prior_hit /\ not (fst out).mismatch ==>
       clean_result e z old id offered cap p.pk out /\ preserved e z old id out)}) =
   let st = fst z in let db = snd z in let act = N.Drive id offered cap in

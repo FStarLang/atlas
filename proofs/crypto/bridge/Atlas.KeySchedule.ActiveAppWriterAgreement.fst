@@ -524,6 +524,7 @@ let live_origin (id:N.sid) (out:Refresh.resumed F.state) = let sample = fst out 
 
 private let random_field (m:B.bytes_of_len 128) : r:C.secret{r == CL.raw_slice m 0 32} = FStar.Seq.slice m 0 32
 
+#push-options "--z3rlimit 40"
 let sampled_birth (d:N.directory) (e:Controller.setup) (z:Controller.joint e)
   (v:I.image{I.gate (Atlas.KeySchedule.ActiveRefreshInterpreter.leaves d) v.ep})
   (peer:C.x25519_public{H.peer_selected v.ep.conn peer}) (codec:G.functions) (x:X.functions{X.realizes x /\ e.dh == x})
@@ -556,6 +557,7 @@ let sampled_birth (d:N.directory) (e:Controller.setup) (z:Controller.joint e)
   birth d v peer codec x p (min offered (B.length c.pending)) cap material shared slot
     (Proj.trace Ep.project sample.native.past) db (Some? (mid.DB.exponents (DH.encode peer)));
   assert (linked cell.local slot (Proj.trace Ep.project sample.native.past) db)
+#pop-options
 
 module Plan = Atlas.KeySchedule.ActiveAppFlightPlan
 module RNG = Atlas.KeySchedule.RandomTrace
@@ -616,7 +618,7 @@ let draw_origins (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat)
   [@@FStar.Attributes.inline_let_vc] let left v = Joint.advance e.limits e.kernel id offered cap st c
     (G.issue dir f.hello f.x f.p256 ep (min offered (B.length c.pending)) cap v) in
   [@@FStar.Attributes.inline_let_vc] let right = Joint.endpoint f.x db (Plan.build f.hello p.flight) (Flight.probe f.x p.pk) (Plan.room p.flight) cap p.ticks in
-  [@@FStar.Attributes.inline_let_vc] let tag = Refresh.mark f.x p.pk db left right in
+  [@@FStar.Attributes.inline_let_vc] let tag = Refresh.mark f.x p.pk db (Refresh.shares st) left right in
   [@@FStar.Attributes.inline_let_vc] let prior (sample:Refresh.sample) = sample.native == left sample.draw /\ sample.core == right sample.draw in
   [@@FStar.Attributes.inline_let_vc] let base = D.map #Joint.draw #Refresh.sample tag d in
   [@@FStar.Attributes.inline_let_vc] let finish = F.finish e.index {F.base=Controller.pc e z;flights=old} id offered cap p.pk in
@@ -631,6 +633,7 @@ let refresh_origins (st:T.state Ep.local) (db:DB.state) (old:F.cache) (id:N.sid)
   let sample = fst out in not sample.prior_hit /\ not sample.mismatch ==>
     live_origin id out /\ (forall j. origin_at st db old j ==> live_origin j out)
 
+#push-options "--z3rlimit 40"
 let refresh_link (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   (keys:Atlas.KeySchedule.ActiveCredentialUnion.provisioning count) (bs:list (Alias.binding keys)) (f:End.parameters pub time n)
   (clock:FStar.SizeT.t) (tail:N.kernel Ep.local{X.realizes f.x /\ Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256})
@@ -665,3 +668,4 @@ let refresh_link (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:po
   FStar.Classical.forall_intro each;
   D.supported_conj law origin clean;
   D.supported_mono law (fun out -> origin out /\ clean out) post
+#pop-options

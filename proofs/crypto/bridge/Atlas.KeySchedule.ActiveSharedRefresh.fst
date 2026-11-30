@@ -78,6 +78,32 @@ let attempted (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functi
     (D.probability (Prior.generated p parse f s) Prior.event);
   discount w (D.probability (Prior.generated p parse f s) Prior.event)
 
+// A refresh draw hitting any listed share, not just the DH-log endpoints.
+let guard (s:DB.state) (xs:list nat) = L.append (Prior.prior s) xs
+let guarded_hit (f:X.functions) (s:DB.state) (xs:list nat) (d:draw) = match d with
+  | None -> false
+  | Some v -> Prior.hits (Prior.public f) (guard s xs) (Flight.exponent v)
+let guarded_risk (f:X.functions) (s:DB.state) (xs:list nat) =
+  Prior.charge #C.x25519_private (E.sample 32) (Prior.public f) (guard s xs)
+
+let widen (f:X.functions) (s:DB.state) (xs:list nat) (d:draw) : Lemma (hit f s d ==> guarded_hit f s xs d) =
+  match d with | None -> () | Some v -> L.append_mem (Prior.prior s) xs (Prior.public f (Flight.exponent v))
+
+let attempted_guard (f:X.functions) (s:DB.state) (xs:list nat)
+  (rng:RNG.source) (policy:RNG.failure_policy{RNG.per_call rng policy}) (hist:RNG.trace) :
+  Lemma (D.probability #draw (rng hist 128) (guarded_hit f s xs) <=. guarded_risk f s xs) =
+  let w = policy (TLS13.Crypto.RandomTrace.public_history hist) 128 in
+  let ys = guard s xs in
+  let ok = D.indicator #C.x25519_private (Prior.hits (Prior.public f) ys) in
+  seed_mean w ok;
+  let one (v:draw) : Lemma (observe_seed ok v == D.indicator (guarded_hit f s xs) v) = match v with | None | Some _ -> () in
+  FStar.Classical.forall_intro one;
+  D.expect_ext #draw (E.attempt 128 w) (observe_seed ok) (D.indicator (guarded_hit f s xs));
+  assert (D.probability #draw (rng hist 128) (guarded_hit f s xs) == D.probability #draw (E.attempt 128 w) (guarded_hit f s xs));
+  Prior.bound #C.x25519_private (E.sample 32) (Prior.public f) ys;
+  D.probability_bounds #C.x25519_private (E.sample 32) (Prior.hits (Prior.public f) ys);
+  discount w (D.probability #C.x25519_private (E.sample 32) (Prior.hits (Prior.public f) ys))
+
 let issued (s:DB.state) (r:Flight.receipt) =
   match r.issued with | None -> false | Some (pk,_) -> L.mem pk (Prior.prior s)
 
