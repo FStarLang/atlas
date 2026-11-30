@@ -33,7 +33,8 @@ let boundary (e:C.setup) (v:branch e) : W.boundary Ep.local F.state =
 let marked (out:R.resumed F.state) = (fst out).prior_hit || (fst out).mismatch
 let usable (e:C.setup) (out:R.resumed F.state) =
   let sample,result = out in match result with | E.Win -> False | E.Normal (s,db) ->
-    C.valid e.limits e.pr e.dh sample.native db /\ (not (marked out) ==>
+    Atlas.KeySchedule.ActiveSharedSchedule.valid e.pr db /\ Atlas.KeySchedule.ActiveSharedDH.roots db /\
+    (not (marked out) ==> C.valid e.limits e.pr e.dh sample.native db /\
       s.base == C.observed e.index sample.native /\ F.sound (Proj.trace Ep.project sample.native.past) s.flights db)
 
 let pack (e:C.setup) (out:R.resumed F.state{usable e out}) :
@@ -68,15 +69,17 @@ let union (raw:D.dist (R.resumed F.state)) :
 let refresh_invariant (e:C.setup{Atlas.KeySchedule.X25519.realizes e.dh}) (z:F.aligned e) (id offered cap limit:nat) (peer:TLS13.Crypto.Spec.x25519_public)
   (out:R.resumed F.state{let joint,xs = z in let st,db = joint in
     R.pre_read e.limits e.index limit e.pr e.parse e.dh st (N.Drive id offered cap) db peer out /\
-    R.read_post e.pr e.dh db out /\ (not (marked out) ==>
+    R.read_post e.pr e.dh db out /\
+    R.observed_read limit e.pr e.parse e.dh peer (F.finish e.index {base=C.pc e joint;flights=xs} id offered cap peer) out /\
+    (not (marked out) ==>
       F.clean_result e joint xs id offered cap peer out /\ F.preserved e joint xs id out)}) :
   Lemma (usable e out) =
   let joint,xs = z in let st,db = joint in let sample,result = out in let E.Normal (s,next) = result in
   C.rooted db next;
-  let t::_ = sample.native.past in let ts = Proj.trace Ep.project st.past in
-  Slots.offer_step e.dh ts (Proj.tick Ep.project t) db next;
-  assert (Proj.trace Ep.project sample.native.past == Proj.tick Ep.project t::ts);
-  if not (marked out) then F.refresh_sound e joint xs id offered cap peer out
+  if not (marked out) then (
+    C.flight_valid e joint (N.Drive id offered cap) limit peer
+      (F.finish e.index {base=C.pc e joint;flights=xs} id offered cap peer) out;
+    F.refresh_sound e joint xs id offered cap peer out)
 
 module End = Atlas.KeySchedule.ActiveClassicalEndpoints
 module Alias = Atlas.KeySchedule.ActiveAliases
@@ -101,7 +104,7 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     (forall l. D.expect d (fun v -> l (fst (boundary e v))) == D.expect (T.step e.limits e.kernel st act) l) /\
     (match refresh_tick e f.hello f.policy s id offered cap limit with | None -> False | Some cmd ->
       forall r. D.expect d (fun v -> r (snd (boundary e v))) == D.expect (E.run cmd (C.step e) db) r) /\
-    D.probability d Inr? <=. Shared.risk f.x db +. D.probability #Shared.draw
+    D.probability d Inr? <=. Shared.guarded_risk f.x db (R.shares st) +. D.probability #Shared.draw
       (RNG.ideal_source f.policy (Atlas.KeySchedule.ActiveClientStart.representative s.base.rng) 128)
       (Atlas.KeySchedule.ActivePairHelloGame.probe_mismatch f.x p.pk)}) =
   let joint,xs = z in let st,db = joint in let s = F.control e z in let act = N.Drive id offered cap in
@@ -112,12 +115,14 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   let b = R.read_post #F.state e.pr e.dh db in
   [@@FStar.Attributes.inline_let_vc] let clean (out:R.resumed F.state) = not (fst out).prior_hit /\ not (fst out).mismatch ==>
     F.clean_result e joint xs id offered cap p.pk out /\ F.preserved e joint xs id out in
-  D.supported_conj raw a b; D.supported_conj raw (fun v -> a v /\ b v) clean;
+  let seen = R.observed_read limit e.pr e.parse e.dh p.pk (F.finish e.index s id offered cap p.pk) in
+  D.supported_conj raw a b; D.supported_conj raw (fun v -> a v /\ b v) seen;
+  D.supported_conj raw (fun v -> (a v /\ b v) /\ seen v) clean;
   [@@FStar.Attributes.inline_let_vc] let ok = usable e in
-  let each (out:R.resumed F.state) : Lemma ((a out /\ b out) /\ clean out ==> ok out) =
-    introduce (a out /\ b out) /\ clean out ==> ok out with
+  let each (out:R.resumed F.state) : Lemma (((a out /\ b out) /\ seen out) /\ clean out ==> ok out) =
+    introduce ((a out /\ b out) /\ seen out) /\ clean out ==> ok out with
       (refresh_invariant e z id offered cap limit p.pk out) in
-  FStar.Classical.forall_intro each; D.supported_mono raw (fun v -> (a v /\ b v) /\ clean v) ok;
+  FStar.Classical.forall_intro each; D.supported_mono raw (fun v -> ((a v /\ b v) /\ seen v) /\ clean v) ok;
   let d = C.supported_map ok (pack e) raw in
   let left (l:T.state Ep.local -> Tot real) : Lemma (D.expect d (fun v -> l (fst (boundary e v))) == D.expect (T.step e.limits e.kernel st act) l) =
     let _ = establish l (fun _ -> 0.0R) in

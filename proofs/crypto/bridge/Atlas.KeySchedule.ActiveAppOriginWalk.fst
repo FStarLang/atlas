@@ -86,7 +86,7 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     (forall l. D.expect d (fun b -> l (fst (boundary e b))) == D.expect (T.step e.limits e.kernel st act) l) /\
     (forall r. D.expect d (fun b -> r (snd (boundary e b))) ==
       D.expect (E.run (F.command e f.hello f.policy s id offered cap limit p) (C.step e) db) r) /\
-    D.probability d Inr? <=. Risk.risk f.x db +. D.probability #Risk.draw
+    D.probability d Inr? <=. Risk.guarded_risk f.x db (C.shares e (fst z)) +. D.probability #Risk.draw
       (RNG.ideal_source f.policy (Atlas.KeySchedule.ActiveClientStart.representative s.base.rng) 128)
       (Atlas.KeySchedule.ActivePairHelloGame.probe_mismatch f.x p.pk)}) =
   [@@FStar.Attributes.inline_let_vc] let joint = fst z in
@@ -103,12 +103,14 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   [@@FStar.Attributes.inline_let_vc] let clean (out:Refresh.resumed F.state) = not (fst out).prior_hit /\ not (fst out).mismatch ==>
     F.clean_result e joint xs id offered cap p.pk out /\ F.preserved e joint xs id out in
   [@@FStar.Attributes.inline_let_vc] let origins = Ag.refresh_origins st db xs id in
-  D.supported_conj raw a b; D.supported_conj raw (fun out -> a out /\ b out) clean;
-  D.supported_conj raw (fun out -> (a out /\ b out) /\ clean out) origins;
-  let each (out:Refresh.resumed F.state) : Lemma (((a out /\ b out) /\ clean out) /\ origins out ==> usable e out) =
+  let seen = Refresh.observed_read limit e.pr e.parse e.dh p.pk (F.finish e.index s id offered cap p.pk) in
+  D.supported_conj raw a b; D.supported_conj raw (fun out -> a out /\ b out) seen;
+  D.supported_conj raw (fun out -> (a out /\ b out) /\ seen out) clean;
+  D.supported_conj raw (fun out -> ((a out /\ b out) /\ seen out) /\ clean out) origins;
+  let each (out:Refresh.resumed F.state) : Lemma ((((a out /\ b out) /\ seen out) /\ clean out) /\ origins out ==> usable e out) =
     introduce _ ==> _ with (CW.refresh_invariant e z id offered cap limit p.pk out) in
   FStar.Classical.forall_intro each;
-  D.supported_mono raw (fun out -> ((a out /\ b out) /\ clean out) /\ origins out) (usable e);
+  D.supported_mono raw (fun out -> (((a out /\ b out) /\ seen out) /\ clean out) /\ origins out) (usable e);
   [@@FStar.Attributes.inline_let_vc] let d = C.supported_map (usable e) (pack e) raw in
   let left (l:T.state Ep.local -> Tot real) : Lemma (D.expect d (fun b -> l (fst (boundary e b))) == D.expect (T.step e.limits e.kernel st act) l) =
     let drawn = establish l (fun _ -> 0.0R) in

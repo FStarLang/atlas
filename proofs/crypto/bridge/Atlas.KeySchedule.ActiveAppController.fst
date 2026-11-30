@@ -35,7 +35,7 @@ let valid (b:N.limits) (p:TLS.Crypto.primitives) (f:X.functions) (st:T.state Ep.
 let initial (b:N.limits) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions) (j:nat) :
   Lemma (let st:T.state Ep.local = {world=N.initial b;past=[]} in
     observed j st == start /\ valid b p f st DB.initial) =
-  Q.initial #Ep.local b; J.initial #Ep.local ();
+  Q.initial #Ep.local b; J.initial #Ep.local (); Slots.initial f;
   Root.prefix p parse (Atlas.KeySchedule.DH.completion f) (O.Ret ())
 
 let admin (#n:nat) (decode:Client.decoder n) (cs:Q.certificates{Q.largest cs <= n})
@@ -260,9 +260,13 @@ let client_tick (e:setup) (policy:Atlas.KeySchedule.RandomTrace.failure_policy) 
   (cfg:TLS13.Spec.StateMachine.connection_config) (v:control) (act:N.action) : Sched.code control =
   O.bind (Focus.startup policy v.rng (Game.send p cfg)) (fun r -> O.Ret (received e.index v act r))
 
+let shares (e:setup) (z:joint e) = Atlas.KeySchedule.ActiveSeedTable.shares (Proj.trace Ep.project (fst z).past)
+let exposure (e:setup) (z:joint e) (out:EH.end_of_turn) = Risk.exposed (shares e z) (snd z) out
+
 let issued (e:setup) (z:joint e) (a:N.action) (v:Start.pair) =
   match snd v with | E.Win -> False | E.Normal (receipt,s) ->
-    valid e.limits e.pr e.dh (fst v) s /\ observed e.index (fst v) == received e.index (pc e z) a receipt
+    Store.valid e.pr s /\ Root.roots s /\ (not (exposure e z (snd v)) ==> valid e.limits e.pr e.dh (fst v) s) /\
+    observed e.index (fst v) == received e.index (pc e z) a receipt
 
 let rooted (s u:DB.state{Root.roots s /\ TLS.StateExtension.extends s u}) : Lemma (Root.roots u) =
   let zero:TLS.Store.stored = {value=TLS.Secrets.zeros 256;honest=false} in
@@ -278,7 +282,7 @@ let issuance (e:setup) (z:joint e) (a:N.action)
 
 let at_start (e:setup) (z:joint e) (a:N.action) (v:Start.pair{issued e z a v}) : choice e =
   let u,out = v in let E.Normal (receipt,s) = out in
-  if Risk.stale (snd z) out then Inr (u,E.Normal (received e.index (pc e z) a receipt,s)) else Inl (u,s)
+  if exposure e z out then Inr (u,E.Normal (received e.index (pc e z) a receipt,s)) else Inl (u,s)
 
 let rec supported_map (#a #b:Type0) (ok:a -> prop) (f:(v:a{ok v} -> Tot b)) (d:D.dist a{D.supported d ok}) :
   Tot (D.dist b) (decreases d) =
@@ -308,7 +312,7 @@ let startup_law (e:setup) (z:joint e) (a:N.action) (policy:Atlas.KeySchedule.Ran
     (forall l. D.expect d (fun v -> l (fst (boundary #e.limits #e.pr #e.dh e.index v))) == D.expect (T.step e.limits e.kernel (fst z) a) l) /\
     (forall r. D.expect d (fun v -> r (snd (boundary #e.limits #e.pr #e.dh e.index v))) ==
       D.expect (E.run (client_tick e policy p cfg (pc e z) a) (step e) (snd z)) r) /\
-    D.probability d Inr? <=. JRefresh.risk e.dh (snd z)}) =
+    D.probability d Inr? <=. Risk.charge e.dh (shares e z) (snd z)}) =
   [@@FStar.Attributes.inline_let_vc] let ok = issued e z a in
   [@@FStar.Attributes.inline_let_vc] let stamp = at_start e z a in
   [@@FStar.Attributes.inline_let_vc] let sync = Q.synchronized #Ep.local e.limits in
@@ -322,7 +326,7 @@ let startup_law (e:setup) (z:joint e) (a:N.action) (policy:Atlas.KeySchedule.Ran
   [@@FStar.Attributes.inline_let_vc] let out = boundary #e.limits #e.pr #e.dh e.index in
   [@@FStar.Attributes.inline_let_vc] let cmd = Focus.startup policy (pc e z).rng (Game.send p cfg) in
   [@@FStar.Attributes.inline_let_vc] let next (receipt:Game.receipt) : Sched.code control = O.Ret (received e.index (pc e z) a receipt) in
-  let each (v:Start.pair{ok v}) : Lemma (out (stamp v) == (fst v,read (snd v)) /\ Inr? (stamp v) == Risk.stale (snd z) (snd v)) =
+  let each (v:Start.pair{ok v}) : Lemma (out (stamp v) == (fst v,read (snd v)) /\ Inr? (stamp v) == exposure e z (snd v)) =
     match v with | _,E.Win -> false_elim () | _,E.Normal _ -> () in
   FStar.Classical.forall_intro each;
   let left (l:T.state Ep.local -> Tot real) : Lemma (D.expect (supported_map ok stamp law) (fun v -> l (fst (out v))) ==
@@ -343,14 +347,14 @@ let startup_law (e:setup) (z:joint e) (a:N.action) (policy:Atlas.KeySchedule.Ran
     assert (D.expect #EH.end_of_turn (E.run cmd (step e) (snd z)) score ==
       D.expect (E.run (O.bind cmd next) (step e) (snd z)) r) in
   FStar.Classical.forall_intro left; FStar.Classical.forall_intro right;
-  [@@FStar.Attributes.inline_let_vc] let stale = Risk.stale (snd z) in
+  [@@FStar.Attributes.inline_let_vc] let stale = Risk.exposed (shares e z) (snd z) in
   projected ok stamp law (D.indicator Inr?) (fun v -> D.indicator #EH.end_of_turn stale (snd v));
   D.expect_map #Start.pair #EH.end_of_turn law snd (D.indicator #EH.end_of_turn stale);
   eliminate forall (t:EH.end_of_turn -> Tot real). D.expect #EH.end_of_turn (D.map snd law) t ==
     D.expect #EH.end_of_turn (E.run cmd (step e) (snd z)) t with (D.indicator #EH.end_of_turn stale);
-  Risk.checked_startup e.pr e.parse e.dh p cfg (snd z) policy (pc e z).rng ();
+  Risk.checked_exposed e.pr e.parse e.dh p cfg (shares e z) (snd z) policy (pc e z).rng ();
   assert (D.probability #(choice e) (supported_map ok stamp law) Inr? == D.probability #EH.end_of_turn (D.map snd law) stale);
-  assert (D.probability #EH.end_of_turn (E.run cmd (step e) (snd z)) stale <=. JRefresh.risk e.dh (snd z));
+  assert (D.probability #EH.end_of_turn (E.run cmd (step e) (snd z)) stale <=. Risk.charge e.dh (shares e z) (snd z));
   supported_map ok stamp law
 
 module Endpoints = Atlas.KeySchedule.ActiveClassicalEndpoints
@@ -419,7 +423,7 @@ let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     (forall l. D.expect d (fun v -> l (fst (boundary #e.limits #e.pr #e.dh e.index v))) == D.expect (T.step e.limits e.kernel (fst z) a) l) /\
     (forall r. D.expect d (fun v -> r (snd (boundary #e.limits #e.pr #e.dh e.index v))) ==
       D.expect (E.run (client_tick e f.policy f.p256 cfg (pc e z) a) (step e) (snd z)) r) /\
-    D.probability d Inr? <=. JRefresh.risk e.dh (snd z)}) =
+    D.probability d Inr? <=. Risk.charge e.dh (shares e z) (snd z)}) =
   let law = Start.startup_draw keys bs f clock tail e.limits id offered cap (fst z) c ticks ep e.pr e.parse e.index (snd z) in
   startup_law e z (N.Drive id offered cap) f.policy f.p256 ep.conn.cs_model.model_config () law
 
@@ -439,7 +443,49 @@ let marked (r:R.resumed control) = (fst r).prior_hit || (fst r).mismatch
 
 let flight_ready (e:setup) (z:joint e) (v:R.resumed control) =
   let sample,out = v in match out with | E.Win -> False | E.Normal (ct,s) ->
-    valid e.limits e.pr e.dh sample.native s /\ (not (marked v) ==> ct == observed e.index sample.native)
+    Store.valid e.pr s /\ Root.roots s /\
+    (not (marked v) ==> valid e.limits e.pr e.dh sample.native s /\ ct == observed e.index sample.native)
+
+module Slot = Atlas.KeySchedule.ActiveExponentPrefix
+module Pri = Atlas.KeySchedule.ActiveSharedPreplay
+module ST = Atlas.KeySchedule.ActiveSeedTable
+
+// A clean refresh turn (no guarded hit, no probe mismatch) keeps the offer table.
+let flight_valid (#a:Type0) (e:setup) (z:joint e) (act:N.action) (limit:nat) (peer:TLS13.Crypto.Spec.x25519_public)
+  (finish:R.resume a) (v:R.resumed a{R.read_post e.pr e.dh (snd z) v /\
+    R.pre_read e.limits e.index limit e.pr e.parse e.dh (fst z) act (snd z) peer v /\
+    R.observed_read limit e.pr e.parse e.dh peer finish v /\ not (fst v).prior_hit /\ not (fst v).mismatch}) :
+  Lemma (match snd v with | E.Win -> False | E.Normal (_,s) -> valid e.limits e.pr e.dh (fst v).native s) =
+  let sample,out = v in match sample.core,out with | E.Normal (receipt,mid),E.Normal (ct,s) ->
+  let st = sample.native in
+  rooted (snd z) s;
+  let tick::_ = st.past in let ts = Proj.trace Ep.project (fst z).past in
+  let t = Proj.tick Ep.project tick in
+  assert (Proj.trace Ep.project st.past == t::ts);
+  reveal_opaque (`%R.written_core) (R.written_core e.dh (snd z) sample);
+  reveal_opaque (`%R.drawn_hit) (R.drawn_hit e.dh (snd z) (fst z) sample);
+  [@@FStar.Attributes.inline_let_vc] let sk = R.exponent_of sample.draw in
+  assert (mid == Slot.advance e.dh (snd z) sk);
+  assert (R.shares (fst z) == ST.shares ts);
+  assert (match sk with | None -> True | Some k -> not (L.mem (Slot.key e.dh k) (L.append (Pri.prior (snd z)) (ST.shares ts))));
+  (match receipt.Flight.issued with
+   | None -> Slots.flight_offers e.pr e.parse e.dh ts t (snd z) s sk None
+   | Some (y,raw) ->
+     let msg = Atlas.KeySchedule.Encoding.from_bytes raw in
+     if TLS13.Bytes.length raw <= limit && Atlas.KeySchedule.ActivePairPrivateGenerate.matches e.parse (DH.encode peer) y msg then (
+       eliminate exists material key. sample.draw == Some material /\ e.dh.shared (Flight.exponent material) peer == Some key /\
+         Atlas.KeySchedule.ActiveAppPeerFlight.readback e.pr e.parse e.dh mid s (DH.encode peer) y key raw /\
+         ct == finish st.world.rng receipt (Some (R.replies e.pr
+           (Atlas.KeySchedule.NoPSKExecution.make_nodes (DH.encode peer) y msg msg) mid (DH.encode peer) key raw))
+       with (assert (sk == Some (Flight.exponent material));
+         assert (e.dh.shared (Flight.exponent material) peer == Some key);
+         R.issued_key e.dh sample y material;
+         assert (y == Slot.key e.dh (Flight.exponent material));
+         assert (mid == Slot.advance e.dh (snd z) (Some (Flight.exponent material)));
+         Slots.flight_offers e.pr e.parse e.dh ts t (snd z) s (Some (Flight.exponent material)) (Some (peer,key,raw))))
+     else Slots.flight_offers e.pr e.parse e.dh ts t (snd z) s sk None);
+  assert (valid e.limits e.pr e.dh st s)
+  | _ -> false_elim ()
 
 let flight_proof (e:setup) (z:joint e) (act:N.action) (limit:nat) (peer:TLS13.Crypto.Spec.x25519_public)
   (v:R.resumed control{R.read_post e.pr e.dh (snd z) v /\
@@ -449,11 +495,8 @@ let flight_proof (e:setup) (z:joint e) (act:N.action) (limit:nat) (peer:TLS13.Cr
   let sample,out = v in match sample.core,out with | E.Normal (receipt,mid),E.Normal (ct,s) ->
   let st = sample.native in
   rooted (snd z) s;
-  let tick::_ = st.past in let ts = Proj.trace Ep.project (fst z).past in
-  Slots.offer_step e.dh ts (Proj.tick Ep.project tick) (snd z) s;
-  assert (Proj.trace Ep.project st.past == Proj.tick Ep.project tick::ts);
-  assert (valid e.limits e.pr e.dh st s);
   if not (marked v) then (
+    flight_valid e z act limit peer (flight_end e z act) v;
     match receipt.Flight.issued with | None -> () | Some (y,raw) ->
     let msg = Atlas.KeySchedule.Encoding.from_bytes raw in
     if TLS13.Bytes.length raw <= limit && Atlas.KeySchedule.ActivePairPrivateGenerate.matches e.parse (DH.encode peer) y msg then (
@@ -530,7 +573,7 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
       (FlightPlan.room plan) cap ticks (flight_end e z act) in
     (forall l. D.expect law (fun v -> l (fst (boundary #e.limits #e.pr #e.dh e.index v))) == D.expect (T.step e.limits e.kernel (fst z) act) l) /\
     (forall r. D.expect law (fun v -> r (snd (boundary #e.limits #e.pr #e.dh e.index v))) == D.expect (E.run cmd (step e) (snd z)) r) /\
-    D.probability law Inr? <=. JRefresh.risk f.x (snd z) +.
+    D.probability law Inr? <=. JRefresh.guarded_risk f.x (snd z) (R.shares (fst z)) +.
       D.probability #JRefresh.draw (RNG.ideal_source f.policy (St.representative h) 128) (Flight.probe_mismatch f.x peer)}) =
   [@@FStar.Attributes.inline_let_vc] let st = fst z in
   [@@FStar.Attributes.inline_let_vc] let db = snd z in
@@ -546,7 +589,7 @@ let refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   let exact (l:T.state Ep.local -> Tot real) (r:E.result (control & DB.state) -> Tot real) :
     Lemma (D.expect raw (fun v -> l (R.native (fst v))) == D.expect (T.step e.limits e.kernel st act) l /\
       D.expect raw (fun v -> r (snd v)) == D.expect (E.run cmd (step e) db) r /\
-      D.probability raw (fun v -> R.hit (fst v)) <=. JRefresh.risk f.x db /\
+      D.probability raw (fun v -> R.hit (fst v)) <=. JRefresh.guarded_risk f.x db (R.shares st) /\
       D.probability raw (fun v -> R.mismatch (fst v)) == D.probability #JRefresh.draw d (Flight.probe_mismatch f.x peer) /\
       D.supported raw (R.read_post e.pr f.x db) /\ D.supported raw (R.observed_read limit e.pr e.parse f.x peer done_) /\
       D.supported raw (R.pre_read e.limits e.index limit e.pr e.parse f.x st act db peer)) =
@@ -590,7 +633,7 @@ let selected_refresh (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#coun
     (forall l. D.expect law (fun v -> l (fst (boundary #e.limits #e.pr #e.dh e.index v))) == D.expect (T.step e.limits e.kernel (fst z) act) l) /\
     (match refresh_tick e f.hello f.policy (pc e z) id offered cap limit with | None -> False | Some cmd ->
       (forall r. D.expect law (fun v -> r (snd (boundary #e.limits #e.pr #e.dh e.index v))) == D.expect (E.run cmd (step e) (snd z)) r)) /\
-    D.probability law Inr? <=. JRefresh.risk f.x (snd z) +.
+    D.probability law Inr? <=. JRefresh.guarded_risk f.x (snd z) (R.shares (fst z)) +.
       D.probability #JRefresh.draw (RNG.ideal_source f.policy (St.representative (pc e z).rng) 128) (Flight.probe_mismatch f.x p.pk)}) =
   FlightPlan.current (fst z).world (fst z).past id c p;
   [@@FStar.Attributes.inline_let_vc] let act = N.Drive id offered cap in

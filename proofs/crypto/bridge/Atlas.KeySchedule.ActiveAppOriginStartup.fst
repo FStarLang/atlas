@@ -46,7 +46,7 @@ let drive (limits:N.limits) (k:N.kernel Ep.local) (st:T.state Ep.local) (id offe
 
 let clean (e:C.setup) (z:W.state e) (out:Ledger.pair) =
   let u,result = out in match result with | E.Win -> False | E.Normal (_,after) ->
-    not (Risk.stale (snd (fst z)) result) ==> forall j. A.origin_at u after (snd z) j
+    not (Risk.exposed (C.shares e (fst z)) (snd (fst z)) result) ==> forall j. A.origin_at u after (snd z) j
 
 let frame (e:C.setup) (z:W.state e) (id offered cap:nat)
   (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.side == N.Client}) (out:Ledger.pair) :
@@ -56,7 +56,7 @@ let frame (e:C.setup) (z:W.state e) (id offered cap:nat)
   let st,db = fst z in let act = N.Drive id offered cap in let u,result = out in
   Hist.startup e.pr e.dh e.index st act db out;
   let E.Normal (_,after) = result in
-  if not (Risk.stale db result) then (
+  if not (Risk.exposed (C.shares e (fst z)) db result) then (
     let old = P.trace Ep.project st.past in let now = P.trace Ep.project u.past in
     let each (j:N.sid) : Lemma (A.origin_at u after (snd z) j) =
       match Cache.lookup j (snd z) with | None -> () | Some slot ->
@@ -77,9 +77,9 @@ let usable (e:C.setup) (z:W.state e) (a:N.action) (out:Ledger.pair) =
 
 let pack (e:C.setup) (z:W.state e) (a:N.action) (out:Ledger.pair{usable e z a out}) :
   b:W.branch e{W.boundary e b == (fst out,Startup.returned e (Cache.control e z) a (snd out)) /\
-    Inr? b == Risk.stale (snd (fst z)) (snd out)} =
+    Inr? b == Risk.exposed (C.shares e (fst z)) (snd (fst z)) (snd out)} =
   let u,result = out in let E.Normal (_,db) = result in
-  if Risk.stale (snd (fst z)) result then Inr (u,Startup.returned e (Cache.control e z) a result) else Inl ((u,db),snd z)
+  if Risk.exposed (C.shares e (fst z)) (snd (fst z)) result then Inr (u,Startup.returned e (Cache.control e z) a result) else Inl ((u,db),snd z)
 
 let lift (e:C.setup) (z:W.state e) (id offered cap:nat{let st = fst (fst z) in cap <= st.world.output_left /\ st.world.work_left > 0})
   (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Client})
@@ -89,7 +89,7 @@ let lift (e:C.setup) (z:W.state e) (id offered cap:nat{let st = fst (fst z) in c
     (forall l. D.expect d (fun b -> l (fst (W.boundary e b))) == D.expect (T.step e.limits e.kernel st a) l) /\
     (forall r. D.expect d (fun b -> r (snd (W.boundary e b))) ==
       D.expect raw (fun out -> r (Startup.returned e (Cache.control e z) a (snd out)))) /\
-    D.probability d Inr? == D.probability raw (fun out -> Risk.stale db (snd out))}) =
+    D.probability d Inr? == D.probability raw (fun out -> Risk.exposed (C.shares e (fst z)) db (snd out))}) =
   [@@FStar.Attributes.inline_let_vc] let st = fst (fst z) in
   [@@FStar.Attributes.inline_let_vc] let db = snd (fst z) in
   [@@FStar.Attributes.inline_let_vc] let a = N.Drive id offered cap in
@@ -111,8 +111,8 @@ let lift (e:C.setup) (z:W.state e) (id offered cap:nat{let st = fst (fst z) in c
     D.expect raw (fun out -> r (Startup.returned e (Cache.control e z) a (snd out)))) =
     C.projected (usable e z a) (pack e z a) raw (fun b -> r (snd (W.boundary e b))) (fun out -> r (Startup.returned e (Cache.control e z) a (snd out))) in
   FStar.Classical.forall_intro left; FStar.Classical.forall_intro right;
-  C.projected (usable e z a) (pack e z a) raw (D.indicator #(W.branch e) Inr?) (D.indicator #Ledger.pair (fun out -> Risk.stale db (snd out)));
-  assert (D.probability #(W.branch e) d Inr? == D.probability #Ledger.pair raw (fun out -> Risk.stale db (snd out))); d
+  C.projected (usable e z a) (pack e z a) raw (D.indicator #(W.branch e) Inr?) (D.indicator #Ledger.pair (fun out -> Risk.exposed (C.shares e (fst z)) db (snd out)));
+  assert (D.probability #(W.branch e) d Inr? == D.probability #Ledger.pair raw (fun out -> Risk.exposed (C.shares e (fst z)) db (snd out))); d
 
 let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   (keys:Prov.provisioning count) (bs:list (Alias.binding keys)) (f:End.parameters pub time n)
@@ -125,7 +125,7 @@ let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     let cmd = Startup.command e f.policy f.p256 ep.conn.cs_model.model_config (Cache.control e z) a in
     (forall l. D.expect d (fun b -> l (fst (W.boundary e b))) == D.expect (T.step e.limits e.kernel st a) l) /\
     (forall r. D.expect d (fun b -> r (snd (W.boundary e b))) == D.expect (E.run cmd (C.step e) db) r) /\
-    D.probability d Inr? <=. Atlas.KeySchedule.ActiveSharedRefresh.risk e.dh db}) =
+    D.probability d Inr? <=. Risk.charge e.dh (C.shares e (fst z)) db}) =
   [@@FStar.Attributes.inline_let_vc] let st = fst (fst z) in
   [@@FStar.Attributes.inline_let_vc] let db = snd (fst z) in
   [@@FStar.Attributes.inline_let_vc] let pc = Cache.control e z in
@@ -145,8 +145,8 @@ let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     D.expect_map #Ledger.pair #Shared.end_of_turn raw snd score;
     Startup.equivalent_at ds core score; Startup.scored e pc a head db r in
   FStar.Classical.forall_intro right;
-  [@@FStar.Attributes.inline_let_vc] let mark = D.indicator #Shared.end_of_turn (Risk.stale db) in
-  assert (D.probability #(W.branch e) d Inr? == D.probability #Ledger.pair raw (fun out -> Risk.stale db (snd out)));
-  D.expect_ext raw (D.indicator #Ledger.pair (fun out -> Risk.stale db (snd out))) (fun out -> mark (snd out));
+  [@@FStar.Attributes.inline_let_vc] let mark = D.indicator #Shared.end_of_turn (Risk.exposed (C.shares e (fst z)) db) in
+  assert (D.probability #(W.branch e) d Inr? == D.probability #Ledger.pair raw (fun out -> Risk.exposed (C.shares e (fst z)) db (snd out)));
+  D.expect_ext raw (D.indicator #Ledger.pair (fun out -> Risk.exposed (C.shares e (fst z)) db (snd out))) (fun out -> mark (snd out));
   D.expect_map #Ledger.pair #Shared.end_of_turn raw snd mark; Startup.equivalent_at ds core mark;
-  Risk.checked_startup e.pr e.parse e.dh f.p256 cfg db f.policy pc.base.rng (); d
+  Risk.checked_exposed e.pr e.parse e.dh f.p256 cfg (C.shares e (fst z)) db f.policy pc.base.rng (); d

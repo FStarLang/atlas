@@ -20,7 +20,7 @@ open FStar.Real
 
 let retained (e:C.setup) (z:F.aligned e) (sample:L.pair) =
   let u,out = sample in match out with | E.Win -> False | E.Normal (_,db) ->
-    not (Risk.stale (snd (fst z)) out) ==> F.sound (P.trace Ep.project u.past) (snd z) db
+    not (Risk.exposed (C.shares e (fst z)) (snd (fst z)) out) ==> F.sound (P.trace Ep.project u.past) (snd z) db
 
 let frame (e:C.setup) (z:F.aligned e) (a:N.action)
   (sample:L.pair{let st,db = fst z in L.related e.pr e.dh e.index st a db sample}) :
@@ -28,7 +28,7 @@ let frame (e:C.setup) (z:F.aligned e) (a:N.action)
   let joint,xs = z in let st,db = joint in let u,out = sample in
   Slots.startup e.pr e.dh e.index st a db sample;
   match out with | E.Win -> false_elim () | E.Normal (_,after) ->
-  if not (Risk.stale db out) then (
+  if not (Risk.exposed (C.shares e (fst z)) db out) then (
     let old = P.trace Ep.project st.past in let now = P.trace Ep.project u.past in
     let each (v:F.entry) (key:TLS13.Crypto.Spec.x25519_shared_secret) (bit:bool) :
       Lemma (F.tracked old v key bit db ==> F.tracked now v key bit after) =
@@ -56,22 +56,22 @@ let usable (e:C.setup) (z:F.aligned e) (a:N.action) (v:L.pair) =
 
 let pack (e:C.setup) (z:F.aligned e) (a:N.action) (v:L.pair{usable e z a v}) :
   b:W.branch e{W.boundary e b == (fst v,returned e (F.control e z) a (snd v)) /\
-    Inr? b == Risk.stale (snd (fst z)) (snd v)} =
+    Inr? b == Risk.exposed (C.shares e (fst z)) (snd (fst z)) (snd v)} =
   let u,out = v in let E.Normal (_,db) = out in
-  if Risk.stale (snd (fst z)) out then Inr (u,returned e (F.control e z) a out)
+  if Risk.exposed (C.shares e (fst z)) (snd (fst z)) out then Inr (u,returned e (F.control e z) a out)
   else Inl ((u,db),snd z)
 
-unfold let receipt_law (e:C.setup) (s:F.state) (a:N.action) (db:DB.state) (raw:D.dist Shared.end_of_turn) (law:D.dist (W.branch e)) =
+unfold let receipt_law (e:C.setup) (s:F.state) (a:N.action) (xs:list nat) (db:DB.state) (raw:D.dist Shared.end_of_turn) (law:D.dist (W.branch e)) =
   (forall (r:E.result (F.state & DB.state) -> Tot real).
     D.expect law (fun v -> r (snd (W.boundary e v))) == D.expect raw (fun out -> r (returned e s a out))) /\
-  D.probability #(W.branch e) law Inr? == D.probability raw (Risk.stale db)
+  D.probability #(W.branch e) law Inr? == D.probability raw (Risk.exposed xs db)
 
 let lift (e:C.setup) (z:F.aligned e) (a:N.action)
   (raw:D.dist L.pair{let st,db = fst z in D.map fst raw == T.step e.limits e.kernel st a /\
     D.supported raw (L.related e.pr e.dh e.index st a db)}) :
   Tot (law:D.dist (W.branch e){
     (forall l. D.expect law (fun v -> l (fst (W.boundary e v))) == D.expect (T.step e.limits e.kernel (fst (fst z)) a) l) /\
-    receipt_law e (F.control e z) a (snd (fst z)) (D.map #L.pair #Shared.end_of_turn snd raw) law}) =
+    receipt_law e (F.control e z) a (C.shares e (fst z)) (snd (fst z)) (D.map #L.pair #Shared.end_of_turn snd raw) law}) =
   let joint = fst z in let st = fst joint in let db = snd joint in
   [@@FStar.Attributes.inline_let_vc] let rel = L.related e.pr e.dh e.index st a db in
   [@@FStar.Attributes.inline_let_vc] let sync (v:L.pair) = Q.synchronized e.limits (fst v) in
@@ -93,7 +93,7 @@ let lift (e:C.setup) (z:F.aligned e) (a:N.action)
     C.projected ok tag raw (fun b -> r (snd (W.boundary e b))) (fun v -> score (snd v));
     D.expect_map #L.pair #Shared.end_of_turn raw snd score in
   FStar.Classical.forall_intro left; FStar.Classical.forall_intro right;
-  [@@FStar.Attributes.inline_let_vc] let stale = Risk.stale (snd (fst z)) in
+  [@@FStar.Attributes.inline_let_vc] let stale = Risk.exposed (C.shares e (fst z)) (snd (fst z)) in
   C.projected ok tag raw (D.indicator Inr?) (fun v -> D.indicator #Shared.end_of_turn stale (snd v));
   D.expect_map #L.pair #Shared.end_of_turn raw snd (D.indicator #Shared.end_of_turn stale);
   assert (D.probability #(W.branch e) law Inr? == D.probability #Shared.end_of_turn (D.map #L.pair #Shared.end_of_turn snd raw) stale);
@@ -133,16 +133,16 @@ let equivalent_at (#t:Type0) (x y:D.dist t{D.equivalent x y}) (score:t -> Tot re
   eliminate forall (test:t -> Tot real). D.expect x test == D.expect y test with score
 
 private let cost (e:C.setup) (p:Atlas.KeySchedule.ClientHelloSampling.p256_public_function)
-  (cfg:TLS13.Spec.StateMachine.connection_config) (db:DB.state)
+  (cfg:TLS13.Spec.StateMachine.connection_config) (xs:list nat) (db:DB.state)
   (policy:Atlas.KeySchedule.RandomTrace.failure_policy) (h:N.rng_history) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
   Lemma (D.probability #Shared.end_of_turn (E.run (Focus.startup policy h (Game.send p cfg)) (C.step e) db)
-    (Risk.stale db) <=. Atlas.KeySchedule.ActiveSharedRefresh.risk e.dh db) =
-  Risk.checked_startup e.pr e.parse e.dh p cfg db policy h ()
+    (Risk.exposed xs db) <=. Risk.charge e.dh xs db) =
+  Risk.checked_exposed e.pr e.parse e.dh p cfg xs db policy h ()
 
-private let transport (e:C.setup) (s:F.state) (a:N.action) (db:DB.state) (cmd:S.code Game.receipt)
+private let transport (e:C.setup) (s:F.state) (a:N.action) (xs:list nat) (db:DB.state) (cmd:S.code Game.receipt)
   (raw:D.dist Shared.end_of_turn{D.equivalent raw (E.run cmd (C.step e) db)})
-  (bound:real{D.probability #Shared.end_of_turn (E.run cmd (C.step e) db) (Risk.stale db) <=. bound})
-  (law:D.dist (W.branch e){receipt_law e s a db raw law}) :
+  (bound:real{D.probability #Shared.end_of_turn (E.run cmd (C.step e) db) (Risk.exposed xs db) <=. bound})
+  (law:D.dist (W.branch e){receipt_law e s a xs db raw law}) :
   Lemma ((forall (r:E.result (F.state & DB.state) -> Tot real). D.expect law (fun v -> r (snd (W.boundary e v))) ==
     D.expect (E.run (O.bind cmd (resume e s a)) (C.step e) db) r) /\ D.probability #(W.branch e) law Inr? <=. bound) =
   let test (r:E.result (F.state & DB.state) -> Tot real) : Lemma (D.expect law (fun v -> r (snd (W.boundary e v))) ==
@@ -161,7 +161,7 @@ private let transport (e:C.setup) (s:F.state) (a:N.action) (db:DB.state) (cmd:S.
     } in
   FStar.Classical.forall_intro test;
   eliminate forall (t:Shared.end_of_turn -> Tot real). D.expect raw t ==
-    D.expect (E.run cmd (C.step e) db) t with (D.indicator #Shared.end_of_turn (Risk.stale db))
+    D.expect (E.run cmd (C.step e) db) t with (D.indicator #Shared.end_of_turn (Risk.exposed xs db))
 
 let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
   (keys:Prov.provisioning count) (bs:list (Alias.binding keys)) (f:End.parameters pub time n)
@@ -174,11 +174,11 @@ let startup (#pub:N.public_setup) (#time:FStar.SizeT.t) (#n:nat) (#count:pos)
     let cmd = command e f.policy f.p256 ep.conn.cs_model.model_config (F.control e z) act in
     (forall l. D.expect law (fun v -> l (fst (W.boundary e v))) == D.expect (T.step e.limits e.kernel st act) l) /\
     (forall r. D.expect law (fun v -> r (snd (W.boundary e v))) == D.expect (E.run cmd (C.step e) db) r) /\
-    D.probability law Inr? <=. Atlas.KeySchedule.ActiveSharedRefresh.risk e.dh db}) =
+    D.probability law Inr? <=. Risk.charge e.dh (C.shares e (fst z)) db}) =
   let st = fst (fst z) in let db = snd (fst z) in let s = F.control e z in let act = N.Drive id offered cap in let cfg = ep.conn.cs_model.model_config in
   let raw = L.startup_draw keys bs f clock tail e.limits id offered cap st cell ticks ep e.pr e.parse e.index db in
   let law = lift e z act raw in
   [@@FStar.Attributes.inline_let_vc] let cmd = Focus.startup f.policy s.base.rng (Game.send f.p256 cfg) in
-  cost e f.p256 cfg (snd (fst z)) f.policy s.base.rng ();
-  transport e (F.control e z) act (snd (fst z)) cmd (D.map #L.pair #Shared.end_of_turn snd raw) (Atlas.KeySchedule.ActiveSharedRefresh.risk e.dh db) law;
+  cost e f.p256 cfg (C.shares e (fst z)) (snd (fst z)) f.policy s.base.rng ();
+  transport e (F.control e z) act (C.shares e (fst z)) (snd (fst z)) cmd (D.map #L.pair #Shared.end_of_turn snd raw) (Risk.charge e.dh (C.shares e (fst z)) db) law;
   law

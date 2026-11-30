@@ -270,7 +270,8 @@ let advanced (e:C.setup) (z:O.state e) (id offered cap:nat{cap <= (fst (fst z)).
   (c:N.cell Ep.local{(fst (fst z)).world.at id == Some c /\ c.live /\ c.side == N.Client /\
     Some? c.local.conn.cs_model.model_handshake.hs_start})
   (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap{q.draws == []})
-  (after:DB.state{S.valid e.pr after /\ Ext.extends (snd (fst z)) after /\ after.DB.exponents == (snd (fst z)).DB.exponents}) :
+  (after:DB.state{S.valid e.pr after /\ Ext.extends (snd (fst z)) after /\ after.DB.exponents == (snd (fst z)).DB.exponents /\
+    (Atlas.KeySchedule.ActiveSeedTable.rows e.dh (snd (fst z)) ==> Atlas.KeySchedule.ActiveSeedTable.rows e.dh after)}) :
   GTot (u:O.state e{let st,db = fst z in let act = N.Drive id offered cap in
     fst (fst u) == T.driven e.kernel st id c (min offered (B.length c.pending)) cap
       (min e.limits.per_drive st.world.work_left) act q /\
@@ -288,6 +289,7 @@ let advanced (e:C.setup) (z:O.state e) (id offered cap:nat{cap <= (fst (fst z)).
   C.rooted db after;
   Led.grow st next head db after;
   assert (Led.preserves_slots e.dh db after);
+  assert (Atlas.KeySchedule.ActiveSeedTable.kept db after /\ Atlas.KeySchedule.ActiveExponentPrefix.populated e.dh after);
   PH.offer_step e.dh past t db after;
   assert (C.valid e.limits e.pr e.dh next after /\ Proj.trace Ep.project next.past == t::past);
   Atlas.KeySchedule.ActiveSessionChain.drive_table w id c av cap work q;
@@ -301,6 +303,14 @@ let advanced (e:C.setup) (z:O.state e) (id offered cap:nat{cap <= (fst (fst z)).
 
 // The Core run of a selected miss command from a state where the client
 // share has resident exponent ex.
+private let combined_rows (f:Atlas.KeySchedule.X25519.functions) (db:DB.state) (yy xx ex:nat) (after:DB.state) :
+  Lemma (requires Atlas.KeySchedule.ActiveSeedTable.rows f db /\ db.DB.exponents yy == Some ex /\
+      after.DB.exponents == db.DB.exponents /\
+      after.DB.stores TLS.Types.DH == (Atlas.KeySchedule.ActiveAppPeerCombine.installed db yy xx (DH.shared f ex xx)).DB.stores TLS.Types.DH)
+    (ensures Atlas.KeySchedule.ActiveSeedTable.rows f after) =
+  Atlas.KeySchedule.ActiveSeedTable.combine f db yy xx ex;
+  Atlas.KeySchedule.ActiveSeedTable.frame f (Atlas.KeySchedule.ActiveAppPeerCombine.installed db yy xx (DH.shared f ex xx)) after
+
 private let core_run (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n)
   (e:C.setup) (d:N.directory) (name:TLS13.Types.hostname) (id offered cap j:nat) (s:F.state) (st:Keyed.stage) (x:W.local)
   (own peer:Cr.x25519_public) (ex:nat)
@@ -311,6 +321,7 @@ private let core_run (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (
     let m = M.no_psk e.pr (MC.value e.dh db yy xx ex) t t in
     let cmd = PF.program xx yy (NP.make_nodes xx yy t t) (finish rt f d name id offered cap x j s st) in
     S.valid e.pr after /\ Ext.extends db after /\ after.DB.exponents == db.DB.exponents /\
+    (Atlas.KeySchedule.ActiveSeedTable.rows e.dh db ==> Atlas.KeySchedule.ActiveSeedTable.rows e.dh after) /\
     E.run cmd (C.step e) db ==
       D.Return (E.Normal ((match keyed_reply rt f d name id offered cap x m.M.server_handshake m.M.client_handshake st with
         | Some (out,status,ev) -> Turn.observed_event j s id offered cap (N.Output out status) ev
@@ -333,6 +344,7 @@ private let core_run (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (
    | Some (o,status,ev) ->
      assert (k ca sa == Oracle.Ret (Turn.observed_event j s id offered cap (N.Output o status) ev))
    | None -> assert (k ca sa == Oracle.Ret s));
+  FStar.Classical.move_requires (combined_rows e.dh db yy xx ex) after;
   after
 
 #push-options "--z3rlimit 160"
@@ -461,7 +473,9 @@ let command_normal (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:
    | Some (out,status,ev) -> observed_backed e.index s id offered cap (N.Output out status) ev after
    | None -> ());
   assert (Fin.backed next after);
-  assert (E.run cmd (C.step e) db == D.Return (E.Normal (next,after)))
+  assert (E.run cmd (C.step e) db == D.Return (E.Normal (next,after)));
+  assert (CW.normal e cmd db);
+  assert (D.supported (E.run cmd (C.step e) db) (SSProve.Hoare.outcome Fin.backed))
 #pop-options
 
 let normal (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.parameters pub time n)

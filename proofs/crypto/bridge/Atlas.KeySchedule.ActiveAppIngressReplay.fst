@@ -337,7 +337,7 @@ let refresh_law (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
     let cmd = dispatch pub clock f.reader (Registry.leaves (Alias.directory bs)) f.hello f.policy limit e remaining s act in
     (forall l. D.expect d (fun v -> l (fst (Walk.boundary e v))) == D.expect (T.step e.limits e.kernel st act) l) /\
     (forall r. D.expect d (fun v -> r (snd (Walk.boundary e v))) == D.expect (SSProve.Stopped.run cmd (C.step e) db) r) /\
-    D.probability d Inr? <=. Shared.risk f.x db +. D.probability #Shared.draw
+    D.probability d Inr? <=. Shared.guarded_risk f.x db (C.shares e (fst z)) +. D.probability #Shared.draw
       (RNG.ideal_source f.policy (Atlas.KeySchedule.ActiveClientStart.representative s.base.rng) 128) (Game.probe_mismatch f.x p.pk)}) =
   let s = F.control e z in let st = fst (fst z) in let w = st.world in let act = N.Drive id offered cap in
   let d = Alias.directory bs in let leaves = Registry.leaves d in

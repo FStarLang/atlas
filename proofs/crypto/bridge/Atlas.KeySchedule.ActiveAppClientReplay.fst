@@ -136,7 +136,7 @@ let startup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
     let cmd = dispatch pub time clock f.reader (Reg.leaves (Alias.directory bs)) f.hello f.policy f.p256 limit e remaining (F.control e z) a in
     (forall l. D.expect law (fun v -> l (fst (W.boundary e v))) == D.expect (T.step e.limits e.kernel st a) l) /\
     (forall r. D.expect law (fun v -> r (snd (W.boundary e v))) == D.expect (E.run cmd (C.step e) db) r) /\
-    D.probability law Inr? <=. Atlas.KeySchedule.ActiveSharedRefresh.risk e.dh db}) =
+    D.probability law Inr? <=. Atlas.KeySchedule.ActiveAppTurnRisk.charge e.dh (Atlas.KeySchedule.ActiveAppController.shares e (fst z)) db}) =
   let st,db = fst z in let w = st.world in let s = F.control e z in let a = N.Drive id offered cap in
   let Some name = fresh id s.base.log in assert (agrees e.kernel (Some name) (w.at id));
   let Some cell = w.at id in

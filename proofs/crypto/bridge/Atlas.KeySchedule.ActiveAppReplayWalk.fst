@@ -214,7 +214,7 @@ let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pro
       (if SZ.v clock > 0 && None? (RT.select rt f clock e.kernel.N.credentials e.index pc a) then
         (if Some? (MT.select rt f clock e.parse e.kernel.N.credentials e.index pc a) then MT.risk rt f clock e z a
          else if None? (KT.select f.profiles clock e.index pc a) then CD.risk f clock e z a else 0.0R) else 0.0R) else
-    R.charge f.x f.policy pc (snd (fst z)) (route keys bs f clock e.index pc a)
+    R.charge f.x f.policy pc (snd (fst z)) (C.shares e (fst z)) (route keys bs f clock e.index pc a)
       (if handled keys bs f clock pc a then 0.0R else residual z a)
 
 private let install_branch (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
@@ -249,7 +249,7 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
   (z:B.state e (replay keys bs f clock tail sh () e))
   (a:N.action{CW.enabled e (F.control e z) a /\ chosen rt f clock e.parse e.kernel.N.credentials e.index (F.control e z) a == None}) :
   Tot (d:D.dist (Origin.branch e){let pc = F.control e z in G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a
-      (R.charge f.x f.policy pc (snd (fst z)) (route keys bs f clock e.index pc a)
+      (R.charge f.x f.policy pc (snd (fst z)) (C.shares e (fst z)) (route keys bs f clock e.index pc a)
         (if handled keys bs f clock pc a then 0.0R else residual z a)) d}) =
   match a with
     | N.Drive id offered cap ->

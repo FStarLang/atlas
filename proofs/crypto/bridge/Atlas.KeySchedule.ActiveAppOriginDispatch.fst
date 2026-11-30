@@ -43,7 +43,7 @@ let startup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
   (rest:CW.drive e) (z:W.state e{Client.tracks e.kernel (fst (fst z)).world})
   (id offered cap:nat{CW.enabled e (F.control e z) (N.Drive id offered cap) /\ Some? (Client.fresh id (F.control e z).base.log)}) :
   Tot (d:D.dist (W.branch e){coupled e (Cmd.dispatch keys bs f clock expand limit e rest) z
-    (N.Drive id offered cap) (Risk.risk e.dh (snd (fst z))) d}) =
+    (N.Drive id offered cap) (Atlas.KeySchedule.ActiveAppTurnRisk.charge e.dh (C.shares e (fst z)) (snd (fst z))) d}) =
   let st = fst (fst z) in let w = st.world in let pc = F.control e z in let a = N.Drive id offered cap in
   let Some name = Client.fresh id pc.base.log in assert (Client.agrees e.kernel (Some name) (w.at id));
   let Some cell = w.at id in
@@ -52,8 +52,8 @@ let startup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
   Q.decide e.limits e.kernel w (Q.replay e.limits w.public_log) a;
   Start.startup keys bs f clock tail () e z id offered cap cell (SZ.v clock) ep
 
-unfold let refresh_charge (x:Atlas.KeySchedule.X25519.functions) (policy:Atlas.KeySchedule.RandomTrace.failure_policy) (pc:F.state) (db:TLS.Components.state) (p:Plan.selection) =
-  Risk.risk x db +. D.probability #Risk.draw
+unfold let refresh_charge (x:Atlas.KeySchedule.X25519.functions) (policy:Atlas.KeySchedule.RandomTrace.failure_policy) (pc:F.state) (db:TLS.Components.state) (xs:list nat) (p:Plan.selection) =
+  Risk.guarded_risk x db xs +. D.probability #Risk.draw
     (Atlas.KeySchedule.RandomTrace.ideal_source policy (Atlas.KeySchedule.ActiveClientStart.representative pc.base.rng) 128)
     (Atlas.KeySchedule.ActivePairHelloGame.probe_mismatch x p.pk)
 
@@ -68,7 +68,7 @@ let refresh (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos)
     I.eligible_refresh pub clock f.reader (Reg.leaves (Alias.directory bs)) (F.control e z) id})
   (p:Plan.selection{Plan.select id (F.control e z).base.arrivals == Some p}) :
   Tot (d:D.dist (W.branch e){coupled e (Cmd.dispatch keys bs f clock expand limit e rest) z (N.Drive id offered cap)
-    (refresh_charge f.x f.policy (F.control e z) (snd (fst z)) p) d}) =
+    (refresh_charge f.x f.policy (F.control e z) (snd (fst z)) (C.shares e (fst z)) p) d}) =
   let st = fst (fst z) in let w = st.world in let pc = F.control e z in let a = N.Drive id offered cap in
   let dir = Alias.directory bs in let xs = Reg.leaves dir in
   let Some v = I.replay pub clock f.reader id pc.base.log in assert (I.agrees (Some v) (w.at id)); let Some c = w.at id in

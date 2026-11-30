@@ -171,7 +171,7 @@ let exponents (#n:nat) (mac:Mac.builder{Mac.realizes n mac}) (p:TLS.Crypto.primi
   (v:F.entry{v.progress == F.Signed (F.transcript ep)}) (ts:Atlas.KeySchedule.ActiveAppPeerHistory.past)
   (db:DB.state{Store.valid p db /\ Ag.linked ep v ts db}) (after:DB.state{
     HS.run p parse dh db (F.operations mac v (F.transcript ep)) == D.Return (E.Normal ((),after))}) :
-  Lemma (after.exponents == db.exponents) =
+  Lemma (after.exponents == db.exponents /\ after.stores TLS.Types.DH == db.stores TLS.Types.DH) =
   eliminate exists (l:A.local) (sel:S.server_handshake_selection) (bit:bool).
     Ag.anchored ep.conn l sel /\ F.matches v l /\ F.tracked ts v l.shared bit db with (
       let server = Ag.complete n ep l sel in let tag = A.tag server in
@@ -215,7 +215,8 @@ let successor (e:C.setup) (z:W.state e) (id offered cap:nat{let w = (fst (fst z)
   (q:N.quantum Ep.local c.side (min offered (B.length c.pending)) cap{q.draws == []})
   (after:DB.state{let st,db = fst z in let av = min offered (B.length c.pending) in
     let u = T.driven e.kernel st id c av cap (min e.limits.per_drive st.world.work_left) (N.Drive id offered cap) q in
-    J.ledger_for (Origin.policy Ep.project st) u.past after /\ Ext.extends db after /\ Store.valid e.pr after /\ after.exponents == db.exponents})
+    J.ledger_for (Origin.policy Ep.project st) u.past after /\ Ext.extends db after /\ Store.valid e.pr after /\ after.exponents == db.exponents /\
+    after.stores TLS.Types.DH == db.stores TLS.Types.DH})
   (arr:option Plan.arrival{let st = fst (fst z) in let av = min offered (B.length c.pending) in
     arr == arrived (Cut.Ran id c (B.take av c.pending) cap (min e.limits.per_drive st.world.work_left) q)})
   (next:option F.entry{match next with | None -> True | Some w -> q.outcome == N.Running /\
@@ -235,7 +236,9 @@ let successor (e:C.setup) (z:W.state e) (id offered cap:nat{let w = (fst (fst z)
   assert (Plan.journal_at native.past == (id,arr)::Plan.journal_at st.past);
   let same (v:N.agreement) : Lemma (Origin.policy Ep.project native v == Origin.policy Ep.project st v) = () in
   FStar.Classical.forall_intro same; assert (L.ledger native after);
-  C.rooted db after; Hist.offer_step e.dh ts t db after;
+  C.rooted db after; Atlas.KeySchedule.ActiveSeedTable.frame e.dh db after;
+  assert (Atlas.KeySchedule.ActiveSeedTable.kept db after /\ Atlas.KeySchedule.ActiveExponentPrefix.populated e.dh after);
+  Hist.offer_step e.dh ts t db after;
   FStar.List.Tot.Properties.append_l_nil w.rng;
   assert (C.valid e.limits e.pr e.dh native after);
   Atlas.KeySchedule.ActiveSessionChain.drive_table w id c av cap work q;
