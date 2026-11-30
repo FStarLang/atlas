@@ -138,6 +138,30 @@ let rec after_sim (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (k
     | Some _ ->
       PA.accept_finish t p alg ks r; RS.finish_step t p alg ks r qq offered; finish_post t p alg ks r
 
+// A drive from read state r that none of the simulator's cases covers: not
+// a replayed protected read or probe, not a passing local check and not an
+// accepting drain or read that enters the post-accept phase machine.
+let uncovered (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS13.Crypto.Spec.secret)
+  (r:V.result) (qq:B.bytes) (offered:nat) : bool =
+  None? (RS.step t p alg ks r qq offered) && None? (RL.post t p r) &&
+  None? (PA.accept_post t p alg ks r) && None? (PA.accept_net t p alg ks r qq offered)
+
+// The trail reached such a drive: the only way both replays stop while the
+// session is still live.
+let rec escaped (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS13.Crypto.Spec.secret)
+  (rd:V.result) (q:B.bytes) (trail:list event) : Tot bool (decreases trail) =
+  match trail with
+  | [] -> false
+  | e::older -> escaped t p alg ks rd q older ||
+    (match e with
+     | Fed _ -> false
+     | Drove offered _ -> None? (after t p alg ks rd q older) &&
+       (match sim t p alg ks rd q older with | None -> false | Some (r,qq) -> uncovered t p alg ks r qq offered))
+
+let whole (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS13.Crypto.Spec.secret)
+  (rd:V.result) (q:B.bytes) (trail:list event) : bool =
+  Some? (sim t p alg ks rd q trail) || Some? (after t p alg ks rd q trail) || escaped t p alg ks rd q trail
+
 // The installed key-schedule origin is existential: the stage records only
 // public data (the ServerHello transcript and the cursor).
 let keyed (cfg:CS.connection_config) (raw:B.bytes) (pc:Ph.cursor) (ep:Ep.local) : prop =
@@ -276,7 +300,7 @@ let simulated (p:U.profile) (s:stage) (c:N.cell Ep.local) : prop = match s with
   | Reading _ _ rd q0 trail -> forall (t:RS.tools). exists (g:J.reading). g.profile == p /\
     schedule_of c.local == Some (g.alg,g.ks) /\
     (match sim t p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r c.local /\ c.pending == qq) /\
-    followed g (after t p g.alg g.ks rd q0 trail) c
+    followed g (after t p g.alg g.ks rd q0 trail) c /\ whole t p g.alg g.ks rd q0 trail
   | _ -> True
 
 let agrees (p:U.profile) (s:option stage) (slot:option (N.cell Ep.local)) : prop =
@@ -743,7 +767,8 @@ let read_part (#side:N.role) (#av #cap:nat) (p:U.profile) (g:J.reading) (rd:V.re
    | Some (r,qq) -> q.outcome == N.Running ==> RS.held g r q.local' /\ q.consumed <= B.length pending /\ B.drop q.consumed pending == qq) /\
   (match after t p g.alg g.ks rd q0 tr with
    | None -> True
-   | Some (ps,qq) -> q.outcome == N.Running ==> PA.held Bound.limit g.alg g.kc ps q.local' /\ q.consumed <= B.length pending /\ B.drop q.consumed pending == qq)
+   | Some (ps,qq) -> q.outcome == N.Running ==> PA.held Bound.limit g.alg g.kc ps q.local' /\ q.consumed <= B.length pending /\ B.drop q.consumed pending == qq) /\
+  (q.outcome == N.Running ==> whole t p g.alg g.ks rd q0 tr)
 
 let read_post (#side:N.role) (#av #cap:nat) (p:U.profile) (rd:V.result) (q0:B.bytes) (trail:list event)
   (offered:nat) (pending:B.bytes) (key:option (Cr.aead_alg & Cr.secret)) (t:RS.tools) (q:N.quantum Ep.local side av cap) : prop =
@@ -761,7 +786,7 @@ private let read_one (p:U.profile) (k:N.kernel Ep.local{reads_law p k}) (x:W.loc
   let post = read_post #N.Client #(B.length bs) #cap p rd q0 trail offered c.pending key t in
   eliminate exists (g:J.reading). g.profile == p /\ key == Some (g.alg,g.ks) /\
     (match sim t p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r c.local /\ c.pending == qq) /\
-    followed g (after t p g.alg g.ks rd q0 trail) c
+    followed g (after t p g.alg g.ks rd q0 trail) c /\ whole t p g.alg g.ks rd q0 trail
   with (
     let part = read_part #N.Client #(B.length bs) #cap p g rd q0 trail offered c.pending t in
     let witness (q:N.quantum Ep.local N.Client (B.length bs) cap) : Lemma (requires part q) (ensures post q) =
@@ -834,13 +859,13 @@ private let fed (p:U.profile) (s:stage) (c:N.cell Ep.local) (bs:B.bytes) :
     let c' = {c with N.pending=B.append c.pending bs} in
     introduce forall (t:RS.tools). exists (g:J.reading). g.profile == p /\ schedule_of c'.local == Some (g.alg,g.ks) /\
       (match sim t p g.alg g.ks rd q0 (Fed bs::trail) with | None -> True | Some (r,qq) -> RS.held g r c'.local /\ c'.pending == qq) /\
-      followed g (after t p g.alg g.ks rd q0 (Fed bs::trail)) c'
+      followed g (after t p g.alg g.ks rd q0 (Fed bs::trail)) c' /\ whole t p g.alg g.ks rd q0 (Fed bs::trail)
     with (eliminate exists (g:J.reading). g.profile == p /\ schedule_of c.local == Some (g.alg,g.ks) /\
       (match sim t p g.alg g.ks rd q0 trail with | None -> True | Some (r,qq) -> RS.held g r c.local /\ c.pending == qq) /\
-      followed g (after t p g.alg g.ks rd q0 trail) c
+      followed g (after t p g.alg g.ks rd q0 trail) c /\ whole t p g.alg g.ks rd q0 trail
       with introduce exists (g':J.reading). g'.profile == p /\ schedule_of c'.local == Some (g'.alg,g'.ks) /\
         (match sim t p g'.alg g'.ks rd q0 (Fed bs::trail) with | None -> True | Some (r,qq) -> RS.held g' r c'.local /\ c'.pending == qq) /\
-        followed g' (after t p g'.alg g'.ks rd q0 (Fed bs::trail)) c'
+        followed g' (after t p g'.alg g'.ks rd q0 (Fed bs::trail)) c' /\ whole t p g'.alg g'.ks rd q0 (Fed bs::trail)
         with g and ())
   | _ -> ()
 
@@ -853,12 +878,12 @@ private let entered (p:U.profile) (s:stage) (c:N.cell Ep.local) :
   | Reading x raw rd q0 [] ->
     introduce forall (t:RS.tools). exists (g:J.reading). g.profile == p /\ schedule_of c.local == Some (g.alg,g.ks) /\
       (match sim t p g.alg g.ks rd q0 [] with | None -> True | Some (r,qq) -> RS.held g r c.local /\ c.pending == qq) /\
-      followed g (after t p g.alg g.ks rd q0 []) c
+      followed g (after t p g.alg g.ks rd q0 []) c /\ whole t p g.alg g.ks rd q0 []
     with (eliminate exists (g:J.reading). g.profile == p /\ RS.held g rd c.local
       with (held_schedule p x g rd c.local;
         introduce exists (g':J.reading). g'.profile == p /\ schedule_of c.local == Some (g'.alg,g'.ks) /\
         (match sim t p g'.alg g'.ks rd q0 [] with | None -> True | Some (r,qq) -> RS.held g' r c.local /\ c.pending == qq) /\
-        followed g' (after t p g'.alg g'.ks rd q0 []) c
+        followed g' (after t p g'.alg g'.ks rd q0 []) c /\ whole t p g'.alg g'.ks rd q0 []
         with g and ()))
   | _ -> ()
 
@@ -872,12 +897,12 @@ private let read_simulated (p:U.profile) (x:W.local) (raw:B.bytes) (rd:V.result)
   let tr = Drove offered (N.Output q.emitted q.outcome)::trail in
   introduce forall (t:RS.tools). exists (g:J.reading). g.profile == p /\ schedule_of c'.local == Some (g.alg,g.ks) /\
     (match sim t p g.alg g.ks rd q0 tr with | None -> True | Some (r,qq) -> RS.held g r c'.local /\ c'.pending == qq) /\
-    followed g (after t p g.alg g.ks rd q0 tr) c'
+    followed g (after t p g.alg g.ks rd q0 tr) c' /\ whole t p g.alg g.ks rd q0 tr
   with (eliminate exists (g:J.reading). g.profile == p /\ schedule_of c.local == Some (g.alg,g.ks) /\
     read_part #c.side #av #cap p g rd q0 trail offered c.pending t q
     with introduce exists (g':J.reading). g'.profile == p /\ schedule_of c'.local == Some (g'.alg,g'.ks) /\
       (match sim t p g'.alg g'.ks rd q0 tr with | None -> True | Some (r,qq) -> RS.held g' r c'.local /\ c'.pending == qq) /\
-      followed g' (after t p g'.alg g'.ks rd q0 tr) c'
+      followed g' (after t p g'.alg g'.ks rd q0 tr) c' /\ whole t p g'.alg g'.ks rd q0 tr
       with g and ())
 
 let round (p:U.profile) (k:N.kernel Ep.local{law p k /\ reads_law p k /\ Guard.implements CP.domain k Ep.project Check.spec})
