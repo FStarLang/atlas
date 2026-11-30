@@ -179,3 +179,24 @@ let written_populated (f:X.functions) (s:DB.state) (sk:C.x25519_private) :
 let rec covered (f:X.functions) (ts:list FC.tick) (db:DB.state) (xs:list nat) :
   Lemma (requires owned f ts db /\ (forall k. L.mem k (shares ts) ==> L.mem k xs)) (ensures covers f ts xs) (decreases ts) =
   match ts with | [] -> () | t::past -> covered f past db xs
+
+// The scalars issued along a trace, newest first.
+let rec seeds (ts:list FC.tick) : list C.x25519_private =
+  match ts with | [] -> [] | t::past ->
+    match cseed t with | Some sk -> sk::seeds past | None -> seeds past
+
+let rec issued_by (ts:list FC.tick) (sk:C.x25519_private) :
+  Lemma (requires L.mem sk (seeds ts)) (ensures exists t. L.memP t ts /\ cseed t == Some sk) (decreases ts) =
+  match ts with | [] -> () | t::past ->
+    match cseed t with
+    | Some v -> if v = sk then () else issued_by past sk
+    | None -> issued_by past sk
+
+// Core's DH value for any peer and an issued client scalar.
+let seed_value (f:X.functions{X.realizes f}) (ts:list FC.tick) (db:DB.state) (sk:C.x25519_private) (peer:nat) :
+  Lemma (requires owned f ts db /\ rows f db /\ Slot.populated f db /\ L.mem sk (seeds ts))
+    (ensures db.exponents (Slot.key f sk) == Some (DH.encode sk) /\
+      (match S.key db (H.dh_handle (Slot.key f sk) peer) with
+       | Some row -> row.K.value == DH.shared f (DH.encode sk) peer | None -> True)) =
+  issued_by ts sk;
+  eliminate exists t. L.memP t ts /\ cseed t == Some sk with own_value f ts db t sk peer

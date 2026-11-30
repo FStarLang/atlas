@@ -8,10 +8,15 @@ module T = Atlas.KeySchedule.ActiveChronology
 module N = Atlas.KeySchedule.ActiveHandshake
 module C = Atlas.KeySchedule.ActiveAppController
 module O = Atlas.KeySchedule.ActiveAppOriginWalk
+module Chain = Atlas.KeySchedule.ActiveSessionChain
+module ST = Atlas.KeySchedule.ActiveSeedTable
+module Proj = Atlas.KeySchedule.ActiveTraceProjection
 
 // The public allocation log bounds the indices consulted by writer replay.
 // Compare only those cells, not functions in the private scheduler world.
 // The recorded startup offers are public chronology and must agree too.
+// Acceptance is a proof device on the native marginal, so it may also compare
+// every allocated cell and the client scalars issued so far.
 private let same (a b:option (N.cell Ep.local)) : r:bool{r <==> a == b} =
   match a,b with | None,None -> true | Some a,Some b ->
     a.N.side = b.N.side && a.N.intended = b.N.intended && a.N.pending = b.N.pending && a.N.live = b.N.live &&
@@ -22,12 +27,21 @@ private let same (a b:option (N.cell Ep.local)) : r:bool{r <==> a == b} =
 let matches (x y:T.state Ep.local) =
   x.world.public_log = y.world.public_log &&
   Atlas.KeySchedule.ActiveAppStartupLedger.offers_at x.past = Atlas.KeySchedule.ActiveAppStartupLedger.offers_at y.past &&
-  R.all (R.limit x.world.public_log) (fun id -> same (x.world.at id) (y.world.at id))
+  R.all (R.limit x.world.public_log) (fun id -> same (x.world.at id) (y.world.at id)) &&
+  x.world.next = y.world.next && R.all x.world.next (fun id -> same (x.world.at id) (y.world.at id)) &&
+  ST.seeds (Proj.trace Ep.project x.past) = ST.seeds (Proj.trace Ep.project y.past)
 
 let at (x:T.state Ep.local) (y:T.state Ep.local{matches x y}) (id:nat{id < R.limit x.world.public_log}) :
   Lemma (x.world.at id == y.world.at id) =
   let _ = R.all (R.limit x.world.public_log) (fun i -> same (x.world.at i) (y.world.at i)) in
   assert (same (x.world.at id) (y.world.at id))
+
+let cell (x:T.state Ep.local) (y:T.state Ep.local{matches x y}) (id:nat) :
+  Lemma (x.world.at id == y.world.at id) =
+  if id < x.world.next then (
+    let _ = R.all x.world.next (fun i -> same (x.world.at i) (y.world.at i)) in
+    assert (same (x.world.at id) (y.world.at id)))
+  else (assert (Chain.slot x.world x.past id); assert (Chain.slot y.world y.past id))
 
 private let rec any (#a:Type0) (p:a -> Tot bool) (d:D.dist a) : Tot bool (decreases d) =
   match d with | D.Abort -> false | D.Return x -> p x | D.Choice l r | D.Weighted _ l r -> any p l || any p r
@@ -60,7 +74,8 @@ let domain (e:C.setup) (ok:T.state Ep.local -> prop)
     Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> accept st a u)) =
     let d = T.step e.limits e.kernel st a in
     let refl (x:T.state Ep.local) : Lemma (matches x x) =
-      let _ = R.all (R.limit x.world.public_log) (fun id -> same (x.world.at id) (x.world.at id)) in () in
+      let _ = R.all (R.limit x.world.public_log) (fun id -> same (x.world.at id) (x.world.at id)) in
+      let _ = R.all x.world.next (fun id -> same (x.world.at id) (x.world.at id)) in () in
     FStar.Classical.forall_intro refl; included matches d;
     D.supported_mono d (fun y -> any (fun x -> matches x y) d) (fun y -> accept st a y) in
   {B.ok=ok;start=start;accepts=accept;round=supported}
