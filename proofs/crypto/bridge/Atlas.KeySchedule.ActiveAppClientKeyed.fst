@@ -45,6 +45,7 @@ module V = Atlas.KeySchedule.ActivePairReaderState
 module J = Atlas.KeySchedule.ActivePairJointState
 module RS = Atlas.KeySchedule.ActiveAppReadSim
 module RL = Atlas.KeySchedule.ActiveAppReadLocal
+module RW = Atlas.KeySchedule.ActiveAppReadWait
 module Cert = Atlas.KeySchedule.ClientCertificate
 module Corr = TLS13.Spec.StateMachine.Correspondence
 module Id = TLS13.Spec.StateMachine.KeyIdentifiers
@@ -107,13 +108,19 @@ let rec after (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TL
       | Drove _ reply -> (match reply with | N.Output _ N.Running -> Some (PA.next ps,B.drop 0 qq) | _ -> None))
     | None -> match e with
       | Fed _ -> None
-      | Drove _ reply -> match sim t p alg ks rd q older with | None -> None | Some (r,qq) ->
+      | Drove offered reply -> match sim t p alg ks rd q older with | None -> None | Some (r,qq) ->
         match PA.accept_post t p alg ks r with
         | Some ps -> if reply = N.Output B.empty N.Running then Some (ps,B.drop 0 qq) else None
-        | None -> None
+        | None -> match PA.accept_net t p alg ks r qq offered with
+          | Some (ps,q') -> if reply = N.Output B.empty N.Running then Some (ps,q') else None
+          | None -> None
 
 let finish_post (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS13.Crypto.Spec.secret) (rd:V.result) :
   Lemma (requires Some? (RS.finish t p alg ks rd)) (ensures None? (RL.post t p rd)) = ()
+
+let wait_post (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS13.Crypto.Spec.secret) (rd:V.result)
+  (q:B.bytes) (offered:nat) :
+  Lemma (requires Some? (RW.finish t p alg ks rd q offered)) (ensures None? (RL.post t p rd)) = ()
 
 // The two replays never both continue.
 let rec after_sim (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (ks:TLS13.Crypto.Spec.secret)
@@ -125,7 +132,10 @@ let rec after_sim (t:RS.tools) (p:U.profile) (alg:TLS13.Crypto.Spec.aead_alg) (k
     match after t p alg ks rd q older with | Some _ -> () | None ->
     match e with | Fed _ -> () | Drove offered reply ->
     match sim t p alg ks rd q older with | None -> () | Some (r,qq) ->
-    match PA.accept_post t p alg ks r with | None -> () | Some _ ->
+    match PA.accept_post t p alg ks r with
+    | None -> (match PA.accept_net t p alg ks r qq offered with | None -> () | Some _ ->
+      PA.net_finish t p alg ks r qq offered; RW.finish_step t p alg ks r qq offered; wait_post t p alg ks r qq offered)
+    | Some _ ->
       PA.accept_finish t p alg ks r; RS.finish_step t p alg ks r qq offered; finish_post t p alg ks r
 
 // The installed key-schedule origin is existential: the stage records only
@@ -377,6 +387,18 @@ let accept_exact (p:U.profile) (k:N.kernel Ep.local) (t:RS.tools) (g:J.reading) 
       x.emitted == B.empty /\ x.consumed == 0 /\ x.draws == [] /\ x.attempts == [] /\ x.outcome == N.Running /\
       PA.held Bound.limit g.alg g.kc (Some?.v (PA.accept_post t p g.alg g.ks rd)) x.local')
 
+// The accepting network read of a client whose writer is still at the
+// handshake epoch enters the post-accept phase machine.
+let net_exact (p:U.profile) (k:N.kernel Ep.local) (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local)
+  (q:B.bytes) (offered:nat) (h:N.rng_history) (cap:nat) (work:pos) : prop =
+  (g.profile == p /\ RS.held g rd ep /\ WS.good ep.conn.cs_model /\ Some? (PA.accept_net t p g.alg g.ks rd q offered)) ==>
+    (let Some (ps,q') = PA.accept_net t p g.alg g.ks rd q offered in
+      exists (x:N.quantum Ep.local N.Client (B.length (RS.input q offered)) cap).
+      k.drive N.Client ep h (RS.input q offered) cap work == D.Return x /\
+      x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.outcome == N.Running /\
+      x.consumed <= B.length q /\ B.drop x.consumed q == q' /\
+      PA.held Bound.limit g.alg g.kc ps x.local')
+
 let post_exact (k:N.kernel Ep.local) (alg:Cr.aead_alg) (kc:Cr.secret) (ps:PA.post) (ep:Ep.local)
   (h:N.rng_history) (bs:B.bytes) (cap:nat) (work:pos) : prop =
   (PA.held Bound.limit alg kc ps ep /\ ep.conn.cs_model.model_config.config_role == CS.ClientEndpoint) ==>
@@ -390,7 +412,9 @@ let reads_law (p:U.profile) (k:N.kernel Ep.local) : prop =
   (forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
     (h:N.rng_history) (cap:nat) (work:pos). read_exact p k t g rd ep q offered h cap work) /\
   (forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (h:N.rng_history) (bs:B.bytes)
-    (cap:nat) (work:pos). local_exact p k t g rd ep h bs cap work)
+    (cap:nat) (work:pos). local_exact p k t g rd ep h bs cap work) /\
+  (forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
+    (h:N.rng_history) (cap:nat) (work:pos). net_exact p k t g rd ep q offered h cap work)
 
 private let take_length (bs:B.bytes) (n:nat{n <= B.length bs}) : Lemma (B.length (B.take n bs) == n) = ()
 
@@ -685,7 +709,22 @@ let reader_kernel (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.pro
       RL.exact keys bs f clock tail () t g rd ep h bs' cap work) in
   introduce forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (h:N.rng_history) (bs':B.bytes)
     (cap:nat) (work:pos). local_exact p k t g rd ep h bs' cap work
-  with two t g rd ep h bs' cap work
+  with two t g rd ep h bs' cap work;
+  let three (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
+    (h:N.rng_history) (cap:nat) (work:pos) : Lemma (net_exact p k t g rd ep q offered h cap work) =
+    introduce (g.profile == p /\ RS.held g rd ep /\ WS.good ep.conn.cs_model /\ Some? (PA.accept_net t p g.alg g.ks rd q offered)) ==>
+      (let Some (ps,q') = PA.accept_net t p g.alg g.ks rd q offered in
+        exists (x:N.quantum Ep.local N.Client (B.length (RS.input q offered)) cap).
+        k.drive N.Client ep h (RS.input q offered) cap work == D.Return x /\
+        x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.outcome == N.Running /\
+        x.consumed <= B.length q /\ B.drop x.consumed q == q' /\
+        PA.held Bound.limit g.alg g.kc ps x.local')
+    with (
+      assert (ep.conn.cs_model.model_config.config_server_name == name);
+      PA.net_entry keys bs f clock tail () t g rd ep q offered h cap work) in
+  introduce forall (t:RS.tools) (g:J.reading) (rd:V.result) (ep:Ep.local) (q:B.bytes) (offered:nat)
+    (h:N.rng_history) (cap:nat) (work:pos). net_exact p k t g rd ep q offered h cap work
+  with three t g rd ep q offered h cap work
 
 // Scheduler rounds, for every action including other sessions' turns.
 
@@ -748,7 +787,18 @@ private let read_one (p:U.profile) (k:N.kernel Ep.local{reads_law p k}) (x:W.loc
         (match RL.post t p r with
          | None ->
            (match PA.accept_post t p g.alg g.ks r with
-            | None -> D.supported_all d post
+            | None ->
+              (match PA.accept_net t p g.alg g.ks r qq offered with
+               | None -> D.supported_all d post
+               | Some (ps,q') ->
+                 assert (bs == RS.input qq offered);
+                 assert (net_exact p k t g r c.local qq offered h cap work);
+                 eliminate exists (y:N.quantum Ep.local N.Client (B.length (RS.input qq offered)) cap).
+                   k.drive N.Client c.local h (RS.input qq offered) cap work == D.Return y /\
+                   y.emitted == B.empty /\ y.draws == [] /\ y.attempts == [] /\ y.outcome == N.Running /\
+                   y.consumed <= B.length qq /\ B.drop y.consumed qq == q' /\
+                   PA.held Bound.limit g.alg g.kc ps y.local'
+                 with assert (part y))
             | Some ps ->
               assert (accept_exact p k t g r c.local h bs cap work);
               eliminate exists (y:N.quantum Ep.local N.Client (B.length bs) cap).

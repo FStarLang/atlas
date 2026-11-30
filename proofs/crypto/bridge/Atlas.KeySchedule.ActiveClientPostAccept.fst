@@ -34,6 +34,7 @@ module WS = Atlas.KeySchedule.ActiveClientWriterStable
 module Tab = Atlas.KeySchedule.ActiveInstallLaw
 module Bounds = TLS13.Impl.ConnectionState.Bounds
 module RS = Atlas.KeySchedule.ActiveAppReadSim
+module RW = Atlas.KeySchedule.ActiveAppReadWait
 module J = Atlas.KeySchedule.ActivePairJointState
 module V = Atlas.KeySchedule.ActivePairReaderState
 module View = Atlas.KeySchedule.ActivePairReceiveState
@@ -282,6 +283,77 @@ let entry (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisioning coun
     introduce exists (y:N.quantum E.local N.Client (B.length input) cap).
       (EP.kernel s bs f fuel tail ()).drive N.Client ep h input cap work == D.Return y /\
       y.emitted == B.empty /\ y.consumed == 0 /\ y.draws == [] /\ y.attempts == [] /\ y.outcome == N.Running /\
+      held Limit.limit g.alg g.kc ps y.local'
+    with x and ())
+#pop-options
+
+// The public condition under which the accepting network read enters the
+// phase machine: the read returns Running at a tick, with nothing buffered
+// after the server Finished and room for the client Finished.
+let accept_net (t:RS.tools) (p:OC.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) (q:B.bytes) (offered:nat) :
+  option (post & B.bytes) =
+  match RW.finish t p alg ks rd q offered with None -> None | Some (status,_,post,q') ->
+  match status,post.V.projection,post.V.pc with
+  | N.Running,Some v,K.Tick ticks ->
+    if B.length v.View.buf.G.bytes = 0 && v.View.buf.G.parsed = 0 &&
+       B.length v.View.transcript + 36 <= Bounds.max_transcript_len
+    then Some ({phase=Installing;ticks=ticks;transcript=v.View.transcript},q') else None
+  | _ -> None
+
+let net_finish (t:RS.tools) (p:OC.profile) (alg:C.aead_alg) (ks:C.secret) (rd:V.result) (q:B.bytes) (offered:nat) :
+  Lemma (requires Some? (accept_net t p alg ks rd q offered)) (ensures Some? (RW.finish t p alg ks rd q offered)) = ()
+
+#push-options "--z3rlimit 100"
+let net_entry (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisioning count) (bs:list (A.binding s))
+  (f:EP.parameters pub time Limit.limit{Cert.wire_bound <= f.EP.leaf_bound /\ None? f.EP.read_budget})
+  (fuel:SZ.t) (tail:N.kernel E.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (t:RS.tools) (g:J.reading) (rd:V.result)
+  (ep:E.local{RS.held g rd ep /\ g.profile == f.EP.profiles ep.conn.cs_model.model_config.config_server_name /\
+    WS.good ep.conn.cs_model})
+  (q:B.bytes) (offered:nat) (h:N.rng_history) (cap:nat) (work:pos) :
+  Lemma (requires Some? (accept_net t g.profile g.alg g.ks rd q offered))
+    (ensures (let Some (ps,q') = accept_net t g.profile g.alg g.ks rd q offered in
+      exists (x:N.quantum E.local N.Client (B.length (RS.input q offered)) cap).
+      (EP.kernel s bs f fuel tail ()).drive N.Client ep h (RS.input q offered) cap work == D.Return x /\
+      x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.outcome == N.Running /\
+      x.consumed <= B.length q /\ B.drop x.consumed q == q' /\
+      held Limit.limit g.alg g.kc ps x.local')) =
+  let st = ep.conn in let m = st.cs_model in
+  Atlas.KeySchedule.ActiveClientUnfinished.unfinished st;
+  RW.finished s bs f fuel tail () t g rd ep q offered h cap work;
+  Lem.lemma_consistent_client_handshake_traffic_slot_shared_secret st;
+  Lem.lemma_connection_state_consistent_shared_secret_supported_profile_key_schedule_lineage st;
+  Lem.lemma_connection_state_consistent_record_keys_consistent_for_config_role st;
+  assert (m.model_record.record_write.alg == g.alg);
+  assert (match m.model_handshake.hs_keys.ks_master_secret with | Some s -> B.length s == 32 | None -> False);
+  let Some (status,through,post,q') = RW.finish t g.profile g.alg g.ks rd q offered in
+  let Some (ps,_) = accept_net t g.profile g.alg g.ks rd q offered in
+  let bs' = RS.input q offered in
+  eliminate exists (x:N.quantum E.local N.Client (B.length bs') cap).
+      (EP.kernel s bs f fuel tail ()).drive N.Client ep h bs' cap work == D.Return x /\
+      x.emitted == B.empty /\ x.draws == [] /\ x.attempts == [] /\ x.outcome == status /\ B.drop x.consumed q == q' /\
+      x.milestones == [Accept.mark f.EP.protected.Atlas.KeySchedule.ActiveServerFlightLaw.installs f.EP.point m.model_handshake through] /\
+      PD.finished_shape st x.local'.conn /\ x.local'.pc == E.Client post.V.pc /\
+      x.local'.conn.cs_model.model_handshake.hs_transcript == through /\
+      (status == N.Running ==> post.V.projection == Some (View.view x.local'.conn) /\
+        post.V.physical' == x.local'.physical /\ post.V.ahead' == x.local'.ahead)
+  with (
+    let m' = x.local'.conn.cs_model in let h' = m'.model_handshake in
+    assert (ps.transcript == h'.hs_transcript);
+    assert (B.length h'.hs_buffers.hb_encrypted_server_handshake_bytes == 0 /\ h'.hs_buffers.hb_encrypted_server_handshake_parsed == 0);
+    assert (B.length ps.transcript <= Limit.limit);
+    assert (m'.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified);
+    assert (None? h'.hs_client_finished);
+    assert (h'.hs_keys.ks_client_handshake_traffic == Some (CS.traffic_key_material_for_secret g.alg g.kc));
+    assert (WS.writer m');
+    assert (common Limit.limit g.alg g.kc ps x.local');
+    assert (x.local'.pc == E.Client (K.Tick ps.ticks));
+    assert (held Limit.limit g.alg g.kc ps x.local');
+    assert (x.consumed <= B.length bs');
+    introduce exists (y:N.quantum E.local N.Client (B.length bs') cap).
+      (EP.kernel s bs f fuel tail ()).drive N.Client ep h bs' cap work == D.Return y /\
+      y.emitted == B.empty /\ y.draws == [] /\ y.attempts == [] /\ y.outcome == N.Running /\
+      y.consumed <= B.length q /\ B.drop y.consumed q == q' /\
       held Limit.limit g.alg g.kc ps y.local'
     with x and ())
 #pop-options

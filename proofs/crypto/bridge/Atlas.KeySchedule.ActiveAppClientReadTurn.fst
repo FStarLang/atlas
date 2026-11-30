@@ -18,6 +18,7 @@ module KT = Atlas.KeySchedule.ActiveAppClientKeyTurn
 module Primary = Atlas.KeySchedule.ActiveAppClientPrimaryDH
 module RS = Atlas.KeySchedule.ActiveAppReadSim
 module RL = Atlas.KeySchedule.ActiveAppReadLocal
+module RW = Atlas.KeySchedule.ActiveAppReadWait
 module RK = Atlas.KeySchedule.ActiveAppClientReadKey
 module J = Atlas.KeySchedule.ActivePairJointState
 module V = Atlas.KeySchedule.ActivePairReaderState
@@ -139,6 +140,10 @@ let reply (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (rt:RS.tools) (f:End.param
      | None -> match RS.finish rt p alg ks r with
        | Some (status,v) -> (match r.V.projection with
          | Some pre -> Some (B.empty,status,NJ.Accept id (Names.point_of d name) (Accept.verdict f.End.point x pre v.View.transcript))
+         | None -> None)
+       | None -> match RW.finish rt p alg ks r qq offered with
+       | Some (status,through,_,_) -> (match r.V.projection with
+         | Some pre -> Some (B.empty,status,NJ.Accept id (Names.point_of d name) (Accept.verdict f.End.point x pre through))
          | None -> None)
        | None -> match RL.status f name rt r with | Some status -> Some (B.empty,status,NJ.Idle) | None -> None)
   | _ -> None
@@ -328,6 +333,35 @@ private let accept_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:P
   Accept.agree f.point p x ep v.View.transcript
 #pop-options
 
+// The accepting network read: the native kernel returns the predicted status
+// with one acceptance milestone, through the pre-read transcript extended by
+// the verified server Finished.
+#push-options "--z3rlimit 100"
+private let wait_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit{Cert.wire_bound <= f.leaf_bound /\ None? f.read_budget})
+  (clock:SZ.t) (tail:N.kernel Ep.local) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (rt:RS.tools) (g:J.reading) (p:P.profile) (x:W.local) (r:V.result) (id:N.sid) (cell:N.cell Ep.local)
+  (qq:B.bytes) (offered:nat) (h:N.rng_history) (cap:nat) (work:pos) :
+  Lemma (requires RS.held g r cell.local /\ g.profile == p /\ Keyed.anchored p x cell.local /\ cell.side == N.Client /\
+      p == f.profiles cell.local.conn.cs_model.model_config.config_server_name /\ Some? (RW.finish rt p g.alg g.ks r qq offered))
+    (ensures (let Some (status,through,_,_) = RW.finish rt p g.alg g.ks r qq offered in
+      Some? r.V.projection /\ (let Some pre = r.V.projection in
+      (exists (q:N.quantum Ep.local N.Client (B.length (RS.input qq offered)) cap).
+        (End.kernel keys bs f clock tail ()).drive N.Client cell.local h (RS.input qq offered) cap work == D.Return q /\
+        q.emitted == B.empty /\ q.draws == [] /\ q.outcome == status /\
+        NJ.event_of (Cut.Ran id cell (RS.input qq offered) cap work q) == NJ.Accept id cell.intended (Accept.verdict f.point x pre through))))) =
+  let Some (status,through,_,_) = RW.finish rt p g.alg g.ks r qq offered in
+  let ep = cell.local in let hs = ep.conn.cs_model.model_handshake in
+  RW.finished keys bs f clock tail () rt g r ep qq offered h cap work;
+  J.prepared_at g r ep;
+  assert (r.V.projection == Some (View.view ep.conn));
+  Keyed.held_schedule p x g r ep;
+  Lem.lemma_connection_state_consistent_shared_secret_supported_profile_key_schedule_lineage ep.conn;
+  assert (Some? hs.hs_keys.ks_handshake_secret);
+  Ticket.exact f.protected.installs f.point hs through;
+  Accept.agree f.point p x ep through
+#pop-options
+
 // The native drive is the simulated one: a deterministic quantum with the
 // simulated status and journal event and no output or draws.
 let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
@@ -376,6 +410,9 @@ let read_drive (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
     | None ->
       match RS.finish rt p alg ks r with
       | Some _ -> accept_drive keys bs f clock tail () rt g p x r id cell h input cap work
+      | None ->
+      match RW.finish rt p alg ks r qq offered with
+      | Some _ -> wait_drive keys bs f clock tail () rt g p x r id cell qq offered h cap work
       | None ->
         RL.exact keys bs f clock tail () rt g r cell.local h input cap work;
         RL.predicted keys bs f clock tail () rt g r cell.local h input cap work status)

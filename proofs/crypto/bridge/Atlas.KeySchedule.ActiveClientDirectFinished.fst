@@ -29,7 +29,10 @@ let receive (#n #leaf:nat) (f:P.tools n leaf) (st:S.connection_state{P.selected 
     code == D.status (I.structural st) (P.gate f st) (D.hello st) parsed (B.length fragment) /\
     after == D.next st code parsed raw /\
     (Reach.connection_state_consistent st ==> Q.events st after == Some marks) /\
-    (code == CT.IllegalTransition ==> marks == [])}) =
+    (code == CT.IllegalTransition ==> marks == []) /\
+    (code == CT.StepOk ==> B.length after.cs_model.model_handshake.hs_transcript <= n /\
+      marks == [A.mark f.installs f.point st.cs_model.model_handshake after.cs_model.model_handshake.hs_transcript] /\
+      P.finished_shape st after)}) =
   let msg = M.Finished tag in let accept = P.gate f st in let size = B.length fragment in
   eliminate forall m k. accept m k <==> TLS13.Impl.Handle.Handshake.protected_receive_ready st m k with msg size;
   if not (accept msg size) then (
