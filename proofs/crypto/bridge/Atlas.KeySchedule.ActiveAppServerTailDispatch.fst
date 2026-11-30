@@ -339,7 +339,7 @@ let other (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   (expand:Write.expansions) (limit:nat)
   (z:BW.state e (RW.replay keys bs f clock tail sh profile e)) (a:N.action{CW.enabled e (F.control e z) a /\
       Atlas.KeySchedule.ActiveAppOriginRouting.Remaining? (RW.route keys bs f clock e.C.index (F.control e z) a) /\
-      not (RW.handled keys bs f clock (F.control e z) a) /\ RW.chosen rt f clock e.C.kernel.N.credentials e.C.index (F.control e z) a == None}) :
+      not (RW.handled keys bs f clock (F.control e z) a) /\ RW.chosen rt f clock e.C.parse e.C.kernel.N.credentials e.C.index (F.control e z) a == None}) :
   Tot (d:D.dist (W.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e (fallback keys bs f clock sh e)) z a
     (residual keys bs f clock tail sh profile e z a) d}) =
   let xs = Reg.leaves (Alias.directory bs) in
@@ -369,7 +369,7 @@ let tailored (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
       BW.primitive (BW.reduction e dom (RW.controller keys bs f clock rt expand limit e rest)
       (RW.normalized keys bs f clock rt expand limit e rest (fallback_normal keys bs f clock sh e))
       (RW.cost keys bs f clock tail sh profile rt e residual)
-      (RW.turns keys bs f clock tail sh profile rt e expand limit rest residual (other keys bs f clock tail sh profile rt e expand limit))
+      (RW.turns keys bs f clock tail sh profile rt e expand limit rest (fallback_normal keys bs f clock sh e) residual (other keys bs f clock tail sh profile rt e expand limit))
       calls (RW.budget keys bs f clock rt expand limit e rest calls (fallback_calls keys bs f clock sh e calls)) e.C.pr lim adv preprocess
       entry sodh xtr xpd hash endpoint_hash early outputs)))
     (ensures (let dom = RW.replay keys bs f clock tail sh profile e in let rest = fallback keys bs f clock sh e in
@@ -377,7 +377,7 @@ let tailored (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
       BW.secure e dom (RW.controller keys bs f clock rt expand limit e rest)
       (RW.normalized keys bs f clock rt expand limit e rest (fallback_normal keys bs f clock sh e))
       (RW.cost keys bs f clock tail sh profile rt e residual)
-      (RW.turns keys bs f clock tail sh profile rt e expand limit rest residual (other keys bs f clock tail sh profile rt e expand limit))
+      (RW.turns keys bs f clock tail sh profile rt e expand limit rest (fallback_normal keys bs f clock sh e) residual (other keys bs f clock tail sh profile rt e expand limit))
       calls (RW.budget keys bs f clock rt expand limit e rest calls (fallback_calls keys bs f clock sh e calls)) e.C.pr lim adv preprocess
       entry sodh xtr xpd hash endpoint_hash early outputs)) =
   RW.closed keys bs f clock tail sh profile rt e expand limit (fallback keys bs f clock sh e)
