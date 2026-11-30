@@ -47,7 +47,7 @@ let rows (point:Net.point) (server:Ag.local{Ag.server server}) (tag:TLS13.Wire.G
   (bit:bool) (db:DB.state{S.valid p db /\ resident server bit db}) :
   GTot (u:DB.state{let r = nodes server tag in let v = Ag.observation point server tag in
     HS.run p parse dh db (A.application_commands r) == D.Return (E.Normal ((),u)) /\
-    S.valid p u /\ Ext.extends db u /\ u.exponents == db.exponents /\
+    S.valid p u /\ Ext.extends db u /\ u.exponents == db.exponents /\ u.stores TLS.Types.DH == db.stores TLS.Types.DH /\
     S.key u (P.address r.client_application) == Some (HS.stored (X.encode v.app.client_app) bit) /\
     S.key u (P.address r.server_application) == Some (HS.stored (X.encode v.app.server_app) bit) /\
     (bit ==> Test.real_rows v u)}) =

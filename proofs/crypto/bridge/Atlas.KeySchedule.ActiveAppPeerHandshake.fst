@@ -23,7 +23,7 @@ let stored (v:TLS.Secrets.secret) (honest:bool) : K.stored = {value=v;honest=hon
 private let step (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   (s:DB.state{S.valid pr s}) (op:P.legal_operation{P.authorized parse op})
   (key:K.stored{Prov.expected pr s (P.address op) == Some key}) :
-  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ S.key u (P.address op) == Some key /\
+  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\ S.key u (P.address op) == Some key /\
     P.checked_handler pr parse dh (S.request op) s == D.Return (E.Normal (P.address op,u))}) =
   let e:P.entry = {operation=op;key=key} in
   S.reuse pr s e; S.one pr parse dh s e; S.installed pr s e;
@@ -31,6 +31,7 @@ private let step (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   S.checked pr parse dh q s; S.suffix pr parse dh s (SSProve.Oracle.invoke q);
   E.run_invoke q (P.checked_handler pr parse dh) s;
   TLS.MappingEvaluation.frame pr s (P.handle e);
+  assert (H.name_of (P.handle e) <> TLS.Types.DH);
   (match S.target s (P.handle e) with | Some _ | None -> ());
   after
 
@@ -85,7 +86,7 @@ let run (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh) (s:DB.state)
 private let advance (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh) (op:P.legal_operation)
   (k:K.stored) (rest:list P.legal_operation)
   (s:DB.state{S.valid pr s /\ P.authorized parse op /\ Prov.expected pr s (P.address op) == Some k}) :
-  Tot (u:DB.state{Ext.extends s u /\ u.exponents == s.exponents /\ S.valid pr u /\ S.key u (P.address op) == Some k /\
+  Tot (u:DB.state{Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\ S.valid pr u /\ S.key u (P.address op) == Some k /\
     run pr parse dh s (op::rest) == run pr parse dh u rest}) =
   let u = step pr parse dh s op k in cons pr parse dh s u op rest; u
 
@@ -94,7 +95,7 @@ private let early (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   (x y:nat) (hello:bytes) (r:N.nodes{N.layout x y hello hello r})
   (s:DB.state{S.valid pr s /\ Root.roots s /\ P.authorized parse r.early /\ P.authorized parse r.early_salt})
   (rest:list P.legal_operation) :
-  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\
+  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\
     run pr parse dh s (r.early::r.early_salt::rest) == run pr parse dh u rest /\
     S.key u (P.address r.early_salt) == Some (stored (M.derive pr ESALT (M.extract pr [false] (TLS.Secrets.zeros 256)) []) false)}) =
   let zero = stored (TLS.Secrets.zeros 256) false in
@@ -112,7 +113,7 @@ private let middle (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   (s:DB.state{S.valid pr s /\ P.authorized parse r.handshake /\ P.authorized parse r.handshake_salt /\
     S.key s (P.address r.early_salt) == Some (stored salt false) /\ S.key s (H.dh_handle x y) == Some shared})
   (rest:list P.legal_operation) :
-  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\
+  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\
     run pr parse dh s (r.handshake::r.handshake_salt::rest) == run pr parse dh u rest /\
     S.key u (P.address r.handshake) == Some (stored (M.extract pr salt shared.value) shared.honest) /\
     S.key u (P.address r.handshake_salt) == Some (stored (M.derive pr HSALT (M.extract pr salt shared.value) []) shared.honest)}) =
@@ -128,7 +129,7 @@ private let traffic (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   (x y:nat) (hello:bytes) (r:N.nodes{N.layout x y hello hello r}) (k:K.stored)
   (s:DB.state{S.valid pr s /\ P.authorized parse r.client_handshake /\ P.authorized parse r.server_handshake /\
     S.key s (P.address r.handshake) == Some k}) :
-  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\
+  Tot (u:DB.state{S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\
     run pr parse dh s [r.client_handshake;r.server_handshake] == D.Return (E.Normal ((),u)) /\
     S.key u (P.address r.client_handshake) == Some (stored (M.derive pr CHT k.value hello) k.honest) /\
     S.key u (P.address r.server_handshake) == Some (stored (M.derive pr SHT k.value hello) k.honest)}) =
@@ -146,7 +147,7 @@ let handshake (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   (s:DB.state{S.valid pr s /\ Root.roots s /\ S.key s (H.dh_handle x y) == Some (stored v honest)}) :
   Tot (u:DB.state{let m = M.no_psk pr v hello hello in
     run pr parse dh s (A.handshake_commands r) == D.Return (E.Normal ((),u)) /\
-    S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\
+    S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\
     S.key u (P.address r.master) == Some (stored m.master honest) /\
     S.key u (P.address r.client_handshake) == Some (stored m.client_handshake honest) /\
     S.key u (P.address r.server_handshake) == Some (stored m.server_handshake honest)}) =
@@ -170,7 +171,7 @@ let application (pr:C.primitives) (parse:TLS.Check.transcript) (dh:Core.dh)
   (x y:nat) (hello:bytes) (fin:bytes{N.compatible parse x y hello fin}) (r:N.nodes{N.layout x y hello fin r})
   (master:K.stored) (s:DB.state{S.valid pr s /\ S.key s (P.address r.master) == Some master}) :
   Tot (u:DB.state{run pr parse dh s (A.application_commands r) == D.Return (E.Normal ((),u)) /\
-    S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\
+    S.valid pr u /\ Ext.extends s u /\ u.exponents == s.exponents /\ u.stores TLS.Types.DH == s.stores TLS.Types.DH /\
     S.key u (P.address r.client_application) == Some (stored (M.derive pr CAT master.value fin) master.honest) /\
     S.key u (P.address r.server_application) == Some (stored (M.derive pr SAT master.value fin) master.honest)}) =
   authorized parse x y hello fin r;

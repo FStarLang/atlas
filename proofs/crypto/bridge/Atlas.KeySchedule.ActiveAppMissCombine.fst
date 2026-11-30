@@ -125,6 +125,7 @@ let resident_at (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.fun
     let x = DH.encode peer in let y = DH.encode own in let r = N.make_nodes x y hello hello in
     let m = M.no_psk pr (value f s y x e) hello hello in
     S.valid pr u /\ Ext.extends s u /\ s.exponents == u.exponents /\
+    u.stores TLS.Types.DH == (Combine.installed s y x (DH.shared f e x)).stores TLS.Types.DH /\
     Some? (S.key u (P.address r.master)) /\
     client.K.value == m.client_handshake /\ server.K.value == m.server_handshake /\
     PF.executes (P.checked_handler pr parse (DH.completion f)) s u x y r client server}) =

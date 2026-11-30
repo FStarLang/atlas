@@ -75,6 +75,7 @@ let readback (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functio
     let m = M.atlas key hello hello in
     let client = HS.stored m.client_handshake honest in let server = HS.stored m.server_handshake honest in
     S.valid p u /\ Ext.extends s u /\ u.exponents == s.exponents /\
+      u.stores TLS.Types.DH == (Combine.installed s y x (Enc.encode key)).stores TLS.Types.DH /\
       S.key u (H.dh_handle x y) == Some (HS.stored (Enc.encode key) honest) /\
       S.key u (P.address r.master) == Some (HS.stored m.master honest) /\
       S.key u (P.address r.client_handshake) == Some client /\
