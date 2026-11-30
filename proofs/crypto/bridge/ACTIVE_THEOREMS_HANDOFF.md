@@ -1,34 +1,43 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `dda3f424` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` at `aeaeed11` | full `verify-classical` green.**
 
 Current status, newest first:
-- **Secrecy reduction closed, but its cost is not yet small.**
-  `ActiveAppReplayWalk.exhaustive` proves the joint real/random gap bound for
-  the actual native scheduler. Its only hypothesis is `BackedWalk.primitive`
-  (the DR/RH/ER primitive games). There is no scheduler certificate, no
-  `at_cut`/vacancy premise, and no caller-supplied `residual`/`other`/`rest`.
-  - `unread` is a syntactic discipline: `ActiveAppUnread` and
-    `ActiveAppControllerUnread`.
-  - The query budget comes from `ActiveAppControllerBudget.tick`.
-  - Every turn without an exact coupling is run apart
-    (`ActiveAppApart.apart`, an independent product) and charged 1 in
-    `W.budget` (`ReplayWalk.uncovered`).
-  - Uncovered turns: client protected reads and checks, the client's drives
-    after it accepts the server Finished, the server's post-Finished drives,
-    and client turns after an X25519 miss. Each of these costs 1, and honest
-    runs contain them, so **the bound is still vacuous**.
+- **Handshake turns now have exact couplings (cost 0).** Since `dda3f424`:
+  - `ActiveAppClientReadTurn` (813c2141, key-parametric `reply_keys`)
+    serves registered clients' protected reads, local checks, the server
+    Finished verification (with the `Accept` journal event) and the
+    post-accept client Finished, on a flight-cache hit.
+  - `ActiveAppClientMissTurn` (aeaeed11) serves the same X25519 reads on a
+    cache miss through Core (`Combine` on the resident offer exponent, then
+    the no-PSK schedule; BDEFKK `DHEXP` with an adversarial share), backed
+    by the offer-exponent residency invariant (`ActiveAppOfferExponents`,
+    `ActiveAppMissCombine`). Its charge `MissTurn.risk` is the explicit
+    event "Core's DH value differs from the native shared secret, or the
+    simulator does not cover the read".
+  - `ActiveAppServerTailDispatch` serves the server tail (application-key
+    install, probe, client Finished read).
+- **Secrecy reduction closed; its cost is explicit but not yet small.**
+  `ActiveAppServerTailDispatch.tailored` / `ActiveAppReplayWalk.exhaustive`
+  prove the joint real/random gap bound for the actual native scheduler.
+  The only hypothesis is `BackedWalk.primitive` (DR/RH/ER). There is no
+  scheduler certificate, no `at_cut`/vacancy premise, and no
+  caller-supplied residual. Every turn without an exact coupling is run
+  apart (`ActiveAppApart.apart`) and charged 1. What still pays 1:
+  turns that *use* an application traffic key before nomination (their
+  replies depend on a sealed key), and any drive the simulators return
+  `None` on. Bounding the second set (or proving it empty on reachable
+  states) is the remaining step-2 obligation.
 - **Core secrecy.** `ActiveAppCoreTest.security` uses the sealed route: the
   key stream is lazily sampled, and outputs stay sealed until nomination.
 - **Authentication.** `ClassicalSecurity.authentication` is the pair-model
   bound under `Sec.usable`/`Sec.crypto`/`S.checked`. It is unchanged.
-- **Next:** an exact coupling for the client Reading drives on a `locate`
-  hit, to drive their cost to 0. Reuse the pair reader machine:
-  `ActivePairReaderState`, `ActivePairReadSuccessor.running`,
-  `ActivePairReaderContinuation`, and `J.installed`, keyed by the cached
-  SHT. Then cover misses by asking the Core for dishonest handshake secrets
-  (BDEFKK `DHEXP` with an adversarial share). Then cover the server's read of
-  the client Finished.
+- **Next:** shrink the charged set. (1) Show the read simulators are total
+  on reachable registered-client states, or name the residual event.
+  (2) Bound `MissTurn.risk` (Core exponent vs native scalar; X25519
+  rejection). (3) Make the collision charges numeric: `X25519Preimage`
+  bounds each startup/refresh share-collision term by `64*2^-256` per prior
+  share (BDEFKK `UNQdh`).
 
 Earlier status (kept for history):
 The checked server path reaches production of Finished and derives both
