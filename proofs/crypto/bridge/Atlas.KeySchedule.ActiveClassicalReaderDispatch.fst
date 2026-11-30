@@ -94,7 +94,7 @@ let validate (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
   let ck = EP.checks f tail in
   assert (not (Write.quiet_drain ep) /\ not (Write.idle (SZ.v p.network) ep) /\
     not (Write.selected p.cfg (SZ.v p.network) ep) /\ not (Peer.selected ep));
-  assert (not (Derive.selected ep) /\ None? (Install.selection Limit.limit ep));
+  assert (not (Derive.ready ep) /\ None? (Install.selection Limit.limit ep));
   assert ((Setup.kernel p f.hello f.x f.protected.installs ck).drive N.Client ep h input cap work ==
     ck.drive N.Client ep h input cap work);
   let q = Chain.issue cfg f.room (f.chains name) ep (B.length input) cap in
@@ -131,7 +131,7 @@ let verify_cv (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
   let ck = EP.checks f tail in
   assert (not (Write.quiet_drain ep) /\ not (Write.idle (SZ.v p.network) ep) /\
     not (Write.selected p.cfg (SZ.v p.network) ep) /\ not (Peer.selected ep));
-  assert (not (Derive.selected ep) /\ None? (Install.selection Limit.limit ep));
+  assert (not (Derive.ready ep) /\ None? (Install.selection Limit.limit ep));
   assert ((Setup.kernel p f.hello f.x f.protected.installs ck).drive N.Client ep h input cap work ==
     ck.drive N.Client ep h input cap work);
   if B.length name <= f.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.trust_anchors time) ep));
@@ -196,7 +196,7 @@ let io_at (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
     assert (k.drive N.Client ep h input cap work == D.Return #(N.quantum E.local N.Client n cap) (Write.probed ep n cap)))
   else (
     assert (not (Write.selected p.cfg (SZ.v p.network) ep) /\ not (Peer.selected ep));
-    assert (not (Derive.selected ep) /\ None? (Install.selection Limit.limit ep));
+    assert (not (Derive.ready ep) /\ None? (Install.selection Limit.limit ep));
     assert ((Setup.kernel p f.hello f.x f.protected.installs ck).drive N.Client ep h input cap work == ck.drive N.Client ep h input cap work);
     if R.ProbeRead? op then waiting g rd ep f.read_budget (SZ.v p.network);
     if B.length name <= f.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.trust_anchors time) ep));

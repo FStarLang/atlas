@@ -25,7 +25,7 @@ let kernel (#n:nat) (p:U.profile) (f:Flight.functions) (x:X.functions) (tab:Tab.
   Offer.prefix p (Derive.kernel f x (Install.kernel tab tail))
 
 let derive (#n:nat) (p:U.profile) (f:Flight.functions) (x:X.functions{X.realizes x}) (tab:Tab.tables n)
-  (tail:N.kernel E.local) (ep:E.local{Derive.selected ep /\ DH.enabled ep.conn /\ E.synchronized ep /\
+  (tail:N.kernel E.local) (ep:E.local{Derive.ready ep /\ DH.enabled ep.conn /\ E.synchronized ep /\
     TLS13.Spec.StateMachine.Reachability.connection_state_consistent ep.conn})
   (hist:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) (h:RT.trace) (net:B.bytes) :
   Lemma ((kernel p f x tab tail).drive N.Client ep hist input cap work == D.Return (E.client_dh x ep h net (B.length input) cap)) =
@@ -34,6 +34,16 @@ let derive (#n:nat) (p:U.profile) (f:Flight.functions) (x:X.functions{X.realizes
     not (Offer.selected p.cfg (SZ.v p.network) ep) /\ not (Atlas.KeySchedule.ActiveClientPeerLaw.selected ep));
   assert ((kernel p f x tab tail).drive N.Client ep hist input cap work == D.Return (Derive.issue f x ep (B.length input) cap));
   Derive.native f x ep h net (B.length input) cap
+
+// With no usable key share the DH step is still the selected layer; it
+// fails without consulting the exponentiation.
+let refuse (#n:nat) (p:U.profile) (f:Flight.functions) (x:X.functions) (tab:Tab.tables n)
+  (tail:N.kernel E.local) (ep:E.local{Derive.ready ep})
+  (hist:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma ((kernel p f x tab tail).drive N.Client ep hist input cap work == D.Return (Derive.issue f x ep (B.length input) cap)) =
+  let E.Client (Atlas.KeySchedule.ActiveClientClock.Tick _) = ep.pc in
+  assert (not (Offer.quiet_drain ep) /\ not (Offer.idle (SZ.v p.network) ep) /\
+    not (Offer.selected p.cfg (SZ.v p.network) ep) /\ not (Atlas.KeySchedule.ActiveClientPeerLaw.selected ep))
 
 let installed (#n:nat) (p:U.profile) (f:Flight.functions) (x:X.functions{X.realizes x}) (tab:Tab.tables n)
   (tail:N.kernel E.local) (cfg:S.connection_config) (raw:B.bytes)

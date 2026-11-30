@@ -56,7 +56,7 @@ private let past_setup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.paramet
     ep.conn.cs_model.model_control == CS.ControlHandshaking CS.HsServerFinishedVerified}) :
   Lemma (let p = f.EP.profiles ep.conn.cs_model.model_config.config_server_name in
     not (Startup.select ep) /\ not (OL.quiet_drain ep) /\ not (OL.idle (SZ.v p.OC.network) ep) /\
-    not (OL.selected p.OC.cfg (SZ.v p.OC.network) ep) /\ not (Peer.selected ep) /\ not (Derive.selected ep)) = ()
+    not (OL.selected p.OC.cfg (SZ.v p.OC.network) ep) /\ not (Peer.selected ep) /\ not (Derive.ready ep)) = ()
 
 let install_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
   (bs:list (A.binding s)) (f:EP.parameters pub time n) (fuel:SZ.t) (tail:N.kernel E.local)
@@ -103,7 +103,7 @@ let parked_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.p
   let name = ep.conn.cs_model.model_config.config_server_name in
   let p = f.EP.profiles name in
   assert (not (Startup.select ep) /\ not (OL.quiet_drain ep) /\ not (OL.idle (SZ.v p.OC.network) ep) /\
-    not (OL.selected p.OC.cfg (SZ.v p.OC.network) ep) /\ not (Peer.selected ep) /\ not (Derive.selected ep));
+    not (OL.selected p.OC.cfg (SZ.v p.OC.network) ep) /\ not (Peer.selected ep) /\ not (Derive.ready ep));
   EP.client s bs f fuel tail () ep rng input cap work;
   assert (None? (Install.selection n ep) /\ not (Sig.selected f.EP.signature ep) /\ not (Accept.selected n f.EP.leaf_bound ep));
   if B.length name <= f.EP.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.N.trust_anchors time) ep));

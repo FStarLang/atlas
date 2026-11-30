@@ -52,6 +52,13 @@ private let lift_client (k:N.kernel E.local)
   assert (Guard.implements C.domain k E.project Check.spec) by
     (FStar.Tactics.norm [delta_only [`%Guard.implements]]; FStar.Tactics.exact (quote all))
 
+private let skip (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters pub time n) (tail:N.kernel E.local)
+  (ep:E.local) (h:N.rng_history) (input:B.bytes) (cap w:nat) :
+  Lemma (requires not (w > 0 && DH.ready ep))
+    (ensures (EP.after_offer f tail).drive N.Client ep h input cap w ==
+      (Check.kernel f.chains f.signature f.protected.installs f.protected.finished f.point (EP.protected_io f tail)).drive N.Client ep h input cap w) = ()
+
+#push-options "--z3rlimit 80"
 private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters pub time n)
   (tail:N.kernel E.local{X.realizes f.x /\ Guard.implements C.domain tail E.project Check.spec})
   (ep:E.local{C.domain N.Client ep}) (h:N.rng_history) (input:B.bytes) (cap w:nat) :
@@ -63,13 +70,13 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters p
     Lemma (D.supported next (fun out -> C.domain N.Client out.local' /\ Check.spec N.Client (E.project ep) h input cap w (P.quantum E.project out))) = () in
   let rest = tail.drive N.Client ep h input cap w in Guard.at C.domain E.project Check.spec tail N.Client ep h input cap w;
   if w = 0 then assert (next == rest)
-  else if DH.selected ep then (
+  else if DH.ready ep then (
     let E.Client (K.Tick t) = ep.pc in EP.start_keys ep;
     DH.native f.hello f.x ep [] B.empty av cap;
     let q = E.client_dh f.x ep [] B.empty av cap in
     (match Atlas.KeySchedule.ActiveClientDHStep.shared f.x ep.conn with | None | Some _ -> ());
     exact q)
-  else match Install.selection n ep with
+  else (skip f tail ep h input cap w; match Install.selection n ep with
   | Some (e,d) ->
     let E.Client (K.Tick t) = ep.pc in Install.native f.protected.installs ep e d [] B.empty av cap;
     exact (E.client_install ep e d [] B.empty av cap)
@@ -111,7 +118,8 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters p
       (match K.boundary (t-1) q.local'.conn with | K.Tick _ | K.Stop _ -> () | _ -> false_elim ()); exact q)
     else if Residue.stalled ep then (
       Residue.stall_sound ep av cap; exact (Residue.stall ep av cap))
-    else assert (next == rest)
+    else assert (next == rest))
+#pop-options
 
 let projection (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
   (bs:list (A.binding s)) (f:EP.parameters pub time n) (fuel:SZ.t)

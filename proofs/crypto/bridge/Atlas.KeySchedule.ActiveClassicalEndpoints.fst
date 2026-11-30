@@ -119,7 +119,7 @@ let protected_preserves (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameter
   drain_preserves g io;
   Check.implements f.chains f.signature f.protected.installs f.protected.finished f.point (protected_io f tail)
 
-let start_keys (ep:E.local{Derive.selected ep /\ Check.domain N.Client ep}) :
+let start_keys (ep:E.local{Derive.ready ep /\ Check.domain N.Client ep}) :
   Lemma (CS.handshake_start_key_share_consistent (Some?.v ep.conn.cs_model.model_handshake.hs_start)) =
   let pred (s:CS.connection_state) = match s.cs_model.model_handshake.hs_start with
     | None -> True | Some start -> CS.handshake_start_key_share_consistent start in
@@ -142,7 +142,7 @@ let derivation_preserves (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:paramete
   with (if Check.domain r ep then (
     Guard.at Check.domain E.project Check.spec rest r ep h bs cap w;
     match r with | N.Server -> () | N.Client ->
-    if w > 0 && Derive.selected ep then (
+    if w > 0 && Derive.ready ep then (
       start_keys ep; let av = B.length bs in Derive.native f.hello f.x ep [] B.empty av cap;
       let q = E.client_dh f.x ep [] B.empty av cap in assert (Check.sound ep q);
       assert (k.drive N.Client ep h bs cap w == D.Return #(N.quantum E.local N.Client av cap) q))))
@@ -255,7 +255,7 @@ let client_finished_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:po
   assert (not (Startup.select ep)); client s bs f fuel tail () ep rng input cap work;
   assert (not (Write.quiet_drain ep) /\ not (Write.idle (SZ.v p.network) ep) /\
     not (Write.selected p.cfg (SZ.v p.network) ep) /\ not (Peer.selected ep));
-  assert (not (Derive.selected ep) /\ None? (Install.selection n ep) /\ not (Sig.selected f.signature ep));
+  assert (not (Derive.ready ep) /\ None? (Install.selection n ep) /\ not (Sig.selected f.signature ep));
   let a = Accept.kernel f.protected.installs f.protected.finished f.point (protected_io f tail) in
   if B.length name <= f.names then assert (not (Chain.selected (TLS13.Impl.ConnectionState.Repr.configured_connection_config name pub.trust_anchors time) ep));
   assert ((checks f tail).drive N.Client ep rng input cap work == a.drive N.Client ep rng input cap work);
@@ -320,7 +320,7 @@ private let io_drive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters p
     (protected_io f tail).drive N.Client ep rng input cap work) =
   let name = ep.conn.cs_model.model_config.config_server_name in let p = f.profiles name in
   assert (not (Write.idle (SZ.v p.network) ep) /\ not (Write.selected p.cfg (SZ.v p.network) ep));
-  assert (not (Derive.selected ep) /\ None? (Install.selection n ep));
+  assert (not (Derive.ready ep) /\ None? (Install.selection n ep));
   assert ((Setup.kernel p f.hello f.x f.protected.installs (checks f tail)).drive N.Client ep rng input cap work ==
     (checks f tail).drive N.Client ep rng input cap work);
   if B.length name <= f.names then assert (not (Chain.selected (TLS13.Impl.ConnectionState.Repr.configured_connection_config name pub.trust_anchors time) ep));

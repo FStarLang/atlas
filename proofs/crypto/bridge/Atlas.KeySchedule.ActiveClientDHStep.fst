@@ -22,13 +22,17 @@ let enabled (st:CS.connection_state) =
   let h = st.cs_model.model_handshake in
   P.pending st /\ h.hs_keys.ks_shared_secret == None /\
   (match h.hs_start,h.hs_server_hello with
-   | Some start,Some sh -> CS.handshake_start_key_share_consistent start /\ Some? (CS.server_hello_kex sh)
+   | Some start,Some sh -> CS.handshake_start_key_share_consistent start /\
+     (None? (CS.server_hello_kex sh) ==> None? start.CS.start_client_hybrid_private)
    | _ -> False)
 
 let shared (f:X.functions) (st:CS.connection_state{enabled st}) : GTot (option C.kex_shared_secret) =
   let h = st.cs_model.model_handshake in
-  let pair = Some?.v (CS.server_hello_kex (Some?.v h.hs_server_hello)) in
-  let (|g,peer|) = pair in
+  // A ServerHello without a usable share leaves nothing to derive: the
+  // native step fails (client_dh_derivable is false).
+  match CS.server_hello_kex (Some?.v h.hs_server_hello) with
+  | None -> None
+  | Some (|g,peer|) ->
   match CS.start_kex_private (Some?.v h.hs_start) g with
   | None -> None
   | Some seed -> if g = C.KexX25519 then f.shared seed peer else C.p256_shared seed peer
@@ -51,7 +55,7 @@ private let decision (f:X.functions{X.realizes f}) (st:CS.connection_state{enabl
     (match shared f st with | None -> True | Some v ->
       CS.legal_event st.cs_model (CS.ConnLocalEvent (CS.LocalDeriveSharedSecret v)))) =
   let h = st.cs_model.model_handshake in let start = Some?.v h.hs_start in
-  let (|g,peer|) = Some?.v (CS.server_hello_kex (Some?.v h.hs_server_hello)) in
+  match CS.server_hello_kex (Some?.v h.hs_server_hello) with | None -> () | Some (|g,peer|) ->
   match CS.start_kex_private start g with
   | None -> ()
   | Some seed ->
@@ -145,9 +149,9 @@ let actual (f:X.functions{X.realizes f}) (s:H.step{H.valid s /\ H.Local? s.actio
     H.continuing s.action == Some? v /\ s.final_history == s.history /\ H.write_complete s.action) =
   let st = s.before in let h = st.cs_model.model_handshake in
   let sh = Some?.v h.hs_server_hello in let start = Some?.v h.hs_start in
-  let (|g,peer|) = Some?.v (CS.server_hello_kex sh) in
   decision f st;
   if Some? (shared f st) then P.succeeds s;
+  match CS.server_hello_kex sh with | None -> (match P.selected s with | None | Some _ -> ()) | Some (|g,peer|) ->
   match P.selected s with
   | None -> ()
   | Some key ->

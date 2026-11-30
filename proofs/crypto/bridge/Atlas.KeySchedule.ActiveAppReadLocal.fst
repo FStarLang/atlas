@@ -144,7 +144,7 @@ let validate_at (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
   let ck = EP.checks f tail in
   assert (not (Write.quiet_drain ep) /\ not (Write.idle (SZ.v p.U.network) ep) /\
     not (Write.selected p.U.cfg (SZ.v p.U.network) ep) /\ not (Peer.selected ep));
-  assert (not (Derive.selected ep) /\ None? (Install.selection Limit.limit ep));
+  assert (not (Derive.ready ep) /\ None? (Install.selection Limit.limit ep));
   assert ((Setup.kernel p f.EP.hello f.EP.x f.protected.installs ck).N.drive N.Client ep h input cap work ==
     ck.N.drive N.Client ep h input cap work);
   let q = Chain.issue cfg f.EP.room (f.EP.chains name) ep (B.length input) cap in
@@ -173,7 +173,7 @@ let verify_at (#pub:N.public_setup) (#time:SZ.t) (#count:pos)
   let ck = EP.checks f tail in
   assert (not (Write.quiet_drain ep) /\ not (Write.idle (SZ.v p.U.network) ep) /\
     not (Write.selected p.U.cfg (SZ.v p.U.network) ep) /\ not (Peer.selected ep));
-  assert (not (Derive.selected ep) /\ None? (Install.selection Limit.limit ep));
+  assert (not (Derive.ready ep) /\ None? (Install.selection Limit.limit ep));
   assert ((Setup.kernel p f.hello f.x f.protected.installs ck).N.drive N.Client ep h input cap work ==
     ck.N.drive N.Client ep h input cap work);
   if B.length name <= f.names then assert (not (Chain.selected (Repr.configured_connection_config name pub.N.trust_anchors time) ep));
