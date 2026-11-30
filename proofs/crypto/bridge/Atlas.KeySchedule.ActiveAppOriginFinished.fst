@@ -113,6 +113,8 @@ module Writer = Atlas.KeySchedule.ActiveAppPeerWriter
 module Store = Atlas.KeySchedule.ActiveSharedSchedule
 module Ext = TLS.StateExtension
 module O = SSProve.Oracle
+module OX = Atlas.KeySchedule.ActiveAppOfferExponents
+module Grown = Atlas.KeySchedule.ActiveAppGrownExponents
 
 // After a running Finished write the slot is kept, now recording the
 // transcript through server Finished, so the tail can be replayed.
@@ -344,17 +346,21 @@ let resident_normal (e:C.setup) (mac:Mac.builder) (pc:F.state) (id offered cap:n
   scored e pc id offered cap out db after (fun _ -> 1.0R);
   Cmd.live e (command e.index pc id offered cap out) db
 
-let backed (pc:F.state) (db:DB.state) =
+let stored (pc:F.state) (db:DB.state) =
   forall id v. F.lookup id pc.flights == Some v ==> Some? (Store.key db (H.address (F.nodes v).master))
 
-let backed_frame (pc:F.state) (db after:DB.state{backed pc db /\ Ext.extends db after}) :
+// Cached flights keep their master secrets, and every recorded client offer
+// keeps its exponent; both facts survive the Core-only continuation.
+let backed (pc:F.state) (db:DB.state) = stored pc db /\ OX.keyed pc.base.C.offers db
+
+let backed_frame (pc:F.state) (db after:DB.state{backed pc db /\ Ext.extends db after /\ Grown.grown db after}) :
   Lemma (backed pc after) =
   let one (id:N.sid) (v:F.entry) : Lemma (F.lookup id pc.flights == Some v ==>
     Some? (Store.key after (H.address (F.nodes v).master))) =
     introduce _ ==> _ with (
       let h = H.address (F.nodes v).master in let Some master = Store.key db h in
       Ext.lookup db after (TLS.Handles.name_of h) h master) in
-  FStar.Classical.forall_intro_2 one
+  FStar.Classical.forall_intro_2 one; OX.grow pc.base.C.offers db after
 
 let synchronized_backed (e:C.setup) (z:W.state e) :
   Lemma (backed (F.control e z) (snd (fst z))) =
@@ -363,7 +369,7 @@ let synchronized_backed (e:C.setup) (z:W.state e) :
     Some? (Store.key db (H.address (F.nodes v).master))) =
     introduce _ ==> _ with (
       eliminate exists key bit. F.tracked ts v key bit db with ()) in
-  FStar.Classical.forall_intro_2 one
+  FStar.Classical.forall_intro_2 one; OX.synchronized e (fst z)
 
 let dispatch_normal (#n:nat) (pub:N.public_setup) (clock:SZ.t) (rd:Atlas.KeySchedule.ActiveServerHelloIngress.reader)
   (xs:list I.leaf) (codec:P.functions n) (mac:Mac.builder) (e:C.setup) (rest:CW.drive e)

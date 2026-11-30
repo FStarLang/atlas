@@ -188,6 +188,7 @@ _cache/Atlas.KeySchedule.ActiveAppSealedCoupling.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerTailReplay.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerTailDispatch.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppStreamLaw.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppOfferExponents.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppSealedSecrecy.fst.checked \
 _cache/Atlas.KeySchedule.ActiveInstalledReaderBounds.fsti.checked _cache/Atlas.KeySchedule.ActiveInstalledReaderBounds.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalFirstReport.fst.checked \
