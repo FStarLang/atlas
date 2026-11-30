@@ -200,6 +200,7 @@ _cache/Atlas.KeySchedule.ActiveClassicalSampled.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClientInterpreter.fst.checked \
 _cache/Atlas.KeySchedule.ActiveEndpointInterpreter.fst.checked \
 _cache/Atlas.KeySchedule.X25519Preimage.fst.checked \
+_cache/Atlas.KeySchedule.ActiveSeedTable.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 _cache/%.checked:

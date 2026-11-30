@@ -98,3 +98,79 @@ let classified_refresh (f:X.functions{X.realizes f}) (peer:C.x25519_public{Guard
   Lemma (D.probability #J.draw d (Flight.probe_mismatch f peer) == 0.0R) =
   FStar.Classical.forall_intro (classified_draw f peer);
   impossible #J.draw (Flight.probe_mismatch f peer) d
+
+// A fresh exponent may overwrite a resident one. Charge a new public which
+// lands on a DH-row endpoint or on an extra protected key (the client
+// shares issued so far, BDEFKK's share-uniqueness condition), whether or
+// not the native offer around it succeeds.
+let protected (xs:list nat) (db:DB.state) = FStar.List.Tot.append (Pri.prior db) xs
+
+let moved (db s:DB.state) (k:nat) = s.DB.exponents k <> db.DB.exponents k
+
+let clash (xs:list nat) (db:DB.state) (out:Shared.end_of_turn) =
+  match out with | Stop.Win -> false | Stop.Normal (_,s) -> FStar.List.Tot.existsb (moved db s) xs
+
+let exposed (xs:list nat) (db:DB.state) (out:Shared.end_of_turn) =
+  stale db out || clash (protected xs db) db out
+
+let charge (f:X.functions) (xs:list nat) (db:DB.state) =
+  Pri.charge #C.x25519_private (E.sample 32) (Pri.public f) (protected xs db)
+
+let rec witness (p:nat -> bool) (xs:list nat) :
+  Lemma (requires FStar.List.Tot.existsb p xs) (ensures exists k. FStar.List.Tot.mem k xs /\ p k) =
+  match xs with | k::tl -> if p k then () else witness p tl
+
+let rec member_append (k:nat) (xs ys:list nat) :
+  Lemma (FStar.List.Tot.mem k (FStar.List.Tot.append xs ys) <==> FStar.List.Tot.mem k xs \/ FStar.List.Tot.mem k ys) =
+  match xs with | [] -> () | _::tl -> member_append k tl ys
+
+let exposed_receipt (f:X.functions) (p:Atlas.KeySchedule.ClientHelloSampling.p256_public_function)
+  (cfg:TLS13.Spec.StateMachine.connection_config) (xs:list nat) (db:DB.state) (policy:RNG.failure_policy)
+  (h:Atlas.KeySchedule.ActiveHandshake.rng_history) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
+  Lemma (let native = St.sample policy h in let out = Shared.endpoint f p cfg db in
+    D.probability #Shared.end_of_turn (D.map #Samp.outcome #Shared.end_of_turn out native) (exposed xs db) <=. charge f xs db) =
+  [@@FStar.Attributes.inline_let_vc] let native = St.sample policy h in
+  [@@FStar.Attributes.inline_let_vc] let out (o:Samp.outcome) = Shared.endpoint f p cfg db o in
+  [@@FStar.Attributes.inline_let_vc] let event (o:Samp.outcome) = exposed xs db (out o) in
+  let ys = protected xs db in
+  let each (r own aux:St.draw) : Lemma (let o = Samp.observed (Samp.classical_samples r own aux) in
+    event o ==> R.sampled (Pri.hits (Pri.public f) ys) own) =
+    let o = Samp.observed (Samp.classical_samples r own aux) in
+    assert (St.unpack o == (r,own,aux));
+    match own with
+    | None -> assert (Atlas.KeySchedule.ActiveFocusedStartup.state f db own == db);
+      (match r,own,aux with | _,_,_ -> ());
+      if FStar.List.Tot.existsb (moved db db) ys then witness (moved db db) ys
+    | Some sk ->
+      Atlas.KeySchedule.DH.roundtrip (f.public sk);
+      let s = Atlas.KeySchedule.ActiveFocusedStartup.state f db own in
+      assert (s == Atlas.KeySchedule.DHExecution.written f sk db);
+      (match r,own,aux with | Some _,Some _,Some _ ->
+        member_append (Atlas.KeySchedule.DH.encode (f.public sk)) (Pri.prior db) xs | _,_,_ -> ());
+      if FStar.List.Tot.existsb (moved db s) ys then witness (moved db s) ys in
+  FStar.Classical.forall_intro_3 each;
+  calc (<=.) {
+    D.probability #Shared.end_of_turn (D.map #Samp.outcome #Shared.end_of_turn out native) (exposed xs db);
+    == { D.expect_map_as #Samp.outcome #Shared.end_of_turn native out (D.indicator #Shared.end_of_turn (exposed xs db)) (D.indicator #Samp.outcome event) }
+      D.probability #Samp.outcome (St.sample policy h) event;
+    <=. { R.sampling_test (Pri.hits (Pri.public f) ys) policy h event () }
+      D.probability #(B.bytes_of_len 32) (E.sample 32) (Pri.hits (Pri.public f) ys);
+    == { assert (D.probability #(B.bytes_of_len 32) (E.sample 32) (Pri.hits (Pri.public f) ys) ==
+      D.probability #C.x25519_private (E.sample 32) (Pri.hits (Pri.public f) ys)) by (FStar.Tactics.trefl ()) }
+      D.probability #C.x25519_private (E.sample 32) (Pri.hits (Pri.public f) ys);
+    <=. { Pri.bound #C.x25519_private (E.sample 32) (Pri.public f) ys }
+      Pri.charge #C.x25519_private (E.sample 32) (Pri.public f) ys;
+  }
+
+let checked_exposed (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions)
+  (p:Atlas.KeySchedule.ClientHelloSampling.p256_public_function) (cfg:TLS13.Spec.StateMachine.connection_config)
+  (xs:list nat) (db:DB.state) (policy:RNG.failure_policy) (h:Atlas.KeySchedule.ActiveHandshake.rng_history)
+  (_:unit{not TLS13.KEX.client_offers_hybrid}) :
+  Lemma (let cmd = Atlas.KeySchedule.ActiveFocusedStartup.startup policy h (Atlas.KeySchedule.ActivePairStartupGame.send p cfg) in
+    D.probability #Shared.end_of_turn (Stop.run cmd (Atlas.KeySchedule.ActiveFocusedDH.step pr f parse) db) (exposed xs db) <=. charge f xs db) =
+  Shared.marginal pr parse f p cfg db policy h ();
+  exposed_receipt f p cfg xs db policy h ();
+  eliminate forall (test:Shared.end_of_turn -> Tot real).
+    D.expect #Shared.end_of_turn (D.map #Samp.outcome #Shared.end_of_turn (Shared.endpoint f p cfg db) (St.sample policy h)) test ==
+    D.expect #Shared.end_of_turn (Stop.run (Atlas.KeySchedule.ActiveFocusedStartup.startup policy h (Atlas.KeySchedule.ActivePairStartupGame.send p cfg))
+      (Atlas.KeySchedule.ActiveFocusedDH.step pr f parse) db) test with (D.indicator #Shared.end_of_turn (exposed xs db))

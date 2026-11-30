@@ -5,6 +5,7 @@ module Origin = Atlas.KeySchedule.ActiveAppShareOrigin
 module S = Atlas.KeySchedule.ActiveSharedStartup
 module F = Atlas.KeySchedule.ActiveFocusedStartup
 module Game = Atlas.KeySchedule.ActivePairStartupGame
+module Seeds = Atlas.KeySchedule.ActiveSeedTable
 module St = Atlas.KeySchedule.ActiveClientStart
 module Samp = Atlas.KeySchedule.ClientStartupSampling
 module EP = Atlas.KeySchedule.ActiveBufferedEndpoint
@@ -76,7 +77,9 @@ let related (pr:TLS.Crypto.primitives) (f:X.functions) (j:nat) (st:T.state EP.lo
     Arrival.journal_at u.past == Arrival.forget act (Arrival.journal_at st.past) /\
     J.monitor_at j u.past == J.advance_ticket j (J.monitor_at j st.past) J.Idle /\
     (match u.past with | [] -> False | t::prior -> prior == st.past /\
-      Origin.issued (Proj.tick EP.project t) == (match receipt.offer with | None -> None | Some v -> Some v.start_client_key_share_public)) /\
+      Origin.issued (Proj.tick EP.project t) == (match receipt.offer with | None -> None | Some v -> Some v.start_client_key_share_public) /\
+      (exists (x:St.draw). after == F.state f before x /\
+        (match Seeds.cseed (Proj.tick EP.project t) with | Some sk -> x == Some sk /\ Origin.issued (Proj.tick EP.project t) == Some (f.public sk) | None -> True))) /\
     ledger u after /\ Valid.valid pr after /\ Ext.extends before after /\ preserves_slots f before after /\
     (match receipt.offer with | None -> True | Some v -> Slot.slot f after (DH.encode v.start_client_key_share_public))
 
@@ -119,6 +122,7 @@ private let leaf (pr:TLS.Crypto.primitives) (f:X.functions) (p:H.p256_public_fun
     by (FStar.Tactics.norm [delta_only [`%offers_at;`%offer_at;`%remember];iota;zeta]; FStar.Tactics.smt ());
   tick_share id c input cap work q;
   (match r,x,aux with | Some _,Some sk,Some _ -> DH.roundtrip (f.public sk) | _,_,_ -> ());
+  assert (match Seeds.cseed (Proj.tick EP.project tick) with | Some sk -> x == Some sk /\ Origin.issued (Proj.tick EP.project tick) == Some (f.public sk) | None -> True);
   assert (share (Game.project q).offer == share q.local'.conn.cs_model.model_handshake.hs_start);
   assert (J.event_of tick == J.Idle);
   assert (u.world.public_log == (act,N.Output q.emitted q.outcome)::st.world.public_log);
