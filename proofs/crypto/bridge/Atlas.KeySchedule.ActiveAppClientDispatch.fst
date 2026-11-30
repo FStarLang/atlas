@@ -41,7 +41,10 @@ let select (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub tim
     (match Reg.command f.profiles clock id offered cap j s with | Some next -> Some next | None ->
       match Reg.alternate f.profiles f.hello clock id s.base with
       | Some key -> Some (Turn.observed j s id offered cap (N.Output TLS13.Bytes.empty (if Some? key then N.Running else N.Failure)))
-      | None -> match PT.primary f.profiles f.x clock id s.base with | None -> None | Some ok ->
+      | None -> match PT.primary f.profiles f.x clock id s.base with
+        | None -> if Reg.refusal f.profiles clock id s.base
+          then Some (Turn.observed j s id offered cap (N.Output TLS13.Bytes.empty N.Failure)) else None
+        | Some ok ->
         Some (Turn.observed j s id offered cap (N.Output TLS13.Bytes.empty (if ok then N.Running else N.Failure))))
   | _ -> None
 
@@ -113,6 +116,37 @@ private let primary_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos
     returned (Inr apart <: W.branch e) (fun b -> match b with | Inl u -> Reg.tracks e f.profiles clock u | Inr _ -> True);
     d)
 
+private let refusal_case (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
+  (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
+    Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256})
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail ()}) (rest:CW.drive e)
+  (z:W.state e{Reg.tracks e f.profiles clock z})
+  (id offered cap:nat{CW.enabled e (F.control e z) (N.Drive id offered cap) /\
+    Reg.command f.profiles clock id offered cap e.index (F.control e z) == None /\
+    Reg.alternate f.profiles f.hello clock id (F.control e z).base == None /\
+    PT.primary f.profiles f.x clock id (F.control e z).base == None /\
+    Reg.refusal f.profiles clock id (F.control e z).base}) :
+  Tot (d:D.dist (W.branch e){G.coupled e (dispatch f clock e rest) z (N.Drive id offered cap)
+      (risk f clock e z (N.Drive id offered cap)) d /\
+    D.supported d (fun b -> match b with | Inl u -> Reg.tracks e f.profiles clock u | Inr _ -> True)}) =
+  let s = F.control e z in let a = N.Drive id offered cap in
+  Q.decide e.limits e.kernel (fst (fst z)).world (Q.replay e.limits s.base.log) a;
+  let pc = Turn.observed e.index s id offered cap (N.Output TLS13.Bytes.empty N.Failure) in
+  assert (select f clock e.index s a == Some pc);
+  assert (dispatch f clock e rest s a == Oracle.Ret pc);
+  let native = T.step e.limits e.kernel (fst (fst z)) a in
+  let evidence () : Lemma (exists (u:W.state e). native == D.Return (fst (fst u)) /\
+    F.control e u == pc /\ snd (fst u) == snd (fst z) /\ snd u == snd z /\ Reg.tracks e f.profiles clock u) =
+    let witness = Reg.refusal_reached keys bs f clock tail () e z id offered cap in
+    introduce exists (u:W.state e). native == D.Return (fst (fst u)) /\ F.control e u == pc /\
+      snd (fst u) == snd (fst z) /\ snd u == snd z /\ Reg.tracks e f.profiles clock u with witness and () in
+  evidence ();
+  let next = singleton native in
+  let u:W.state e = ((next,snd (fst z)),snd z) in
+  exact e (dispatch f clock e rest) z u a;
+  let d:D.dist (W.branch e) = D.Return (Inl u) in d
+
 let selected (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
   (_:unit{not TLS13.KEX.client_offers_hybrid /\ Atlas.KeySchedule.X25519.realizes f.x /\
@@ -124,8 +158,9 @@ let selected (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
     D.supported d (fun b -> match b with | Inl u -> Reg.tracks e f.profiles clock u | Inr _ -> True)}) =
   let s = F.control e z in let N.Drive id offered cap = a in
   match Reg.command f.profiles clock id offered cap e.index s,Reg.alternate f.profiles f.hello clock id s.base with
-  | None,None -> let Some ok = PT.primary f.profiles f.x clock id s.base in
-    primary_case keys bs f clock tail () e rest z id offered cap ok
+  | None,None -> (match PT.primary f.profiles f.x clock id s.base with
+    | Some ok -> primary_case keys bs f clock tail () e rest z id offered cap ok
+    | None -> refusal_case keys bs f clock tail () e rest z id offered cap)
   | _,_ ->
   Q.decide e.limits e.kernel (fst (fst z)).world (Q.replay e.limits s.base.log) a;
   let some_profile name : Lemma (P.dispatch (f.profiles name) e.kernel) = End.dispatch keys bs f clock tail () name in

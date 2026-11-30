@@ -172,6 +172,28 @@ let alternate_reached (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
   FStar.Classical.forall_intro profile;
   frame e f.profiles clock z id offered cap u B.empty (if Some? v then N.Running else N.Failure); u
 
+let refusal (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0}) (id:N.sid) (s:C.control) =
+  match registration clock id s with | None -> false | Some (c,img) ->
+    match Turn.replay (profiles c.name) id c.start (Some img) s.log with | None -> false | Some v ->
+      DH.refusing v.cursor
+
+let refusal_reached (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t{SZ.v clock > 0}) (tail:N.kernel Ep.local)
+  (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (e:C.setup{e.kernel == End.kernel keys bs f clock tail ()}) (z:O.state e{tracks e f.profiles clock z})
+  (id offered cap:nat{cap <= (fst (fst z)).world.output_left /\ (fst (fst z)).world.work_left > 0 /\
+    refusal f.profiles clock id (F.control e z).base}) :
+  GTot (u:O.state e{T.step e.limits e.kernel (fst (fst z)) (N.Drive id offered cap) == D.Return (fst (fst u)) /\
+    F.control e u == Turn.observed e.index (F.control e z) id offered cap (N.Output B.empty N.Failure) /\
+    snd (fst u) == snd (fst z) /\ snd u == snd z /\ tracks e f.profiles clock u}) =
+  let s = (F.control e z).base in let Some (c,img) = registration clock id s in
+  let Some old = Turn.replay (f.profiles c.name) id c.start (Some img) s.log in
+  let u = DH.refused_turn keys bs f clock tail () e c.name id c.start (Some img) z offered cap old in
+  let profile (name:TLS13.Types.hostname) : Lemma (P.dispatch (f.profiles name) e.kernel) =
+    End.dispatch keys bs f clock tail () name in
+  FStar.Classical.forall_intro profile;
+  frame e f.profiles clock z id offered cap u B.empty N.Failure; u
+
 module Stopped = SSProve.Stopped
 
 let installed (e:C.setup) (profiles:TLS13.Types.hostname -> P.profile) (clock:SZ.t{SZ.v clock > 0})
