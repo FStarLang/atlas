@@ -230,7 +230,7 @@ private let hello_at (p:P.profile) (x:W.local) (ep:Ep.local) :
 
 // On the client's native shared secret, Core's derived handshake secrets
 // are the client's own server key and client handshake secret.
-private let scheduled (pr:TLS.Crypto.primitives{Atlas.KeySchedule.Primitives.agrees Bound.limit pr})
+let scheduled (pr:TLS.Crypto.primitives{Atlas.KeySchedule.Primitives.agrees Bound.limit pr})
   (p:P.profile) (x:W.local) (ep:Ep.local) (sh:Cr.kex_shared_secret_any) :
   Lemma (requires Keyed.anchored p x ep /\ W.Received? x.W.progress /\ B.length sh == 32 /\
       ep.conn.cs_model.model_handshake.hs_keys.ks_shared_secret == Some sh /\
