@@ -1,8 +1,29 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `04bbb460` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` at `cf37963e` | full `verify-classical` green.**
 
 Current status, newest first:
+- **Miss risk is fully discharged (cf37963e).** `ActiveAppReplyTotal.miss_free`
+  proves `MT.risk == 0` on every reachable state of `ReplayWalk.replay`
+  (any attacker input, any session interleaving), so the simulator-totality
+  obligation below is closed. Ingredients:
+  - `ActiveAppClientKeyed` (ea643d0a) carries a coverage-aware invariant
+    (`covering`, `whole`): every Reading-stage client is either simulated
+    or past acceptance.
+  - `ActiveAppClientCoverage.premises` = `p256_pki`: every chain the trust
+    store validates has a P-256 leaf. This is the only new premise; it is a
+    configuration/PKI fact, not an attacker restriction. (BDEFKK fix one
+    signature scheme; this is the analogue.)
+  - The server-name bound (`<= host_bound`) is **not** a premise:
+    `ActiveClientNameBound` derives it from reachability, and
+    `ActiveClientCVBound` derives the CertificateVerify transcript bounds.
+  - `ReplyTotal.covers` proves `MCov.reply_covered`; `miss_free` plugs it
+    into `ReplayWalk.miss_cost`.
+  Remaining charges in `ReplayWalk.cost`: the share-collision terms
+  (`64*2^-256` per prior share, `X25519Preimage`), `CD.risk` (0 under
+  `scalar_blind`), and `uncovered = 1` for turns that use an application
+  key before nomination under the sealed route. The last is item (4) below
+  (GET-all) and is the next step.
 - **Miss risk: the DH-mismatch half is discharged (04bbb460).**
   `ActiveAppSeedCells.held` (opaque; established and preserved by
   `ReplayWalk.replay` across every session's turns) says each live client's
