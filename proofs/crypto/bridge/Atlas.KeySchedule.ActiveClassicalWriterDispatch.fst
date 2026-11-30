@@ -100,6 +100,7 @@ let after_finished (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisio
     assert (not (Inst.selected TB.limit ep) /\ Read.selected ep.conn);
     introduce exists (s:TLS13.Crypto.Spec.secret). Atlas.KeySchedule.ServerInput.reading ep.conn ep.conn.cs_model.model_record.record_read.alg 0 s with g.kc and ();
     assert (Read.handled d ep.conn);
+    Atlas.KeySchedule.ActiveClientResidueLaw.server tail ep h input cap work;
     assert (next.drive N.Server ep h input cap work == tail.drive N.Server ep h input cap work);
     (match v.phase with | Tail.Probe -> assert (Read.probe ep n cap == E.server_probe ep n cap)
      | Tail.Read -> Read.native f.protected.installs d f.mac g.alg g.kc ep input cap p.width p.other [] B.empty B.empty)

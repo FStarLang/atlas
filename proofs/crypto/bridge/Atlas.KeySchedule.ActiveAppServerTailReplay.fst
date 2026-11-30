@@ -182,6 +182,7 @@ let routed (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (s:U.provisioning cou
     assert (not (Inst.selected TB.limit ep) /\ In.selected ep.conn);
     introduce exists (s:Cr.secret). S.reading ep.conn ep.conn.cs_model.model_record.record_read.alg 0 s with kc and ();
     assert (In.handled d ep.conn);
+    Atlas.KeySchedule.ActiveClientResidueLaw.server tail ep h input cap work;
     assert (next.drive N.Server ep h input cap work == tail.drive N.Server ep h input cap work);
     (match v.Tail.phase with | Tail.Probe -> assert (In.probe ep n cap == Ep.server_probe ep n cap)
      | Tail.Read -> In.native f.protected.installs d f.mac alg kc ep input cap width other [] B.empty B.empty)

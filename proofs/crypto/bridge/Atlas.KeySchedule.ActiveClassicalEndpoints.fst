@@ -22,6 +22,7 @@ module CVInput = Atlas.KeySchedule.ClientAuthenticationInput
 module Direct = Atlas.KeySchedule.ActiveProtectedRecordStep
 module Open = Atlas.KeySchedule.ActiveProtectedOpening
 module CFin = Atlas.KeySchedule.ActiveClientFinishedLaw
+module Residue = Atlas.KeySchedule.ActiveClientResidueLaw
 module Check = Atlas.KeySchedule.ActiveClientCheckProjection
 module Guard = Atlas.KeySchedule.ActiveInitializedProjection
 module Flight = Atlas.KeySchedule.ActiveEndpointClassicalFlight
@@ -65,7 +66,7 @@ let widths (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n)
   (f.profiles ep.conn.cs_model.model_config.config_server_name).width
 
 let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n) (tail:N.kernel E.local) =
-  CFin.kernel f.client_finished tail
+  CFin.kernel f.client_finished (Residue.kernel tail)
 
 let protected_io (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n) (tail:N.kernel E.local) =
   Drain.kernel (drain_tools f) (Direct.kernel (drain_tools f) f.open_record (widths f) f.read_budget (inner f tail))
@@ -96,7 +97,7 @@ let after_offer (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub ti
 let protected_preserves (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:parameters pub time n{Some? f.read_budget})
   (tail:N.kernel E.local{Guard.implements Check.domain tail E.project Check.spec}) :
   Lemma (Guard.implements Check.domain (Install.kernel f.protected.installs (checks f tail)) E.project Check.spec) =
-  CFin.preserves f.client_finished tail;
+  Residue.preserves tail; CFin.preserves f.client_finished (Residue.kernel tail);
   let g = drain_tools f in let io = Direct.kernel g f.open_record (widths f) f.read_budget (inner f tail) in
   introduce forall (r:N.role) (ep:E.local) (h:N.rng_history) (bs:B.bytes) (cap w:nat). Check.domain r ep ==>
     D.supported (io.drive r ep h bs cap w) (fun q -> Check.domain r q.local' /\

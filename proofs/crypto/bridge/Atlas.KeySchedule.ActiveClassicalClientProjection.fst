@@ -3,6 +3,7 @@ module Atlas.KeySchedule.ActiveClassicalClientProjection
 module EP = Atlas.KeySchedule.ActiveClassicalEndpoints
 module C = Atlas.KeySchedule.ActiveClientOfferProjection
 module Check = Atlas.KeySchedule.ActiveClientCheckProjection
+module Residue = Atlas.KeySchedule.ActiveClientResidueLaw
 module Guard = Atlas.KeySchedule.ActiveInitializedProjection
 module E = Atlas.KeySchedule.ActiveBufferedEndpoint
 module N = Atlas.KeySchedule.ActiveHandshake
@@ -98,12 +99,18 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:EP.parameters p
       exact (E.client_probe ep [] 0 av cap))
     else if Read.select n f.leaf_bound f.read_budget ep then (
       let E.Client (K.Read t) = ep.pc in let width = EP.widths f ep in
-      match Read.issue g f.open_record width ep input cap with | None -> assert (not (CFin.selected n ep)); assert (next == rest) | Some q ->
+      match Read.issue g f.open_record width ep input cap with | None -> assert (not (CFin.selected n ep)); Residue.pass tail ep h input cap w; assert (next == rest) | Some q ->
       C.native_read ep [] input cap width 1sz B.empty B.empty;
       assert (q == E.read ep [] input cap width 1sz B.empty B.empty); exact q)
     else if CFin.selected n ep then (
       let E.Client (K.Tick t) = ep.pc in CFin.native f.client_finished ep av cap;
       exact (E.client_finished_write ep [] CFin.network av cap))
+    else if Residue.parked ep then (
+      let E.Client (K.Drain t) = ep.pc in Residue.parked_exact ep [] av cap;
+      let q = E.client_drain ep [] av cap in assert (SZ.fits (t-1));
+      (match K.boundary (t-1) q.local'.conn with | K.Tick _ | K.Stop _ -> () | _ -> false_elim ()); exact q)
+    else if Residue.stalled ep then (
+      Residue.stall_sound ep av cap; exact (Residue.stall ep av cap))
     else assert (next == rest)
 
 let projection (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisioning count)
