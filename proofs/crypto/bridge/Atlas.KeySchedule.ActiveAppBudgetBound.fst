@@ -61,7 +61,7 @@ let premises (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisio
   SZ.v clock > 0 /\ Guard.scalar_blind /\ (forall (name:B.bytes). Cov.premises (f.End.profiles name)) /\
   coverage keys bs f clock tail sh profile rt e
 
-let cost (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
+unfold let cost (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time Bound.limit) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{TC.profiled #pub #time #count f sh tail}) (rt:RS.tools) (e:instantiated pub keys bs f clock tail profile) :
   BW.costs e (RW.replay keys bs f clock tail sh profile e) =
@@ -117,6 +117,10 @@ let initial_potential (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.n
   assert (snd (C.origin e) == DB.initial /\ (fst (C.origin e)).T.past == []);
   assert_norm (EG.mu DB.initial == 0)
 
+let walk_budget (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (c:BW.costs e dom)
+  (run:BW.turns e dom go c) (fuel:nat) : real =
+  W.budget (BW.model e dom go norm c run) (BW.risk e dom c) fuel (BW.initial e dom)
+
 // The non-vacuous budget: quadratic in the number of turns, linear in the
 // per-turn query bound, at 64*2^-256 per protected share.
 let budget (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioning count)
@@ -127,8 +131,7 @@ let budget (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioni
   (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (Q.bounded (CW.tick e go s a) calls))) (fuel:nat) :
   Lemma (requires premises keys bs f clock tail sh profile rt e)
     (ensures (let dom = RW.replay keys bs f clock tail sh profile e in let c = cost keys bs f clock tail sh profile rt e in
-      W.budget (BW.model e dom go norm c run) (BW.risk e dom c) fuel (BW.initial e dom) <=.
-        of_int fuel *. TC.per_share *. (of_int (16 * calls + 1) *. of_int fuel))) =
+      walk_budget e dom go norm c run fuel <=. of_int fuel *. TC.per_share *. (of_int (16 * calls + 1) *. of_int fuel))) =
   [@@FStar.Attributes.inline_let_vc] let dom = RW.replay keys bs f clock tail sh profile e in
   [@@FStar.Attributes.inline_let_vc] let c = cost keys bs f clock tail sh profile rt e in
   [@@FStar.Attributes.inline_let_vc] let m = BW.model e dom go norm c run in
@@ -138,5 +141,7 @@ let budget (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioni
     (fun u a -> risk_bound keys bs f clock tail sh profile rt e go norm run u a)
     (fun u a -> EG.backed e dom go norm c run calls bound u a) fuel (BW.initial e dom);
   initial_potential e dom go norm c run;
+  assert (walk_budget e dom go norm c run fuel == W.budget m (BW.risk e dom c) fuel (BW.initial e dom))
+    by (FStar.Tactics.norm [delta_only [`%walk_budget]]; FStar.Tactics.trefl ());
   assert (BS.below TC.per_share (of_int k) fuel (of_int 0) ==
     of_int fuel *. TC.per_share *. (of_int 0 +. of_int k *. of_int fuel))
