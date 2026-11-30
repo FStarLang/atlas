@@ -214,6 +214,7 @@ _cache/Atlas.KeySchedule.ActiveAppBudgetBound.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppBoundedSecrecy.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppShareCount.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppExplicitSecrecy.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppClientCarries.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 _cache/%.checked:
