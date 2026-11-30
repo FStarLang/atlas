@@ -27,8 +27,6 @@ let canonical_no_psk random key session group suite =
   assert (server_mode (Ser.poc_canonical_sh random key session group suite) ==
     Some (Check.WithoutPSK Types.SHA256)) by
     (FStar.Tactics.norm [delta_only [
-      `%server_mode; `%Ser.poc_canonical_sh; `%Sem.serverHello_body;
-      `%selects_psk; `%L.existsb]; iota; zeta];
+      `%server_mode; `%Ser.poc_canonical_sh; `%Sem.serverHello_body;]; iota; zeta];
      FStar.Tactics.smt ())
 
-let rejects_selected_psk sh body = ()

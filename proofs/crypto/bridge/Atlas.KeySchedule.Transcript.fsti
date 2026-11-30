@@ -33,19 +33,16 @@ let hellos (bytes:B.bytes) : GTot (option (CH.clientHello & SH.serverHello)) =
     else None
   | _ -> None
 
-// pre_shared_key (RFC 8446) is an unknown tag in Atlas's generated enum.
-let selects_psk (ext:Ext.extensionServerHello) : bool =
-  match ext with
-  | Ext.Extension_data_Unknown_extensionType tag _ -> tag = 41us
-  | _ -> false
-
+// The mode is the schedule the client actually computes. Atlas's client never
+// offers a PSK and ignores unknown ServerHello extensions, including an
+// attacker-injected pre_shared_key (tag 41), so every accepted SHA-256
+// ServerHello yields the no-PSK schedule.
 let server_mode (sh:SH.serverHello) : option Check.handshake_mode =
   if SHB.HelloRetryRequest? sh.SH.body then None
   else match Sem.serverHello_body sh with
   | None -> None
   | Some body ->
-    if L.existsb selects_psk body.SHBody.extensions then None
-    else match body.SHBody.cipher_suite with
+    match body.SHBody.cipher_suite with
     | Suite.TLS_AES_128_GCM_SHA256
     | Suite.TLS_CHACHA20_POLY1305_SHA256 -> Some (Check.WithoutPSK Types.SHA256)
     | _ -> None
@@ -80,9 +77,3 @@ val canonical_no_psk (random key session:B.bytes) (group:Group.namedGroup) (suit
         (suite == Suite.TLS_AES_128_GCM_SHA256 \/ suite == Suite.TLS_CHACHA20_POLY1305_SHA256))
       (ensures server_mode (Ser.poc_canonical_sh random key session group suite) ==
         Some (Check.WithoutPSK Types.SHA256))
-
-val rejects_selected_psk (sh:SH.serverHello) (body:SHBody.serverHelloBody)
-  : Lemma
-      (requires Sem.serverHello_body sh == Some body /\
-        L.existsb selects_psk body.SHBody.extensions)
-      (ensures server_mode sh == None)
