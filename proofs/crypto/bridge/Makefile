@@ -208,6 +208,7 @@ _cache/Atlas.KeySchedule.ActiveAppReplyTotal.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppTopSecrecy.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppTurnCoverage.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppBudgetSum.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppExposureGrowth.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 _cache/%.checked:
