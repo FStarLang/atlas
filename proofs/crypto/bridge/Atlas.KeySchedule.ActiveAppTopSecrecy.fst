@@ -1,7 +1,9 @@
 module Atlas.KeySchedule.ActiveAppTopSecrecy
 
 // The sampled App0 key-secrecy bound for the classical deployment: the
-// per-setup secrecy theorem (`ActiveAppServerTailDispatch.tailored`) is
+// per-setup secrecy theorem of the apart-intercepting replay walk
+// (`ActiveAppReplayApart.tailored`, which charges adversary-induced
+// P-256/hybrid honest-server drives 0) is
 // instantiated at every checked configuration, coin and acceptance index,
 // averaged over the deployment and coin laws, and combined with the
 // authentication bound into `N.meets_budget`. No secrecy hypothesis beyond
@@ -25,7 +27,6 @@ module C = Atlas.KeySchedule.ActiveAppController
 module CW = Atlas.KeySchedule.ActiveAppCachedWalk
 module Client = Atlas.KeySchedule.ActiveClientAcceptanceLaw
 module Q = Atlas.KeySchedule.ActiveAppQuiet
-module RW = Atlas.KeySchedule.ActiveAppReplayWalk
 module BW = Atlas.KeySchedule.ActiveAppBackedWalk
 module TD = Atlas.KeySchedule.ActiveAppServerTailDispatch
 module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
@@ -84,50 +85,68 @@ let setup (#c:pos) (#p:Pub.implementation E.local c) (#time #fuel:SZ.t) (_:unit{
 
 let lim (b:N.limits) (sec:secrecy) : n:nat{2*(b.N.actions*sec.calls+2) <= n} = 2*(b.N.actions*sec.calls+2)
 
-// The charge of `BW.secure`, named.
+module RA = Atlas.KeySchedule.ActiveAppReplayApart
+module AW = Atlas.KeySchedule.ActiveAppApartWalk
+module SS = Atlas.KeySchedule.ActiveAppServerSourced
+module EP = Atlas.KeySchedule.ActiveClassicalEndpoints
+module Server = Atlas.KeySchedule.ActiveClassicalServerProjection
+module Startup = Atlas.KeySchedule.ActiveEndpointStartup
+module Init = Atlas.KeySchedule.ActiveEndpointInitialization
+module Alias = Atlas.KeySchedule.ActiveAliases
+
+// The server-source facts of a checked configuration: its specification
+// kernel `x.spec` is the projection of the endpoint, installs signing
+// sources, and the endpoint's honest servers implement it.
+let facts (#c:pos) (#p:Pub.implementation E.local c) (#time #fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (x:S.checked p time fuel TB.limit ()) : Lemma (SS.facts x.S.spec (S.endpoint x ())) =
+  let f = x.S.tools in let v = x.S.spec in let bs = x.S.aliases in
+  let k = EP.kernel x.S.keys bs f fuel x.S.tail () in
+  assert (Atlas.KeySchedule.ActiveCredentialScheduler.initializes k (Init.init fuel time x.S.pub));
+  Init.provision fuel time x.S.pub k v;
+  Server.initialized fuel time x.S.pub k v; Server.projection x.S.keys bs f fuel v x.S.tail ()
+
+// The controller setup with its apart-walk facts.
+let apart_setup (#c:pos) (#p:Pub.implementation E.local c) (#time #fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (x:S.checked p time fuel TB.limit ()) (sec:secrecy) (b:N.limits) (a:N.adversary) (j:nat) :
+  GTot (RA.setup x.S.keys x.S.aliases x.S.tools fuel x.S.tail x.S.spec) =
+  facts () x; setup () x sec b a j
+
+// The charge of `AW.secure`, named.
 let loss (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e go)
-  (cost:BW.costs e dom) (run:BW.turns e dom go cost)
+  (cost:BW.costs e dom) (run:BW.turns e dom go cost) (ap:AW.apart e dom)
   (calls:nat) (bound:(s:Atlas.KeySchedule.ActiveAppFlightCache.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
   (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+2) <= limit})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) : real =
-  let red = BW.reduction e dom go norm cost run calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
-  let m = BW.model e dom go norm cost run in let track = Policy.policy E.project in
-  let fuel = e.C.limits.N.actions in let z = BW.initial e dom in
-  Core.cost red +. 2.0R *. (W.budget m (BW.risk e dom cost) fuel z +.
-    D.expect (W.walk m fuel z) (Test.remainder track adv e.C.index CW.view))
+  let red = AW.reduction e dom go norm cost run ap calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
+  let m = AW.model e dom go norm cost run ap in let track = Policy.policy E.project in
+  let fuel = e.C.limits.N.actions in let z = AW.initial e dom in
+  Core.cost red +. 2.0R *. (W.budget m (AW.risk e dom ap cost) fuel z +.
+    D.expect (W.walk m fuel z) (Test.remainder track adv e.C.index AW.view))
 
-// The per-(configuration, coin, index) secrecy charge: the tailored walk's
+// The per-(configuration, coin, index) secrecy charge: the apart walk's
 // loss at the instantiated setup.
 let local_charge (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid}) 
   (x:S.checked p time fuel TB.limit ()) (s:HB.settings{ready () x s}) (sec:secrecy) (b:N.limits) (a:N.adversary) (j:nat) : GTot real =
-  let e = setup () x sec b a j in let sh = shape s in let f = x.S.tools in
+  let e = apart_setup () x sec b a j in let sh = shape s in let f = x.S.tools in let v = x.S.spec in
   profiled () x s;
-  let dom = RW.replay x.S.keys x.S.aliases f fuel x.S.tail sh () e in let rest = TD.fallback x.S.keys x.S.aliases f fuel sh e in
-  let residual = TD.residual x.S.keys x.S.aliases f fuel x.S.tail sh () e in
-  let expand = sec.rt.RS.expand in
-  loss e dom (RW.controller x.S.keys x.S.aliases f fuel sec.rt expand TB.limit e rest)
-    (RW.normalized x.S.keys x.S.aliases f fuel sec.rt expand TB.limit e rest (TD.fallback_normal x.S.keys x.S.aliases f fuel sh e))
-    (RW.cost x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e residual)
-    (RW.turns x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e expand TB.limit rest (TD.fallback_normal x.S.keys x.S.aliases f fuel sh e) residual
-      (TD.other x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e expand TB.limit))
-    sec.calls (RW.budget x.S.keys x.S.aliases f fuel sec.rt expand TB.limit e rest sec.calls (TD.fallback_calls x.S.keys x.S.aliases f fuel sh e sec.calls))
+  let ks = x.S.keys in let bs = x.S.aliases in let expand = sec.rt.RS.expand in
+  loss e (RA.domain ks bs f fuel x.S.tail sh () v e) (RA.controller ks bs f fuel sh sec.rt expand TB.limit e)
+    (RA.normalized ks bs f fuel sh sec.rt expand TB.limit e) (RA.cost ks bs f fuel x.S.tail sh () sec.rt v e)
+    (RA.turns ks bs f fuel x.S.tail sh () sec.rt v e expand TB.limit) (RA.apart ks bs f fuel x.S.tail sh () v e)
+    sec.calls (RA.budget ks bs f fuel sh sec.rt expand TB.limit e sec.calls)
     e.C.pr (lim b sec) a sec.preprocess sec.entry sec.sodh sec.xtr sec.xpd sec.hash sec.endpoint_hash sec.early sec.outputs
 
 // The DR/RH/ER assumptions at the scheduled program of that walk.
 let local_primitive (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid}) 
   (x:S.checked p time fuel TB.limit ()) (s:HB.settings{ready () x s}) (sec:secrecy) (b:N.limits) (a:N.adversary) (j:nat) : prop =
-  let e = setup () x sec b a j in let sh = shape s in let f = x.S.tools in
+  let e = apart_setup () x sec b a j in let sh = shape s in let f = x.S.tools in let v = x.S.spec in
   profiled () x s;
-  let dom = RW.replay x.S.keys x.S.aliases f fuel x.S.tail sh () e in let rest = TD.fallback x.S.keys x.S.aliases f fuel sh e in
-  let residual = TD.residual x.S.keys x.S.aliases f fuel x.S.tail sh () e in
-  let expand = sec.rt.RS.expand in
-  BW.primitive (BW.reduction e dom (RW.controller x.S.keys x.S.aliases f fuel sec.rt expand TB.limit e rest)
-    (RW.normalized x.S.keys x.S.aliases f fuel sec.rt expand TB.limit e rest (TD.fallback_normal x.S.keys x.S.aliases f fuel sh e))
-    (RW.cost x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e residual)
-    (RW.turns x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e expand TB.limit rest (TD.fallback_normal x.S.keys x.S.aliases f fuel sh e) residual
-      (TD.other x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e expand TB.limit))
-    sec.calls (RW.budget x.S.keys x.S.aliases f fuel sec.rt expand TB.limit e rest sec.calls (TD.fallback_calls x.S.keys x.S.aliases f fuel sh e sec.calls))
+  let ks = x.S.keys in let bs = x.S.aliases in let expand = sec.rt.RS.expand in
+  BW.primitive (AW.reduction e (RA.domain ks bs f fuel x.S.tail sh () v e) (RA.controller ks bs f fuel sh sec.rt expand TB.limit e)
+    (RA.normalized ks bs f fuel sh sec.rt expand TB.limit e) (RA.cost ks bs f fuel x.S.tail sh () sec.rt v e)
+    (RA.turns ks bs f fuel x.S.tail sh () sec.rt v e expand TB.limit) (RA.apart ks bs f fuel x.S.tail sh () v e)
+    sec.calls (RA.budget ks bs f fuel sh sec.rt expand TB.limit e sec.calls)
     e.C.pr (lim b sec) a sec.preprocess sec.entry sec.sodh sec.xtr sec.xpd sec.hash sec.endpoint_hash sec.early sec.outputs)
 
 let local (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid}) 
@@ -135,9 +154,9 @@ let local (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (
   Lemma (requires local_primitive () x s sec b a j)
     (ensures (let d = T.experiment b (S.endpoint x ()) a.N.act in
       Game.gap_le (Index.part d a false j) (Index.part d a true j) (local_charge () x s sec b a j))) =
-  let e = setup () x sec b a j in let sh = shape s in let f = x.S.tools in
+  let e = apart_setup () x sec b a j in let sh = shape s in let f = x.S.tools in
   profiled () x s;
-  TD.tailored x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt e sec.rt.RS.expand TB.limit sec.calls (lim b sec) a
+  RA.tailored x.S.keys x.S.aliases f fuel x.S.tail sh () sec.rt x.S.spec e sec.rt.RS.expand TB.limit sec.calls (lim b sec) a
     sec.preprocess sec.entry sec.sodh sec.xtr sec.xpd sec.hash sec.endpoint_hash sec.early sec.outputs
 
 // Ghost averaging of pointwise gaps.
