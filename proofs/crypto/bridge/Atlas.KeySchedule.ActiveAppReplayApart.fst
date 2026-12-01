@@ -13,6 +13,7 @@ module St = Atlas.KeySchedule.ActiveAppApartStore
 module AD = Atlas.KeySchedule.ActiveServerApartDrive
 module AS = Atlas.KeySchedule.ActiveServerApartStable
 module SS = Atlas.KeySchedule.ActiveAppServerSourced
+module Live = Atlas.KeySchedule.ActiveAppServerLive
 module Server = Atlas.KeySchedule.ActiveClassicalServerProjection
 module RW = Atlas.KeySchedule.ActiveAppReplayWalk
 module TD = Atlas.KeySchedule.ActiveAppServerTailDispatch
@@ -78,8 +79,10 @@ unfold type setup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
 let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
-  d:BW.domain e{forall st. d.BW.ok st <==> (RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world} =
-  conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)
+  d:BW.domain e{forall st. d.BW.ok st <==> ((RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world) /\
+    Live.ok pub clock f.End.reader st} =
+  I.provisioned keys bs f clock tail ();
+  conj e (conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)) (Live.domain e clock f.End.reader ())
 
 let held_of (x:option I.image) : option St.held =
   match x with
