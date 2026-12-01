@@ -1,8 +1,38 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `fb4e5929` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` at `6bb96b0a` | full `verify-classical` green.**
 
 Current status, newest first:
+- **Explicit, non-vacuous App0 secrecy and nominated records (e89b0959..6bb96b0a).**
+  `ActiveAppServerCovered.server_covered` proves the last coverage
+  obligation: every enabled, non-intercepted drive of a live server cell is
+  routed exactly (ingress/refresh/refusal via `Live.routed`, a writer stage
+  via `SP.hold_elim`, or the server tail via `TD.select`). With the client
+  coverage already proved, `ActiveAppApartBudget.premises` reduces to
+  `clock > 0`, `Guard.scalar_blind` and the client PKI premise
+  (`ServerCovered.premises`), so no drive pays `TD.residual = 1`.
+  `ClassicalSecurity.explicit_secrecy` (= `ActiveAppExplicitSecrecy.application`)
+  gives `N.meets_budget b setup coins f auth (auth + sum_j explicit_charge j)`
+  where each per-index charge is
+  `Core.cost red + 2*(fuel^2 (16 calls+1) 64*2^-256 + auth_pair + n^2 64*2^-256)`.
+  `Core.cost` is the DR/RH/ER chain (`hop + 64 n^2 2^-256 + hop`).
+  Premises: `HB.configured`, `HB.reductions` (`Sec.crypto` at the pair
+  programs), `TopSecrecy.primitive` (DR/RH/ER at the walk's program, and
+  `ready`, which adds `RL.host_bound <= names`), `Sec.usable`,
+  `Guard.scalar_blind`, and `ActiveAppClientCoverage.premises` (p256_pki).
+  All are deployment configuration, mathematical, or primitive-advantage
+  assumptions; none restricts the attacker or conditions on success.
+  `ClassicalSecurity.explicit_nominated_records`
+  (`ActiveExplicitRecordBound.nominated`) composes it with the nominated
+  record channel: `app + 2 eps_PRF + 2 (q eps_INT-CTXT + eps_privacy)`,
+  with no caller-supplied reduction `r` or coupling certificate `v` (unlike
+  `charged_nominated_records`).
+  Remaining end-to-end obligations: (a) installed duplex records in the
+  native experiment (step 3 below; the record script still starts after
+  nomination), (b) inhabitation of `S.checked` by the buffered Pulse driver
+  (`ActiveClassicalSampled` constructor premises), (c) the GET-all
+  refinement is no longer needed for a finite bound, since record turns
+  are outside the App0 experiment, but it remains the route to step 3.
 - **Sampled App0 secrecy is end to end (fb4e5929).**
   `ClassicalSecurity.sampled_secrecy` (= `ActiveAppTopSecrecy.application`)
   instantiates `ServerTailDispatch.tailored` for every checked configuration,
