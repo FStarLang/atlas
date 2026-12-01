@@ -217,6 +217,8 @@ _cache/Atlas.KeySchedule.ActiveAppExplicitSecrecy.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppClientCarries.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppClientCovered.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppWalkCoverage.fst.checked \
+_cache/Atlas.KeySchedule.ActiveServerHelloStable.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppApartState.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 _cache/%.checked:
