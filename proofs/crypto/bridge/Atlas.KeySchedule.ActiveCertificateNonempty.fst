@@ -48,3 +48,9 @@ let rec directory (#count:pos) (#keys:Atlas.KeySchedule.ActiveCredentialUnion.pr
   Lemma (ensures (match N.lookup name (Alias.directory bs) with | None -> True | Some cred -> B.length cred.N.identity > 0))
     (decreases bs) =
   match bs with | [] -> () | b::tl -> if name = b.Alias.name then nonempty b.Alias.leaf else directory tl name
+
+// An ECDSA-P256 credential (every registered refresh leaf) is nonempty.
+let ecdsa (b:B.bytes) :
+  Lemma (requires TLS13.Crypto.Spec.credential_signature_scheme b == TLS13.Types.Ecdsa_secp256r1_sha256)
+    (ensures B.length b > 0) =
+  TLS13.Crypto.Spec.lemma_credential_signature_scheme_def b; nonempty b
