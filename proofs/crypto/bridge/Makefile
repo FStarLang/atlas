@@ -234,6 +234,7 @@ _cache/Atlas.KeySchedule.ActiveAppPresenceRoutes.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppApartCoverage.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerComplete.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerFull.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppServerCovered.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerLive.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
