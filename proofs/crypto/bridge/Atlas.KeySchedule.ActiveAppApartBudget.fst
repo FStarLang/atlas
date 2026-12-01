@@ -107,7 +107,7 @@ let risk_bound (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provis
   (sh:Tl.shape) (profile:unit{RA.profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state)
   (e:setup keys bs f clock tail v)
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
-  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr})
+  (limit:nat{limit == Bound.limit /\ Atlas.KeySchedule.Primitives.agrees limit e.C.pr})
   (x:AW.state e (RA.domain keys bs f clock tail sh profile v e)) (a:N.action) :
   Lemma (requires premises keys bs f clock tail sh profile rt v e)
     (ensures (let dom = RA.domain keys bs f clock tail sh profile v e in
@@ -158,7 +158,7 @@ let budget (#pub:N.public_setup) (#time:SZ.t) (#count:pos) (keys:Prov.provisioni
   (sh:Tl.shape) (profile:unit{RA.profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state)
   (e:setup keys bs f clock tail v)
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
-  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11}) (fuel:nat) :
+  (limit:nat{limit == Bound.limit /\ Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11}) (fuel:nat) :
   Lemma (requires premises keys bs f clock tail sh profile rt v e)
     (ensures walk_budget e (RA.domain keys bs f clock tail sh profile v e)
       (RA.controller keys bs f clock sh rt expand limit e) (RA.normalized keys bs f clock sh rt expand limit e)

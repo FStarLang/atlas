@@ -40,6 +40,12 @@ module CS = TLS13.Spec.StateMachine
 module D = SSProve.Distribution
 module B = TLS13.Bytes
 module SZ = FStar.SizeT
+module SP = Atlas.KeySchedule.ActiveAppServerPresence
+module PL = Atlas.KeySchedule.ActiveAppPresenceLeaves
+module PK = Atlas.KeySchedule.ActiveAppPresenceKeeps
+module PR = Atlas.KeySchedule.ActiveAppPresenceRoutes
+module Reg = Atlas.KeySchedule.ActiveRefreshInterpreter
+module AP = Atlas.KeySchedule.ActiveAppApartState
 
 #set-options "--fuel 1 --ifuel 1"
 
@@ -95,10 +101,22 @@ let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
   d:BW.domain e{(forall st. d.BW.ok st <==> ((RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world) /\
     Live.ok pub clock f.End.reader st) /\
-    (forall s. d.BW.hold s) /\ (forall w st. d.BW.full w st) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
+    (forall s. d.BW.hold s == SP.hold pub clock f.End.reader (Reg.leaves (Alias.directory bs)) s) /\
+    (forall w st. d.BW.full w st) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
   I.provisioned keys bs f clock tail ();
   let base = conj e (conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)) (Live.domain e clock f.End.reader ()) in
-  {base with BW.tag=Tag.tag pub clock f.End.reader;BW.tag_step=Tag.tag_step pub clock f.End.reader;
+  let xs = Reg.leaves (Alias.directory bs) in let rd = f.End.reader in
+  let hold (s:F.state) : bool = SP.hold pub clock rd xs s in
+  let hold_start () : Lemma (hold (F.control e (Origin.initial e))) =
+    SP.initial pub clock rd xs (F.control e (Origin.initial e)) in
+  let hold_quiet (z:Origin.state e{base.BW.ok (fst (fst z)) /\ hold (F.control e z)})
+    (a:N.action{not (CW.enabled e (F.control e z) a)}) : Lemma (hold (F.control e (F.quiet e z a))) =
+    let s = F.control e z in
+    PL.administrative pub clock rd xs e s a;
+    PL.rets_run (PL.holds pub clock rd xs) (F.administrative e s a) (C.step e) (snd (fst z));
+    let _ = F.quiet e z a in () in
+  {base with BW.hold=hold;BW.hold_start=hold_start;BW.hold_quiet=hold_quiet;
+    BW.tag=Tag.tag pub clock f.End.reader;BW.tag_step=Tag.tag_step pub clock f.End.reader;
     BW.full=(fun _ _ -> true);BW.full_start=(fun () -> ())}
 
 let held_of (x:option I.image) : option St.held =
@@ -154,9 +172,18 @@ let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
     let x = I.replay pub clock f.End.reader i s.F.base.C.log in
     assert (Some? (held_of x) ==> Tag.marked x);
     Tag.tag_grab pub clock f.End.reader s.F.base.C.log i offered cap out in
+  let hold_grab (s:F.state) (i:N.sid) (offered cap work:nat) (c:N.cell Ep.local) (n:nat)
+    (input:B.bytes{B.length input == n}) (q:N.quantum Ep.local c.N.side n cap) :
+    Lemma (requires (domain keys bs f clock tail sh profile v e).BW.hold s /\
+        (Some? (known pub clock f.End.reader s i) \/ (domain keys bs f clock tail sh profile v e).BW.tag s.F.base.C.log i))
+      (ensures (domain keys bs f clock tail sh profile v e).BW.hold (AP.record e.C.index s i offered cap work c input q)) =
+    let x = I.replay pub clock f.End.reader i s.F.base.C.log in
+    assert (Some? (held_of x) ==> Tag.marked x);
+    SP.grab pub clock f.End.reader (Reg.leaves (Alias.directory bs)) s (AP.record e.C.index s i offered cap work c input q)
+      i offered cap q.N.emitted q.N.outcome in
   {AW.known=known pub clock f.End.reader;
    AW.tag_grab=tag_grab;
-   AW.hold_grab=(fun _ _ _ _ _ _ _ _ _ -> ());
+   AW.hold_grab=hold_grab;
    AW.sound=sound keys bs f clock tail sh profile v e;
    AW.silence=silence keys bs f clock tail sh profile v e;
    AW.full_plain=(fun z st a -> D.supported_all (T.step e.C.limits e.C.kernel (fst (fst z)) a)
@@ -186,10 +213,18 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
-  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) :
+  (limit:nat{limit == n /\ Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) :
   BW.turns e (domain keys bs f clock tail sh profile v e) (controller keys bs f clock sh rt expand limit e)
     (cost keys bs f clock tail sh profile rt v e) =
-  fun z a -> BW.always_held e (domain keys bs f clock tail sh profile v e) (controller keys bs f clock sh rt expand limit e) z a;
+  fun z a ->
+    let xs = Reg.leaves (Alias.directory bs) in let s = F.control e z in let st = fst (fst z) in
+    let dom = domain keys bs f clock tail sh profile v e in
+    assert_norm (TLS13.Impl.ConnectionState.Bounds.max_transcript_len <= Atlas.KeySchedule.ActiveTranscriptBounds.limit);
+    assert ((RW.replay keys bs f clock tail sh profile e).BW.ok st);
+    assert (RD.domain pub clock f.End.reader e.C.kernel st.T.world);
+    assert (I.tracks pub clock f.End.reader st.T.world);
+    PR.refreshing keys bs f clock e limit z a;
+    PK.controller_held keys bs f clock sh rt expand limit e dom z a;
     RW.turns keys bs f clock tail sh profile rt e expand limit (TD.fallback keys bs f clock sh e)
     (TD.fallback_normal keys bs f clock sh e) (TD.residual keys bs f clock tail sh profile e)
     (TD.other keys bs f clock tail sh profile rt e expand limit) z a
@@ -213,7 +248,7 @@ let tailored (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
-  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11})
+  (limit:nat{limit == n /\ Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11})
   (lim:nat{2*(e.C.limits.N.actions*calls+2) <= lim})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :

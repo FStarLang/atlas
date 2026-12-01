@@ -187,7 +187,6 @@ let finisher (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
     (Fin.dispatch pub clock f.End.reader xs f.End.protected.Server.finished f.End.mac e rest) s a db
 
 module RW = Atlas.KeySchedule.ActiveAppReplayWalk
-module RA = Atlas.KeySchedule.ActiveAppReplayApart
 module TD = Atlas.KeySchedule.ActiveAppServerTailDispatch
 module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
 module RS = Atlas.KeySchedule.ActiveAppReadSim
@@ -234,12 +233,45 @@ let fallback (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
   match TD.select pub clock f.End.reader xs sh f.End.mac e.C.index s a with
   | Some u -> of_ret pub clock f.End.reader xs e u db | None -> ()
 
-// Every controller turn keeps server slot presence.
+// Every turn of the tail-dispatched replay controller (`ActiveAppReplayApart.controller`) keeps server slot presence.
 let controller (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (sh:Tl.shape) (rt:RS.tools)
   (expand:Write.expansions) (limit:nat) (e:C.setup) (s:F.state) (a:N.action{CW.enabled e s a}) (db:DB.state) :
   Lemma (requires (let xs = Registry.leaves (Alias.directory bs) in
       SP.hold pub clock f.End.reader xs s /\ refreshing pub clock f.End.reader xs e f.End.hello limit s a))
-    (ensures keeps pub clock f.End.reader (Registry.leaves (Alias.directory bs)) e (RA.controller keys bs f clock sh rt expand limit e s a) db) =
+    (ensures keeps pub clock f.End.reader (Registry.leaves (Alias.directory bs)) e (RW.controller keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e) s a) db) =
   fallback keys bs f clock sh e s a db;
   walk keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e) s a db
+
+module BW = Atlas.KeySchedule.ActiveAppBackedWalk
+module Origin = Atlas.KeySchedule.ActiveAppOriginWalk
+
+let post (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (r:E.result (F.state & DB.state)) : prop =
+  match r with | E.Win -> True | E.Normal (v,_) -> SP.hold pub clock rd xs v == true
+
+let keeps_post (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf) (e:C.setup)
+  (c:L.code F.state) (db:DB.state) :
+  Lemma (requires keeps pub clock rd xs e c db) (ensures D.supported (E.run c (C.step e) db) (post pub clock rd xs)) =
+  D.supported_mono (E.run c (C.step e) db) (H.outcome (fun v (_:DB.state) -> L.holds pub clock rd xs v)) (post pub clock rd xs)
+
+// The `held` obligation of the backed walk, for a domain whose control
+// invariant is slot presence.
+let controller_held (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (sh:Tl.shape) (rt:RS.tools)
+  (expand:Write.expansions) (limit:nat) (e:C.setup)
+  (dom:BW.domain e{forall u. dom.BW.hold u == SP.hold pub clock f.End.reader (Registry.leaves (Alias.directory bs)) u})
+  (z:Origin.state e) (a:N.action{CW.enabled e (F.control e z) a}) :
+  Lemma (requires SP.hold pub clock f.End.reader (Registry.leaves (Alias.directory bs)) (F.control e z) /\
+      refreshing pub clock f.End.reader (Registry.leaves (Alias.directory bs)) e f.End.hello limit (F.control e z) a)
+    (ensures BW.held e dom (RW.controller keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e)) z a) =
+  let s = F.control e z in let db = snd (fst z) in
+  let c = RW.controller keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e) s a in
+  controller keys bs f clock sh rt expand limit e s a db;
+  keeps_post pub clock f.End.reader (Registry.leaves (Alias.directory bs)) e c db;
+  let xs = Registry.leaves (Alias.directory bs) in
+  let q = H.outcome (fun s (_:DB.state) -> dom.BW.hold s == true) in
+  let each (x:E.result (F.state & DB.state)) : Lemma (post pub clock f.End.reader xs x ==> q x) =
+    match x with | E.Win -> () | E.Normal (v,_) -> assert (dom.BW.hold v == SP.hold pub clock f.End.reader xs v) in
+  Classical.forall_intro each;
+  D.supported_mono (E.run c (C.step e) db) (post pub clock f.End.reader xs) q
