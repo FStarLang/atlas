@@ -1,6 +1,6 @@
 module Atlas.KeySchedule.ActiveServerHelloStable
 
-// Past HsClientHelloReceived no legal step changes the ServerHello (or the
+// Past HsClientHelloReceived no legal step changes either hello (or the
 // configuration), and the control never returns to a pre-hello stage. Pure
 // state-machine fact, for either role.
 
@@ -14,7 +14,7 @@ module ID = FStar.IndefiniteDescription
 
 let kept (m n:connection_model) : prop =
   Hello.late n.model_control /\ n.model_handshake.hs_server_hello == m.model_handshake.hs_server_hello /\
-  n.model_config == m.model_config
+  n.model_handshake.hs_client_hello == m.model_handshake.hs_client_hello /\ n.model_config == m.model_config
 
 private let handshake (m after:connection_model) (d:CL.direction) (msg:M.handshake_msg)
   : Lemma (requires Hello.late m.model_control /\ legal_handshake_message m d msg /\ step_handshake_message m d msg == Some after)
