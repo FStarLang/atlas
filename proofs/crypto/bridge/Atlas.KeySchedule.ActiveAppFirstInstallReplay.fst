@@ -291,7 +291,8 @@ private let previous (n:nat) (v:R.image) (wire:B.bytes) : Lemma (match R.advance
 
 private let next (#r:N.role) (#av #cap:nat) (n:nat) (img:option R.image) (q:N.quantum Ep.local r av cap) =
   match img with | Some v -> (match R.advance v q.emitted with | Some after ->
-    install_stage n after ==> r == N.Server /\ result n after q | _ -> True) | _ -> True
+    install_stage n after ==> r == N.Server /\ result n after q
+    | None -> b2t (not (verify_table n) || R.Finished? v.R.stage || q.outcome <> N.Running)) | _ -> True
 
 private let staged (#av #cap:nat) (n:nat) (u:R.image) (q:N.quantum Ep.local N.Server av cap) :
   Lemma (requires q.outcome == N.Running ==> q.consumed == 0 /\ holds q.local' u /\
@@ -370,6 +371,9 @@ let rec registered (pub:N.public_setup) (clock:SZ.t) (rd:Read.reader) (xs:list R
 
 private let signed_advance (v:R.image{v.R.stage == R.Sign /\ v.R.ticks > 1}) (bytes:B.bytes{bytes == B.empty}) :
   Lemma (R.advance v bytes == Some ({v with R.stage=R.Verify;ticks=v.R.ticks-1})) = ()
+
+private let install_advance (v:R.image{(R.WriteInstall? v.R.stage \/ R.ReadInstall? v.R.stage) /\ v.R.ticks > 1}) (bytes:B.bytes{bytes == B.empty}) :
+  Lemma (Some? (R.advance v bytes)) = ()
 
 private let signed (#n:nat) (input:Sig.input n) (src:Atlas.KeySchedule.ActiveAuthBranches.source)
   (ep:Ep.local{src.cfg == ep.conn.cs_model.model_config}) (v:R.image{v.stage == R.Sign /\ signing n ep v /\ verify_table n /\ src.cred.identity == v.chain /\ holds ep v})
@@ -455,6 +459,7 @@ private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
     if q.outcome = N.Running then (
       assert (N.Output q.emitted q.outcome == R.install_reply v.ticks);
       assert (v.ticks > 1 /\ q.emitted == B.empty);
+      install_advance v q.emitted;
       let h = ep.conn.cs_model.model_handshake in let Some base = h.hs_keys.ks_handshake_secret in
       let dir = if R.WriteInstall? v.stage then CS.TrafficWrite else CS.TrafficRead in
       let mat = f.protected.installs CS.TrafficHandshake dir v.alg base h.hs_transcript in
@@ -518,6 +523,27 @@ private let installed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
   else (
     let each (q:N.quantum Ep.local c.side av cap) : Lemma (next n img q) = previous n v q.emitted in
     FStar.Classical.forall_intro each; D.supported_all law (next n img))
+
+// Native progress: a non-final writer image always advances on a running drive.
+let advancing (#r:N.role) (#av #cap:nat) (n:nat) (img:option R.image) (q:N.quantum Ep.local r av cap) : prop =
+  match img with | None -> True | Some v ->
+    (verify_table n && not (R.Finished? v.R.stage) && q.outcome = N.Running) ==> Some? (R.advance v q.emitted)
+
+let progress (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:N.kernel Ep.local)
+  (u:unit{not TLS13.KEX.client_offers_hybrid}) (w:N.world Ep.local{tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n w})
+  (i:N.sid) (c:N.cell Ep.local{w.at i == Some c}) (hist:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) :
+  Lemma (D.supported ((End.kernel keys bs f clock tail ()).drive c.side c.local hist input cap work)
+      (advancing n (snd (R.replay pub clock f.reader (Reg.leaves (Alias.directory bs)) i w.public_log)))) =
+  let xs = Reg.leaves (Alias.directory bs) in
+  let img = snd (R.replay pub clock f.reader xs i w.public_log) in
+  registered pub clock f.reader xs i w.public_log;
+  installed keys bs f clock tail u img c hist input cap work;
+  let law = (End.kernel keys bs f clock tail ()).drive c.side c.local hist input cap work in
+  let each (q:N.quantum Ep.local c.side (B.length input) cap) : Lemma (next n img q ==> advancing n img q) =
+    match img with | None -> () | Some v -> (match R.advance v q.emitted with | None | Some _ -> ()) in
+  FStar.Classical.forall_intro each;
+  D.supported_mono law (next n img) (advancing n img)
 
 private let appended (n:nat) (img:option R.image) (c:N.cell Ep.local) (bytes:B.bytes) :
   Lemma (requires agrees n img (Some c))
