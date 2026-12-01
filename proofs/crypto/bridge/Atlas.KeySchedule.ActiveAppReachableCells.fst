@@ -16,7 +16,8 @@ module Proj = Atlas.KeySchedule.ActiveTraceProjection
 // Compare only those cells, not functions in the private scheduler world.
 // The recorded startup offers are public chronology and must agree too.
 // Acceptance is a proof device on the native marginal, so it may also compare
-// every allocated cell and the client scalars issued so far.
+// every allocated cell, the client scalars issued so far, and the server
+// arrival journal read by the flight controller.
 private let same (a b:option (N.cell Ep.local)) : r:bool{r <==> a == b} =
   match a,b with | None,None -> true | Some a,Some b ->
     a.N.side = b.N.side && a.N.intended = b.N.intended && a.N.pending = b.N.pending && a.N.live = b.N.live &&
@@ -29,7 +30,8 @@ let matches (x y:T.state Ep.local) =
   Atlas.KeySchedule.ActiveAppStartupLedger.offers_at x.past = Atlas.KeySchedule.ActiveAppStartupLedger.offers_at y.past &&
   R.all (R.limit x.world.public_log) (fun id -> same (x.world.at id) (y.world.at id)) &&
   x.world.next = y.world.next && R.all x.world.next (fun id -> same (x.world.at id) (y.world.at id)) &&
-  ST.seeds (Proj.trace Ep.project x.past) = ST.seeds (Proj.trace Ep.project y.past)
+  ST.seeds (Proj.trace Ep.project x.past) = ST.seeds (Proj.trace Ep.project y.past) &&
+  Atlas.KeySchedule.ActiveAppFlightPlan.journal_at x.past = Atlas.KeySchedule.ActiveAppFlightPlan.journal_at y.past
 
 let at (x:T.state Ep.local) (y:T.state Ep.local{matches x y}) (id:nat{id < R.limit x.world.public_log}) :
   Lemma (x.world.at id == y.world.at id) =
