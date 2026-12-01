@@ -57,3 +57,9 @@ let charged_nominated_records #c p time fuel =
 // authentication bound plus, per acceptance index, the walk's averaged
 // charge; the only secrecy hypotheses are DR/RH/ER at the scheduled program.
 let sampled_secrecy #c p time fuel = Build.profile (); Atlas.KeySchedule.ActiveAppTopSecrecy.application #c p time fuel ()
+
+// Sampled App0 key secrecy with an explicit budget: per acceptance index,
+// the DR/RH/ER reduction cost plus twice (the share-collision term, the
+// authentication bound and the share-origin ceiling). Walk coverage is
+// proved; the configuration premises are the curve guard and client PKI.
+let explicit_secrecy #c p time fuel = Build.profile (); Atlas.KeySchedule.ActiveAppExplicitSecrecy.application #c p time fuel ()
