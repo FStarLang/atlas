@@ -46,6 +46,9 @@ module PK = Atlas.KeySchedule.ActiveAppPresenceKeeps
 module PR = Atlas.KeySchedule.ActiveAppPresenceRoutes
 module Reg = Atlas.KeySchedule.ActiveRefreshInterpreter
 module AP = Atlas.KeySchedule.ActiveAppApartState
+module SC = Atlas.KeySchedule.ActiveAppServerComplete
+module SF = Atlas.KeySchedule.ActiveAppServerFull
+module Q = Atlas.KeySchedule.ActiveAppQuiet
 
 #set-options "--fuel 1 --ifuel 1"
 
@@ -94,7 +97,8 @@ unfold type tail_kernel = tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitial
 unfold type setup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel) (v:N.kernel CS.connection_state) =
   e:C.setup{not TLS13.KEX.client_offers_hybrid /\ e.C.kernel == End.kernel keys bs f clock tail () /\ e.C.pub == pub /\ e.C.dh == f.End.x /\
-    Atlas.KeySchedule.Primitives.agrees n e.C.pr /\ Atlas.KeySchedule.Transcript.agrees n e.C.parse /\ SS.facts v e.C.kernel}
+    Atlas.KeySchedule.Primitives.agrees n e.C.pr /\ Atlas.KeySchedule.Transcript.agrees n e.C.parse /\ SS.facts v e.C.kernel /\
+    Atlas.KeySchedule.ActiveClassicalPreplay.bounded_directory (Alias.directory bs)}
 
 let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
@@ -102,7 +106,7 @@ let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
   d:BW.domain e{(forall st. d.BW.ok st <==> ((RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world) /\
     Live.ok pub clock f.End.reader st) /\
     (forall s. d.BW.hold s == SP.hold pub clock f.End.reader (Reg.leaves (Alias.directory bs)) s) /\
-    (forall w st. d.BW.full w st) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
+    d.BW.full == SC.full pub clock f.End.reader (Reg.leaves (Alias.directory bs)) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
   I.provisioned keys bs f clock tail ();
   let base = conj e (conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)) (Live.domain e clock f.End.reader ()) in
   let xs = Reg.leaves (Alias.directory bs) in let rd = f.End.reader in
@@ -115,9 +119,11 @@ let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     PL.administrative pub clock rd xs e s a;
     PL.rets_run (PL.holds pub clock rd xs) (F.administrative e s a) (C.step e) (snd (fst z));
     let _ = F.quiet e z a in () in
+  let full_start () : Lemma (SC.full pub clock rd xs (fst (fst (Origin.initial e))).T.world []) =
+    assert ((fst (fst (Origin.initial e))).T.world == N.initial e.C.limits) in
   {base with BW.hold=hold;BW.hold_start=hold_start;BW.hold_quiet=hold_quiet;
     BW.tag=Tag.tag pub clock f.End.reader;BW.tag_step=Tag.tag_step pub clock f.End.reader;
-    BW.full=(fun _ _ -> true);BW.full_start=(fun () -> ())}
+    BW.full=SC.full pub clock rd xs;BW.full_start=full_start}
 
 let held_of (x:option I.image) : option St.held =
   match x with
@@ -162,6 +168,51 @@ let silence (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.
     D.supported_mono (k.N.drive N.Server c.N.local h input cap fuel)
       (fun q -> Server.domain v N.Server q.N.local' /\ AD.result q) AD.result)
 
+#push-options "--z3rlimit 40"
+let full_plain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
+  (z:BW.state e (domain keys bs f clock tail sh profile v e))
+  (st:St.store{St.sound (fst (fst z)).T.world st /\
+    AW.tagged (domain keys bs f clock tail sh profile v e).BW.tag (fst (fst z)).T.world.N.public_log st /\
+    (domain keys bs f clock tail sh profile v e).BW.full (fst (fst z)).T.world st})
+  (a:N.action{None? (AW.intercept e (known pub clock f.End.reader) (F.control e z,st) a)}) :
+  Lemma (D.supported (T.step e.C.limits e.C.kernel (fst (fst z)) a)
+    (AW.fulfilled (domain keys bs f clock tail sh profile v e) st a)) =
+  let x = fst (fst z) in let w = x.T.world in let g = Tl.limit_of f in
+  let xs = Reg.leaves (Alias.directory bs) in
+  assert ((RW.replay keys bs f clock tail sh profile e).BW.ok x);
+  assert (RD.domain pub clock f.End.reader e.C.kernel w);
+  assert ((F.control e z).F.base == C.observed e.C.index x);
+  assert ((End.kernel keys bs g clock tail ()).N.credentials == Alias.directory bs);
+  Q.decide e.C.limits e.C.kernel w (Q.replay e.C.limits w.N.public_log) a;
+  SF.stepped keys bs g clock tail () e.C.limits x st a;
+  assert (e.C.kernel == End.kernel keys bs g clock tail ());
+  D.supported_mono (T.step e.C.limits (End.kernel keys bs g clock tail ()) x a)
+    (fun u -> SF.fills pub clock g.End.reader (Reg.leaves (Alias.directory bs)) st a u.T.world)
+    (AW.fulfilled (domain keys bs f clock tail sh profile v e) st a)
+#pop-options
+
+let full_grab (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
+  (z:BW.state e (domain keys bs f clock tail sh profile v e))
+  (st:St.store{St.sound (fst (fst z)).T.world st /\
+    AW.tagged (domain keys bs f clock tail sh profile v e).BW.tag (fst (fst z)).T.world.N.public_log st /\
+    (domain keys bs f clock tail sh profile v e).BW.full (fst (fst z)).T.world st})
+  (i:N.sid) (offered cap:nat)
+  (c:N.cell Ep.local{let w = (fst (fst z)).T.world in w.N.at i == Some c /\ c.N.live /\ c.N.side == N.Server /\
+    cap <= w.N.output_left /\ w.N.work_left > 0 /\ Some? (AW.pick (known pub clock f.End.reader) (F.control e z) st i)})
+  (q:N.quantum Ep.local c.N.side (min offered (B.length c.N.pending)) cap{let st0 = fst (fst z) in
+    AS.quiet q.N.milestones /\ (q.N.outcome = N.Running ==> AS.apart q.N.local'.Ep.conn) /\
+    (domain keys bs f clock tail sh profile v e).BW.accepts st0 (N.Drive i offered cap)
+      (T.driven e.C.kernel st0 i c (min offered (B.length c.N.pending)) cap (min e.C.limits.N.per_drive st0.T.world.N.work_left) (N.Drive i offered cap) q)}) :
+  Lemma ((domain keys bs f clock tail sh profile v e).BW.full (T.driven e.C.kernel (fst (fst z)) i c (min offered (B.length c.N.pending)) cap
+      (min e.C.limits.N.per_drive (fst (fst z)).T.world.N.work_left) (N.Drive i offered cap) q).T.world (AW.regrab st i c q)) =
+  let x = fst (fst z) in
+  SF.grabbed pub clock f.End.reader (Reg.leaves (Alias.directory bs)) e.C.kernel x st i offered cap
+    (min e.C.limits.N.per_drive x.T.world.N.work_left) c q
+
 let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
@@ -186,9 +237,8 @@ let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
    AW.hold_grab=hold_grab;
    AW.sound=sound keys bs f clock tail sh profile v e;
    AW.silence=silence keys bs f clock tail sh profile v e;
-   AW.full_plain=(fun z st a -> D.supported_all (T.step e.C.limits e.C.kernel (fst (fst z)) a)
-     (AW.fulfilled (domain keys bs f clock tail sh profile v e) st a));
-   AW.full_grab=(fun _ _ _ _ _ _ _ -> ())}
+   AW.full_plain=full_plain keys bs f clock tail sh profile v e;
+   AW.full_grab=full_grab keys bs f clock tail sh profile v e}
 
 (* The tail-dispatched replay walk, on the stronger domain *)
 
