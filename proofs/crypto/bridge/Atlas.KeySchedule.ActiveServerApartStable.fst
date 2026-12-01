@@ -44,7 +44,8 @@ let early (st:CS.connection_state) : bool =
   let m = st.CS.cs_model in
   m.CS.model_control = CS.ControlHandshaking CS.HsClientHelloReceived && None? m.CS.model_handshake.CS.hs_server_hello &&
   (match m.CS.model_handshake.CS.hs_client_hello with
-   | Some ch -> BH.uses_hybrid_flight st || None? (CS.client_hello_key_share ch)
+   | Some ch -> BH.uses_hybrid_flight st || None? (CS.client_hello_key_share ch) ||
+     CM.client_hello_kex_group_for ch <> C.KexX25519 || None? (CS.client_hello_kex ch C.KexX25519)
    | None -> false)
 
 let apart (st:CS.connection_state) : bool =
@@ -138,7 +139,8 @@ private let network (x y:CS.connection_state) (r:ST.server_buffer_response) (inp
   else eliminate exists (msg:M.tls_message) raw. CS.legal_connection_delta x (ST.received_message_delta msg raw) y with (received x y msg raw; early_apart x y)
 
 // The first flight from an apart ClientHello: hybrid sends a ServerHello with
-// no classical share; classical keeps a ClientHello with no X25519 share.
+// no classical share; a classical flight from a ClientHello whose selected
+// group is not X25519 sends a ServerHello in that group.
 private let hybrid (x y:CS.connection_state) (payload:B.bytes) (result:BH.server_flight_result)
   : Lemma (requires apart x /\ early x /\ BH.hybrid_flight_correct x y payload result /\ result == BH.ServerFlightOk)
     (ensures apart y) =
