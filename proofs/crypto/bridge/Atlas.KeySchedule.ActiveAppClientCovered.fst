@@ -273,3 +273,28 @@ let registered (#pub:N.public_setup) (#time:SZ.t) (rt:RS.tools)
            assert (Some? (RT.select rt f clock d e.C.index s a));
            chosen_of rt f clock e.C.parse d e.C.index s a))
 #pop-options
+
+module T = Atlas.KeySchedule.ActiveChronology
+module Tracks = Atlas.KeySchedule.ActiveAppClientTracks
+module Client = Atlas.KeySchedule.ActiveAppClientReplay
+
+// Every live client cell is either still fresh (served by the startup
+// route) or registered with a shaped stage (claimed by a client dispatcher).
+let client (#pub:N.public_setup) (#time:SZ.t) (rt:RS.tools)
+  (f:End.parameters pub time Bound.limit{RL.host_bound <= f.End.names}) (clock:SZ.t{SZ.v clock > 0})
+  (e:C.setup{Atlas.KeySchedule.X25519.realizes e.C.dh /\ Tr.agrees Bound.limit e.C.parse})
+  (z:O.state e) (id offered cap:nat) :
+  Lemma (requires (forall (name:B.bytes). Cov.premises (f.End.profiles name)) /\
+      Tracks.ok f.End.profiles clock (fst (fst z)) /\ Live.live f.End.profiles clock (fst (fst z)) /\
+      (match (fst (fst z)).T.world.N.at id with Some c -> c.N.live /\ c.N.side == N.Client | None -> False))
+    (ensures Some? (Client.fresh id (F.control e z).F.base.C.log) \/
+      Some? (RW.chosen rt f clock e.C.parse e.C.kernel.N.credentials e.C.index (F.control e z) (N.Drive id offered cap))) =
+  let st = fst (fst z) in
+  KT.registration e f.End.profiles clock z;
+  assert (Live.live_w f.End.profiles clock (Tracks.offers st) st.T.world id);
+  assert (Tracks.entry f.End.profiles clock st id);
+  assert ((F.control e z).F.base == C.observed e.C.index st);
+  if Some? (Client.fresh id st.T.world.N.public_log) then () else (
+    let Some cut = Reg.cut_at id st.T.world.N.public_log in
+    let Some v = Reg.offer_at id (Tracks.offers st) in
+    registered rt f clock e z id offered cap)
