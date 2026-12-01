@@ -63,3 +63,8 @@ let sampled_secrecy #c p time fuel = Build.profile (); Atlas.KeySchedule.ActiveA
 // authentication bound and the share-origin ceiling). Walk coverage is
 // proved; the configuration premises are the curve guard and client PKI.
 let explicit_secrecy #c p time fuel = Build.profile (); Atlas.KeySchedule.ActiveAppExplicitSecrecy.application #c p time fuel ()
+
+// Nominated records over the explicit App0 budget: no scheduler reduction
+// or coupling certificate is supplied by the caller.
+let explicit_nominated_records #c p time fuel =
+  Build.profile (); Atlas.KeySchedule.ActiveExplicitRecordBound.nominated #c p time fuel ()
