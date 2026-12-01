@@ -422,3 +422,90 @@ let startup (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Regist
   let cmd = Atlas.KeySchedule.ActiveFocusedStartup.startup policy s.F.base.C.rng (Atlas.KeySchedule.ActivePairStartupGame.send p cfg) in
   rets_all (fun r -> rets (holds pub clock rd xs) (Start.resume e s a r)) cmd;
   rets_bind (holds pub clock rd xs) cmd (Start.resume e s a)
+
+module RT = Atlas.KeySchedule.ActiveAppClientReadTurn
+module KT = Atlas.KeySchedule.ActiveAppClientKeyTurn
+module CD = Atlas.KeySchedule.ActiveAppClientDispatch
+module MT = Atlas.KeySchedule.ActiveAppClientMissTurn
+module PT = Atlas.KeySchedule.ActiveAppClientPrimaryTurn
+module PF = Atlas.KeySchedule.ActiveAppPeerFlight
+module End = Atlas.KeySchedule.ActiveClassicalEndpoints
+
+let read_turn (#pb:N.public_setup) (#time:SZ.t) (#n:nat) (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (rt:Atlas.KeySchedule.ActiveAppReadSim.tools) (f:End.parameters pb time n) (k:SZ.t{SZ.v k > 0}) (d:N.directory)
+  (j:nat) (s:F.state) (a:N.action) :
+  Lemma (requires SP.hold pub clock rd xs s)
+    (ensures (match RT.select rt f k d j s a with | None -> True | Some u -> SP.hold pub clock rd xs u)) =
+  match a with
+  | N.Drive id offered cap ->
+    (match Reg.registration k id s.F.base with | None -> () | Some (c,img) ->
+      let p = f.End.profiles c.Reg.name in
+      match Atlas.KeySchedule.ActiveAppClientKeyed.replay p id c.Reg.start (Some (Atlas.KeySchedule.ActiveAppClientKeyed.Offering img)) s.F.base.C.log with
+      | None -> () | Some st ->
+      match RT.reply rt f d c.Reg.name id offered cap s st with | None -> () | Some (out,status,ev) ->
+        client_turn pub clock rd xs s k j id offered cap (N.Output out status) ev)
+  | _ -> ()
+
+let each_reply (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf) (s:F.state)
+  (k:SZ.t{SZ.v k > 0}) (j id offered cap:nat) :
+  Lemma (requires SP.hold pub clock rd xs s /\ Some? (Reg.registration k id s.F.base))
+    (ensures forall (r:N.reply). SP.hold pub clock rd xs (Turn.observed j s id offered cap r)) =
+  let one (r:N.reply) : Lemma (SP.hold pub clock rd xs (Turn.observed j s id offered cap r)) =
+    client_turn pub clock rd xs s k j id offered cap r Atlas.KeySchedule.ActiveAppNominationJoint.Idle in
+  FStar.Classical.forall_intro one
+
+let key_turn (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (profiles:TLS13.Types.hostname -> Atlas.KeySchedule.ActivePairOfferCoupling.profile) (k:SZ.t{SZ.v k > 0})
+  (j:nat) (s:F.state) (a:N.action) :
+  Lemma (requires SP.hold pub clock rd xs s)
+    (ensures (match KT.select profiles k j s a with | None -> True | Some u -> SP.hold pub clock rd xs u)) =
+  match a with
+  | N.Drive id offered cap ->
+    if Some? (Reg.registration k id s.F.base) then each_reply pub clock rd xs s k j id offered cap
+  | _ -> ()
+
+let offer_turn (#pb:N.public_setup) (#time:SZ.t) (#n:nat) (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (f:End.parameters pb time n) (k:SZ.t{SZ.v k > 0}) (j:nat) (s:F.state) (a:N.action) :
+  Lemma (requires SP.hold pub clock rd xs s)
+    (ensures (match CD.select f k j s a with | None -> True | Some u -> SP.hold pub clock rd xs u)) =
+  match a with
+  | N.Drive id offered cap ->
+    if Some? (Reg.registration k id s.F.base) then each_reply pub clock rd xs s k j id offered cap
+  | _ -> ()
+
+let miss_finish (#pb:N.public_setup) (#time:SZ.t) (#n:nat) (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (rt:Atlas.KeySchedule.ActiveAppReadSim.tools) (f:End.parameters pb time n) (k:SZ.t{SZ.v k > 0}) (d:N.directory)
+  (name:TLS13.Types.hostname) (id offered cap:nat) (x:Atlas.KeySchedule.ActivePairOfferWait.local) (j:nat) (s:F.state)
+  (st:Atlas.KeySchedule.ActiveAppClientKeyed.stage) (c sv:Atlas.KeySchedule.Adaptive.answer) :
+  Lemma (requires SP.hold pub clock rd xs s /\ Some? (Reg.registration k id s.F.base))
+    (ensures rets (holds pub clock rd xs) (MT.finish rt f d name id offered cap x j s st c sv)) =
+  match MT.keyed_reply rt f d name id offered cap x (fst sv).TLS.Store.value (fst c).TLS.Store.value st with
+  | Some (out,status,ev) -> client_turn pub clock rd xs s k j id offered cap (N.Output out status) ev
+  | None -> ()
+
+let miss_turn (#pb:N.public_setup) (#time:SZ.t) (#n:nat) (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (rt:Atlas.KeySchedule.ActiveAppReadSim.tools) (f:End.parameters pb time n) (k:SZ.t{SZ.v k > 0})
+  (parse:TLS.Check.transcript) (d:N.directory) (j:nat) (s:F.state) (a:N.action) :
+  Lemma (requires SP.hold pub clock rd xs s)
+    (ensures (match MT.select rt f k parse d j s a with | None -> True | Some cmd -> rets (holds pub clock rd xs) cmd)) =
+  match a with
+  | N.Drive id offered cap ->
+    (match MT.miss f k id s with | None -> () | Some (name,st,x,own,peer) ->
+      let t = MT.hello_bytes x in
+      let y = Atlas.KeySchedule.DH.encode peer in
+      let z = Atlas.KeySchedule.DH.encode own in
+      if Atlas.KeySchedule.ActivePairPrivateGenerate.matches parse y z t then begin
+        let r = Atlas.KeySchedule.NoPSKExecution.make_nodes y z t t in
+        let fk = MT.finish rt f d name id offered cap x j s st in
+        let two (cl:Atlas.KeySchedule.Adaptive.answer) : Lemma (rets (holds pub clock rd xs) (PF.second r fk cl)) =
+          rets_intro (holds pub clock rd xs) (TLS.Core.GetOutput (Atlas.KeySchedule.Plan.address r.Atlas.KeySchedule.NoPSKExecution.server_handshake)) (fk cl) (fun sv -> miss_finish pub clock rd xs rt f k d name id offered cap x j s st cl sv) in
+        let one (u:unit) : Lemma (rets (holds pub clock rd xs) (PF.reads r fk u)) =
+          rets_intro (holds pub clock rd xs) (TLS.Core.GetOutput (Atlas.KeySchedule.Plan.address r.Atlas.KeySchedule.NoPSKExecution.client_handshake)) (PF.second r fk) two in
+        let der (hd:TLS.Handles.handle) : Lemma (rets (holds pub clock rd xs) (PF.derived r fk hd)) =
+          FStar.Classical.forall_intro one;
+          let p = Atlas.KeySchedule.Plan.program (Atlas.KeySchedule.Adaptive.handshake_commands r) in
+          rets_all (fun v -> rets (holds pub clock rd xs) (PF.reads r fk v)) p;
+          rets_bind (holds pub clock rd xs) p (PF.reads r fk) in
+        rets_intro (holds pub clock rd xs) (TLS.Core.Combine z y) (PF.derived r fk) der
+      end)
+  | _ -> ()
