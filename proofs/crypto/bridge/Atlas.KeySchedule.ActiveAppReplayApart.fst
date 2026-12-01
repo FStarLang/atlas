@@ -1,0 +1,203 @@
+module Atlas.KeySchedule.ActiveAppReplayApart
+
+// The replay walk with apart (P-256/hybrid) server sessions intercepted.
+// The domain strengthens `ReplayWalk.replay` with the world-level source
+// invariant (`ActiveAppServerSourced`). An apart session is found from the
+// public log through the server ingress replay, which `replay` already
+// tracks; its drives are silent by the verified kernel contract. The
+// turns and costs are those of the tail-dispatched replay walk, unchanged.
+
+open FStar.Real
+module AW = Atlas.KeySchedule.ActiveAppApartWalk
+module St = Atlas.KeySchedule.ActiveAppApartStore
+module AD = Atlas.KeySchedule.ActiveServerApartDrive
+module AS = Atlas.KeySchedule.ActiveServerApartStable
+module SS = Atlas.KeySchedule.ActiveAppServerSourced
+module Server = Atlas.KeySchedule.ActiveClassicalServerProjection
+module RW = Atlas.KeySchedule.ActiveAppReplayWalk
+module TD = Atlas.KeySchedule.ActiveAppServerTailDispatch
+module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
+module BW = Atlas.KeySchedule.ActiveAppBackedWalk
+module RD = Atlas.KeySchedule.ActiveAppReplayDomain
+module I = Atlas.KeySchedule.ActiveAppIngressReplay
+module Cells = Atlas.KeySchedule.ActiveAppReachableCells
+module Origin = Atlas.KeySchedule.ActiveAppOriginWalk
+module F = Atlas.KeySchedule.ActiveAppFlightCache
+module C = Atlas.KeySchedule.ActiveAppController
+module CW = Atlas.KeySchedule.ActiveAppCachedWalk
+module RS = Atlas.KeySchedule.ActiveAppReadSim
+module Read = Atlas.KeySchedule.ActiveServerHelloIngress
+module End = Atlas.KeySchedule.ActiveClassicalEndpoints
+module Prov = Atlas.KeySchedule.ActiveCredentialUnion
+module Alias = Atlas.KeySchedule.ActiveAliases
+module Write = Atlas.KeySchedule.ActiveAppProtectedWrite
+module Ep = Atlas.KeySchedule.ActiveBufferedEndpoint
+module N = Atlas.KeySchedule.ActiveHandshake
+module T = Atlas.KeySchedule.ActiveChronology
+module CS = TLS13.Spec.StateMachine
+module D = SSProve.Distribution
+module B = TLS13.Bytes
+module SZ = FStar.SizeT
+
+#set-options "--fuel 1 --ifuel 1"
+
+let conj (e:C.setup) (d1 d2:BW.domain e) : d:BW.domain e{forall st. d.BW.ok st <==> d1.BW.ok st /\ d2.BW.ok st} =
+  let ok (st:T.state Ep.local) : prop = d1.BW.ok st /\ d2.BW.ok st in
+  let start () : Lemma (ok (fst (fst (Origin.initial e)))) = d1.BW.start (); d2.BW.start () in
+  let accepts (st:T.state Ep.local{ok st}) (a:N.action) (u:T.state Ep.local) : b:bool{b ==> ok u} =
+    d1.BW.accepts st a u && d2.BW.accepts st a u in
+  let round (st:T.state Ep.local{ok st}) (a:N.action) :
+    Lemma (D.supported (T.step e.C.limits e.C.kernel st a) (fun u -> accepts st a u)) =
+    let d = T.step e.C.limits e.C.kernel st a in
+    d1.BW.round st a; d2.BW.round st a;
+    D.supported_conj d (fun u -> d1.BW.accepts st a u) (fun u -> d2.BW.accepts st a u);
+    D.supported_mono d (fun u -> d1.BW.accepts st a u /\ d2.BW.accepts st a u) (fun u -> accepts st a u) in
+  {BW.ok=ok;BW.start=start;BW.accepts=accepts;BW.round=round}
+
+let sourced (v:N.kernel CS.connection_state) (e:C.setup{SS.facts v e.C.kernel}) :
+  d:BW.domain e{forall st. d.BW.ok st <==> SS.sourced v st.T.world} =
+  let ok (st:T.state Ep.local) : prop = SS.sourced v st.T.world in
+  let start () : Lemma (ok (fst (fst (Origin.initial e)))) =
+    SS.initial v e.C.limits; assert ((fst (fst (Origin.initial e))).T.world == N.initial e.C.limits) in
+  let round (st:T.state Ep.local{ok st}) (a:N.action) :
+    Lemma (D.supported (T.step e.C.limits e.C.kernel st a) ok) = SS.step v e.C.limits e.C.kernel st a in
+  let transfer (x:T.state Ep.local{ok x}) (y:T.state Ep.local{Cells.matches x y}) : Lemma (ok y) = SS.transfer v x y in
+  Cells.domain e ok start round transfer
+
+unfold let profiled (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (f:End.parameters pub time n) (sh:Tl.shape) (tail:N.kernel Ep.local) =
+  TD.profiled f sh tail
+
+unfold type tail_kernel = tail:N.kernel Ep.local{Atlas.KeySchedule.ActiveInitializedProjection.implements
+  Atlas.KeySchedule.ActiveClientOfferProjection.domain tail Ep.project Atlas.KeySchedule.ActiveClientCheckProjection.spec}
+
+unfold type setup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel) (v:N.kernel CS.connection_state) =
+  e:C.setup{not TLS13.KEX.client_offers_hybrid /\ e.C.kernel == End.kernel keys bs f clock tail () /\ e.C.pub == pub /\ e.C.dh == f.End.x /\
+    Atlas.KeySchedule.Primitives.agrees n e.C.pr /\ Atlas.KeySchedule.Transcript.agrees n e.C.parse /\ SS.facts v e.C.kernel}
+
+let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
+  d:BW.domain e{forall st. d.BW.ok st <==> (RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world} =
+  conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)
+
+let held_of (x:option I.image) : option St.held =
+  match x with
+  | Some img -> if AS.apart img.I.ep.Ep.conn then Some (img.I.ep,img.I.pending) else None
+  | None -> None
+
+let known (pub:N.public_setup) (clock:SZ.t) (rd:Read.reader) (pc:F.state) (i:N.sid) : option St.held =
+  held_of (I.replay pub clock rd i pc.F.base.C.log)
+
+private let held_fits (x:option I.image) (c:option (N.cell Ep.local)) :
+  Lemma (requires I.agrees x c) (ensures (match held_of x with None -> True | Some h -> St.fits c h)) =
+  match x with
+  | None -> ()
+  | Some img -> let Some cell = c in assert (St.same_local cell.N.local img.I.ep)
+
+let sound (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
+  (z:BW.state e (domain keys bs f clock tail sh profile v e)) (i:N.sid) :
+  Lemma (match known pub clock f.End.reader (F.control e z) i with
+    | None -> True | Some h -> St.fits ((fst (fst z)).T.world.N.at i) h) =
+  let st = fst (fst z) in
+  assert ((RW.replay keys bs f clock tail sh profile e).BW.ok st);
+  assert (RD.domain pub clock f.End.reader e.C.kernel st.T.world);
+  assert ((F.control e z).F.base == C.observed e.C.index st);
+  assert (I.agrees (I.replay pub clock f.End.reader i st.T.world.N.public_log) (st.T.world.N.at i));
+  held_fits (I.replay pub clock f.End.reader i st.T.world.N.public_log) (st.T.world.N.at i)
+
+let silence (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
+  (z:BW.state e (domain keys bs f clock tail sh profile v e)) (i:N.sid)
+  (c:N.cell Ep.local{(fst (fst z)).T.world.N.at i == Some c /\ c.N.live /\ c.N.side == N.Server /\ AS.apart c.N.local.Ep.conn})
+  (h:N.rng_history) (input:B.bytes) (cap fuel:nat) :
+  Lemma (D.supported (e.C.kernel.N.drive N.Server c.N.local h input cap fuel) AD.result) =
+  let st = fst (fst z) in
+  assert (SS.sourced v st.T.world); assert (SS.held v c);
+  let k = e.C.kernel in
+  eliminate exists src. Server.bound v c.N.local src
+  with (
+    AD.sourced v (Server.domain v) k c.N.local src h input cap fuel;
+    D.supported_mono (k.N.drive N.Server c.N.local h input cap fuel)
+      (fun q -> Server.domain v N.Server q.N.local' /\ AD.result q) AD.result)
+
+let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
+  AW.apart e (domain keys bs f clock tail sh profile v e) =
+  {AW.known=known pub clock f.End.reader;
+   AW.sound=sound keys bs f clock tail sh profile v e;
+   AW.silence=silence keys bs f clock tail sh profile v e}
+
+(* The tail-dispatched replay walk, on the stronger domain *)
+
+let cost (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
+  BW.costs e (domain keys bs f clock tail sh profile v e) =
+  fun z a -> RW.cost keys bs f clock tail sh profile rt e (TD.residual keys bs f clock tail sh profile e) z a
+
+let controller (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (sh:Tl.shape) (rt:RS.tools)
+  (expand:Write.expansions) (limit:nat) (e:C.setup) : CW.drive e =
+  RW.controller keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e)
+
+let normalized (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (sh:Tl.shape) (rt:RS.tools)
+  (expand:Write.expansions) (limit:nat{not TLS13.KEX.client_offers_hybrid}) (e:C.setup) :
+  Atlas.KeySchedule.ActiveAppBackedController.normalized e (controller keys bs f clock sh rt expand limit e) =
+  RW.normalized keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e) (TD.fallback_normal keys bs f clock sh e)
+
+let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
+  (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
+  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) :
+  BW.turns e (domain keys bs f clock tail sh profile v e) (controller keys bs f clock sh rt expand limit e)
+    (cost keys bs f clock tail sh profile rt v e) =
+  fun z a -> RW.turns keys bs f clock tail sh profile rt e expand limit (TD.fallback keys bs f clock sh e)
+    (TD.fallback_normal keys bs f clock sh e) (TD.residual keys bs f clock tail sh profile e)
+    (TD.other keys bs f clock tail sh profile rt e expand limit) z a
+
+let reads (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (sh:Tl.shape) (rt:RS.tools)
+  (expand:Write.expansions) (limit:nat) (e:C.setup) (s:F.state) (a:N.action) :
+  Lemma (Atlas.KeySchedule.ActiveAppCoreTest.unread (CW.tick e (controller keys bs f clock sh rt expand limit e) s a)) =
+  RW.reads keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e) (TD.fallback_reads keys bs f clock sh e) s a
+
+let budget (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (sh:Tl.shape) (rt:RS.tools)
+  (expand:Write.expansions) (limit:nat) (e:C.setup) (calls:nat{calls >= 11}) (s:F.state) (a:N.action) :
+  Lemma (SSProve.QueryBound.bounded (CW.tick e (controller keys bs f clock sh rt expand limit e) s a) calls) =
+  RW.budget keys bs f clock rt expand limit e (TD.fallback keys bs f clock sh e) calls
+    (TD.fallback_calls keys bs f clock sh e calls) s a
+
+// The apart-intercepting walk is secure: no premise beyond the primitive
+// gaps of its reduction. Apart server drives now cost 0 in its budget.
+let tailored (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
+  (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
+  (sh:Tl.shape) (profile:unit{profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
+  (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
+  (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11})
+  (lim:nat{2*(e.C.limits.N.actions*calls+2) <= lim})
+  (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
+  (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
+  Lemma (requires BW.primitive (AW.reduction e (domain keys bs f clock tail sh profile v e)
+      (controller keys bs f clock sh rt expand limit e) (normalized keys bs f clock sh rt expand limit e)
+      (cost keys bs f clock tail sh profile rt v e) (turns keys bs f clock tail sh profile rt v e expand limit)
+      (apart keys bs f clock tail sh profile v e) calls (budget keys bs f clock sh rt expand limit e calls) e.C.pr lim adv preprocess
+      entry sodh xtr xpd hash endpoint_hash early outputs))
+    (ensures AW.secure e (domain keys bs f clock tail sh profile v e)
+      (controller keys bs f clock sh rt expand limit e) (normalized keys bs f clock sh rt expand limit e)
+      (cost keys bs f clock tail sh profile rt v e) (turns keys bs f clock tail sh profile rt v e expand limit)
+      (apart keys bs f clock tail sh profile v e) calls (budget keys bs f clock sh rt expand limit e calls) e.C.pr lim adv preprocess
+      entry sodh xtr xpd hash endpoint_hash early outputs) =
+  AW.closed e (domain keys bs f clock tail sh profile v e)
+    (controller keys bs f clock sh rt expand limit e) (normalized keys bs f clock sh rt expand limit e)
+    (cost keys bs f clock tail sh profile rt v e) (turns keys bs f clock tail sh profile rt v e expand limit)
+    (apart keys bs f clock tail sh profile v e) (reads keys bs f clock sh rt expand limit e)
+    calls (budget keys bs f clock sh rt expand limit e calls) e.C.pr lim adv preprocess
+    entry sodh xtr xpd hash endpoint_hash early outputs

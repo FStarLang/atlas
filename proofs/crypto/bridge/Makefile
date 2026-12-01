@@ -223,6 +223,9 @@ _cache/Atlas.KeySchedule.ActiveServerApartStable.fst.checked \
 _cache/Atlas.KeySchedule.ActiveServerApartDrive.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppApartStore.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppApartWalk.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppServerSourced.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppReplayApart.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppApartBudget.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 _cache/%.checked:
