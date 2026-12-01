@@ -19,6 +19,7 @@ module DB = TLS.Components
 module Store = Atlas.KeySchedule.ActiveSharedSchedule
 module P = Atlas.KeySchedule.Plan
 module L = FStar.List.Tot
+module St = Atlas.KeySchedule.ActiveAppApartStore
 
 private let rec covered (id:N.sid) (xs:F.cache) : Tot bool (decreases xs) =
   match xs with | [] -> false | (j,_)::rest -> id = j || covered id rest
@@ -82,6 +83,8 @@ private let rec exact (#a #b:Type0) (keep:a -> Tot bool) (f:(x:a{keep x} -> Tot 
 // and kept by enabled turns through the `held` refinement of `turns`.
 // `tag` is a public-log marker of the sessions a wrapping walk may intercept
 // (ActiveAppApartWalk); it survives every entry except a restart of the id.
+// `full` is a completeness invariant of the native world and the wrapping
+// walk's store of intercepted sessions, kept by ActiveAppApartWalk.
 noeq type domain (e:C.setup) = {
   ok:T.state Ep.local -> prop;
   start:unit -> Lemma (ok (fst (fst (Origin.initial e))));
@@ -95,7 +98,9 @@ noeq type domain (e:C.setup) = {
   tag:N.history -> N.sid -> Tot bool;
   tag_step:log:N.history -> j:N.sid -> a:N.action -> r:N.reply ->
     Lemma (requires tag log j /\ (match a,r with | N.Start _ _,N.Started i -> i <> j | _ -> True))
-      (ensures tag ((a,r)::log) j)
+      (ensures tag ((a,r)::log) j);
+  full:N.world Ep.local -> St.store -> Tot bool;
+  full_start:unit -> Lemma (full (fst (fst (Origin.initial e))).T.world [])
 }
 unfold type state (e:C.setup) (dom:domain e) = z:Origin.state e{dom.ok (fst (fst z)) /\ dom.hold (F.control e z)}
 let initial (e:C.setup) (dom:domain e) : state e dom = dom.start (); dom.hold_start (); Origin.initial e

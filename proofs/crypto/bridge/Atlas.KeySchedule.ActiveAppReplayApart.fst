@@ -64,8 +64,10 @@ let conj (e:C.setup) (d1 d2:BW.domain e) : d:BW.domain e{(forall st. d.BW.ok st 
     Lemma (requires tag log j /\ (match a,r with | N.Start _ _,N.Started i -> i <> j | _ -> True))
       (ensures tag ((a,r)::log) j) =
     if d1.BW.tag log j then d1.BW.tag_step log j a r else d2.BW.tag_step log j a r in
+  let full (w:N.world Ep.local) (st:St.store) : bool = d1.BW.full w st && d2.BW.full w st in
+  let full_start () : Lemma (full (fst (fst (Origin.initial e))).T.world []) = d1.BW.full_start (); d2.BW.full_start () in
   {BW.ok=ok;BW.start=start;BW.accepts=accepts;BW.round=round;BW.hold=hold;BW.hold_start=hold_start;BW.hold_quiet=hold_quiet;
-   BW.tag=tag;BW.tag_step=tag_step}
+   BW.tag=tag;BW.tag_step=tag_step;BW.full=full;BW.full_start=full_start}
 
 let sourced (v:N.kernel CS.connection_state) (e:C.setup{SS.facts v e.C.kernel}) :
   d:BW.domain e{forall st. d.BW.ok st <==> SS.sourced v st.T.world} =
@@ -93,10 +95,11 @@ let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
   d:BW.domain e{(forall st. d.BW.ok st <==> ((RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world) /\
     Live.ok pub clock f.End.reader st) /\
-    (forall s. d.BW.hold s) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
+    (forall s. d.BW.hold s) /\ (forall w st. d.BW.full w st) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
   I.provisioned keys bs f clock tail ();
   let base = conj e (conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)) (Live.domain e clock f.End.reader ()) in
-  {base with BW.tag=Tag.tag pub clock f.End.reader;BW.tag_step=Tag.tag_step pub clock f.End.reader}
+  {base with BW.tag=Tag.tag pub clock f.End.reader;BW.tag_step=Tag.tag_step pub clock f.End.reader;
+    BW.full=(fun _ _ -> true);BW.full_start=(fun () -> ())}
 
 let held_of (x:option I.image) : option St.held =
   match x with
@@ -155,7 +158,10 @@ let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
    AW.tag_grab=tag_grab;
    AW.hold_grab=(fun _ _ _ _ _ _ _ _ _ -> ());
    AW.sound=sound keys bs f clock tail sh profile v e;
-   AW.silence=silence keys bs f clock tail sh profile v e}
+   AW.silence=silence keys bs f clock tail sh profile v e;
+   AW.full_plain=(fun z st a -> D.supported_all (T.step e.C.limits e.C.kernel (fst (fst z)) a)
+     (AW.fulfilled (domain keys bs f clock tail sh profile v e) st a));
+   AW.full_grab=(fun _ _ _ _ _ _ _ -> ())}
 
 (* The tail-dispatched replay walk, on the stronger domain *)
 

@@ -82,4 +82,5 @@ let domain (e:C.setup) (ok:T.state Ep.local -> prop)
     D.supported_mono d (fun y -> any (fun x -> matches x y) d) (fun y -> accept st a y) in
   {B.ok=ok;start=start;accepts=accept;round=supported;
    hold=(fun _ -> true);hold_start=(fun () -> ());hold_quiet=(fun _ _ -> ());
-   tag=(fun _ _ -> false);tag_step=(fun _ _ _ _ -> ())}
+   tag=(fun _ _ -> false);tag_step=(fun _ _ _ _ -> ());
+   full=(fun _ _ -> true);full_start=(fun () -> ())}

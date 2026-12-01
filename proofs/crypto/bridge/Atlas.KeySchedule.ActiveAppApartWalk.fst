@@ -256,6 +256,16 @@ let tagged_native (e:C.setup) (dom:BW.domain e) (x:T.state Ep.local) (st:St.stor
   D.supported_mono (T.step e.limits e.kernel x a) (fun u -> St.logs a x.T.world u.T.world)
     (fun u -> tagged dom.BW.tag u.T.world.N.public_log (St.after st a u.T.world.N.public_log))
 
+// The store after an intercepted drive of session i.
+let regrab (st:St.store) (i:N.sid) (c:N.cell Ep.local) (#offered #cap:nat)
+  (q:N.quantum Ep.local N.Server (min offered (B.length c.N.pending)) cap) : St.store =
+  if q.N.outcome = N.Running && AS.apart q.N.local'.Ep.conn then (i,(q.N.local',B.drop q.N.consumed c.N.pending))::St.remove i st
+  else St.remove i st
+
+// The domain's completeness invariant after a plain (non-intercepted) step.
+let fulfilled (#e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (u:T.state Ep.local) : prop =
+  b2t (dom.BW.full u.T.world (St.after store a u.T.world.N.public_log))
+
 // `tag_grab` marks a session at the drive that enters it into the store;
 // `hold_grab` keeps the domain's control invariant across an intercepted
 // drive, which logs the drive and clears the session's flight slot.
@@ -272,12 +282,27 @@ noeq type apart (e:C.setup) (dom:BW.domain e) = {
     | None -> True | Some v -> St.fits ((fst (fst z)).T.world.N.at i) v);
   silence:z:BW.state e dom -> i:N.sid -> c:N.cell Ep.local{(fst (fst z)).T.world.N.at i == Some c /\ c.N.live /\
       c.N.side == N.Server /\ AS.apart c.N.local.Ep.conn} -> h:N.rng_history -> input:B.bytes -> cap:nat -> fuel:nat ->
-    Lemma (D.supported (e.kernel.N.drive N.Server c.N.local h input cap fuel) AD.result)
+    Lemma (D.supported (e.kernel.N.drive N.Server c.N.local h input cap fuel) AD.result);
+  full_plain:z:BW.state e dom -> st:St.store{St.sound (fst (fst z)).T.world st /\
+      tagged dom.BW.tag (fst (fst z)).T.world.N.public_log st /\ dom.BW.full (fst (fst z)).T.world st} ->
+    a:N.action{None? (intercept e known (F.control e z,st) a)} ->
+    Lemma (D.supported (T.step e.limits e.kernel (fst (fst z)) a) (fulfilled dom st a));
+  full_grab:z:BW.state e dom -> st:St.store{St.sound (fst (fst z)).T.world st /\
+      tagged dom.BW.tag (fst (fst z)).T.world.N.public_log st /\ dom.BW.full (fst (fst z)).T.world st} ->
+    i:N.sid -> offered:nat -> cap:nat ->
+    c:N.cell Ep.local{let w = (fst (fst z)).T.world in w.N.at i == Some c /\ c.N.live /\ c.N.side == N.Server /\
+      cap <= w.N.output_left /\ w.N.work_left > 0 /\ Some? (pick known (F.control e z) st i)} ->
+    q:N.quantum Ep.local c.N.side (min offered (B.length c.N.pending)) cap{let st0 = fst (fst z) in
+      AS.quiet q.N.milestones /\ (q.N.outcome = N.Running ==> AS.apart q.N.local'.Ep.conn) /\
+      dom.BW.accepts st0 (N.Drive i offered cap)
+        (T.driven e.kernel st0 i c (min offered (B.length c.N.pending)) cap (min e.limits.N.per_drive st0.T.world.N.work_left) (N.Drive i offered cap) q)} ->
+    Lemma (dom.BW.full (T.driven e.kernel (fst (fst z)) i c (min offered (B.length c.N.pending)) cap
+      (min e.limits.N.per_drive (fst (fst z)).T.world.N.work_left) (N.Drive i offered cap) q).T.world (regrab st i c q))
 }
 
 unfold type state (e:C.setup) (dom:BW.domain e) =
   x:(BW.state e dom & St.store){St.sound (fst (fst (fst x))).T.world (snd x) /\
-    tagged dom.BW.tag (fst (fst (fst x))).T.world.N.public_log (snd x)}
+    tagged dom.BW.tag (fst (fst (fst x))).T.world.N.public_log (snd x) /\ dom.BW.full (fst (fst (fst x))).T.world (snd x)}
 let control (e:C.setup) (#dom:BW.domain e) (x:state e dom) : core = F.control e (fst x),snd x
 unfold type branch (e:C.setup) (dom:BW.domain e) =
   either (state e dom) (b:W.boundary Ep.local core{Sch.live (inv e) (snd b)})
@@ -301,9 +326,10 @@ let located (e:C.setup) (dom:BW.domain e) (ap:apart e dom) (x:state e dom) (i:N.
 let settled (e:C.setup) (dom:BW.domain e) (ap:apart e dom) (x:state e dom) (i offered cap:nat)
   (c:N.cell Ep.local{let w = (fst (fst (fst x))).T.world in w.N.at i == Some c /\ c.N.live /\ c.N.side == N.Server /\
     cap <= w.N.output_left /\ w.N.work_left > 0 /\
-    (Some? (ap.known (F.control e (fst x)) i) \/ dom.BW.tag w.N.public_log i)})
+    (Some? (ap.known (F.control e (fst x)) i) \/ dom.BW.tag w.N.public_log i) /\
+    Some? (pick ap.known (F.control e (fst x)) (snd x) i)})
   (q:N.quantum Ep.local c.N.side (min offered (B.length c.N.pending)) cap{let st = fst (fst (fst x)) in
-    AS.quiet q.N.milestones /\ dom.BW.accepts st (N.Drive i offered cap)
+    AS.quiet q.N.milestones /\ (q.N.outcome = N.Running ==> AS.apart q.N.local'.Ep.conn) /\ dom.BW.accepts st (N.Drive i offered cap)
       (T.driven e.kernel st i c (min offered (B.length c.N.pending)) cap (min e.limits.N.per_drive st.T.world.N.work_left) (N.Drive i offered cap) q)}) :
   Tot (y:state e dom{let st = fst (fst (fst x)) in let av = min offered (B.length c.N.pending) in
     let fuel = min e.limits.N.per_drive st.T.world.N.work_left in
@@ -335,6 +361,8 @@ let settled (e:C.setup) (dom:BW.domain e) (ap:apart e dom) (x:state e dom) (i of
   (if q.N.outcome = N.Running then ap.tag_grab pc i offered cap q.N.emitted);
   assert (tagged dom.BW.tag log' st');
   assert (n.T.world.N.public_log == log');
+  ap.full_grab z (snd x) i offered cap c q;
+  assert (st' == regrab (snd x) i c q);
   ((u <: BW.state e dom),st')
 
 let same_record (j:nat) (s:F.state) (i offered cap work:nat) (c1 c2:N.cell Ep.local)
@@ -381,7 +409,7 @@ let grab (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (ap:apart e dom) (x:state
   assert (T.step e.limits e.kernel st a == D.bind k finish);
   unbind k finish (fun u -> dom.BW.accepts st a u);
   [@@FStar.Attributes.inline_let_vc] let keep (q:N.quantum Ep.local N.Server (min offered (B.length (snd v))) cap) : bool =
-    AS.quiet q.N.milestones && dom.BW.accepts st a (next q) in
+    AS.quiet q.N.milestones && (q.N.outcome <> N.Running || AS.apart q.N.local'.Ep.conn) && dom.BW.accepts st a (next q) in
   [@@FStar.Attributes.inline_let_vc] let bad (q:N.quantum Ep.local N.Server (min offered (B.length (snd v))) cap) : bool = not (keep q) in
   [@@FStar.Attributes.inline_let_vc] let follows (q:N.quantum Ep.local N.Server (min offered (B.length (snd v))) cap) : prop =
     D.supported (finish q) (fun u -> dom.BW.accepts st a u) in
@@ -431,15 +459,17 @@ let inner (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e 
   if CW.enabled e (F.control e z) a then BW.lift e dom go norm z a (cost z a) (run z a)
   else (Ag.administrative e z a; let u = BW.quiet e dom z a in D.Return (Inl u))
 
-let unsound (tag:N.history -> N.sid -> Tot bool) (store:St.store) (a:N.action) (u:T.state Ep.local) : real =
+let unsound (#e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (u:T.state Ep.local) : real =
   if St.sound u.T.world (St.after store a u.T.world.N.public_log) &&
-    tagged tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log) then 0.0R else 1.0R
+    tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log) &&
+    dom.BW.full u.T.world (St.after store a u.T.world.N.public_log) then 0.0R else 1.0R
 let kept (e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (b:BW.branch e dom) : bool =
   match b with | Inl u -> St.sound (fst (fst u)).T.world (St.after store a (F.control e u).F.base.C.log) &&
-    tagged dom.BW.tag (F.control e u).F.base.C.log (St.after store a (F.control e u).F.base.C.log) | Inr _ -> true
+    tagged dom.BW.tag (F.control e u).F.base.C.log (St.after store a (F.control e u).F.base.C.log) &&
+    dom.BW.full (fst (fst u)).T.world (St.after store a (F.control e u).F.base.C.log) | Inr _ -> true
 let dropped (e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (b:BW.branch e dom) : bool = not (kept e dom store a b)
 let unsound_at (e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (b:BW.branch e dom) : real =
-  unsound dom.BW.tag store a (fst (BW.boundary e #dom b))
+  unsound dom store a (fst (BW.boundary e #dom b))
 
 let wrap (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:BW.costs e dom)
   (run:BW.turns e dom go cost) (ap:apart e dom) (x:state e dom) (a:N.action{None? (intercept e ap.known (control e x) a)}) :
@@ -453,11 +483,14 @@ let wrap (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e g
   | _ -> () end;
   St.step e.limits e.kernel st store a;
   tagged_native e dom st store a;
+  ap.full_plain z store a;
   let native = T.step e.limits e.kernel st a in
   D.supported_conj native (fun u -> St.sound u.T.world (St.after store a u.T.world.N.public_log))
     (fun u -> tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log));
-  null native (fun u -> St.sound u.T.world (St.after store a u.T.world.N.public_log) /\
-    tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log)) (unsound dom.BW.tag store a);
+  D.supported_conj native (fun u -> St.sound u.T.world (St.after store a u.T.world.N.public_log) /\
+    tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log)) (fulfilled dom store a);
+  null native (fun u -> (St.sound u.T.world (St.after store a u.T.world.N.public_log) /\
+    tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log)) /\ fulfilled dom store a u) (unsound dom store a);
   [@@FStar.Attributes.inline_let_vc] let keep = kept e dom store a in
   [@@FStar.Attributes.inline_let_vc] let bad = dropped e dom store a in
   let mk (b:BW.branch e dom{keep b}) : y:branch e dom{
@@ -466,8 +499,8 @@ let wrap (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e g
     match b with
     | Inl u -> Inl ((u,St.after store a (F.control e u).F.base.C.log) <: state e dom)
     | Inr (n,out) -> Inr (n,lift_out (after_tick store a) out) in
-  eliminate forall l. D.expect d0 (fun b -> l (fst (BW.boundary e #dom b))) == D.expect native l with (unsound dom.BW.tag store a);
-  D.expect_ext d0 (fun b -> unsound dom.BW.tag store a (fst (BW.boundary e #dom b))) (unsound_at e dom store a);
+  eliminate forall l. D.expect d0 (fun b -> l (fst (BW.boundary e #dom b))) == D.expect native l with (unsound dom store a);
+  D.expect_ext d0 (fun b -> unsound dom store a (fst (BW.boundary e #dom b))) (unsound_at e dom store a);
   assert (D.expect d0 (unsound_at e dom store a) == 0.0R);
   let below (b:BW.branch e dom) : Lemma (D.indicator bad b <=. unsound_at e dom store a b) =
     match b with | Inl u -> () | Inr _ -> () in
@@ -560,7 +593,7 @@ module Unread = Atlas.KeySchedule.ActiveAppUnread
 module QB = SSProve.QueryBound
 
 let view (pc:core) = CW.view (fst pc)
-let initial (e:C.setup) (dom:BW.domain e) : state e dom = BW.initial e dom,[]
+let initial (e:C.setup) (dom:BW.domain e) : state e dom = dom.BW.full_start (); BW.initial e dom,[]
 
 let tick_reads (e:C.setup) (go:CW.drive e) (known:F.state -> N.sid -> option St.held)
   (reads:(s:F.state -> a:N.action -> Lemma (Core.unread (CW.tick e go s a)))) (pc:core) (a:N.action) :
