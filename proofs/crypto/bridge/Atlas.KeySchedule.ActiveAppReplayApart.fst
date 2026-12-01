@@ -21,6 +21,7 @@ module Tl = Atlas.KeySchedule.ActiveAppServerTailReplay
 module BW = Atlas.KeySchedule.ActiveAppBackedWalk
 module RD = Atlas.KeySchedule.ActiveAppReplayDomain
 module I = Atlas.KeySchedule.ActiveAppIngressReplay
+module Tag = Atlas.KeySchedule.ActiveAppApartTag
 module Cells = Atlas.KeySchedule.ActiveAppReachableCells
 module Origin = Atlas.KeySchedule.ActiveAppOriginWalk
 module F = Atlas.KeySchedule.ActiveAppFlightCache
@@ -42,7 +43,8 @@ module SZ = FStar.SizeT
 
 #set-options "--fuel 1 --ifuel 1"
 
-let conj (e:C.setup) (d1 d2:BW.domain e) : d:BW.domain e{forall st. d.BW.ok st <==> d1.BW.ok st /\ d2.BW.ok st} =
+let conj (e:C.setup) (d1 d2:BW.domain e) : d:BW.domain e{(forall st. d.BW.ok st <==> d1.BW.ok st /\ d2.BW.ok st) /\
+    (forall s. d.BW.hold s == (d1.BW.hold s && d2.BW.hold s))} =
   let ok (st:T.state Ep.local) : prop = d1.BW.ok st /\ d2.BW.ok st in
   let start () : Lemma (ok (fst (fst (Origin.initial e)))) = d1.BW.start (); d2.BW.start () in
   let accepts (st:T.state Ep.local{ok st}) (a:N.action) (u:T.state Ep.local) : b:bool{b ==> ok u} =
@@ -53,7 +55,17 @@ let conj (e:C.setup) (d1 d2:BW.domain e) : d:BW.domain e{forall st. d.BW.ok st <
     d1.BW.round st a; d2.BW.round st a;
     D.supported_conj d (fun u -> d1.BW.accepts st a u) (fun u -> d2.BW.accepts st a u);
     D.supported_mono d (fun u -> d1.BW.accepts st a u /\ d2.BW.accepts st a u) (fun u -> accepts st a u) in
-  {BW.ok=ok;BW.start=start;BW.accepts=accepts;BW.round=round}
+  let hold (s:F.state) : bool = d1.BW.hold s && d2.BW.hold s in
+  let hold_start () : Lemma (hold (F.control e (Origin.initial e))) = d1.BW.hold_start (); d2.BW.hold_start () in
+  let hold_quiet (z:Origin.state e{ok (fst (fst z)) /\ hold (F.control e z)}) (a:N.action{not (CW.enabled e (F.control e z) a)}) :
+    Lemma (hold (F.control e (F.quiet e z a))) = d1.BW.hold_quiet z a; d2.BW.hold_quiet z a in
+  let tag (log:N.history) (j:N.sid) : bool = d1.BW.tag log j || d2.BW.tag log j in
+  let tag_step (log:N.history) (j:N.sid) (a:N.action) (r:N.reply) :
+    Lemma (requires tag log j /\ (match a,r with | N.Start _ _,N.Started i -> i <> j | _ -> True))
+      (ensures tag ((a,r)::log) j) =
+    if d1.BW.tag log j then d1.BW.tag_step log j a r else d2.BW.tag_step log j a r in
+  {BW.ok=ok;BW.start=start;BW.accepts=accepts;BW.round=round;BW.hold=hold;BW.hold_start=hold_start;BW.hold_quiet=hold_quiet;
+   BW.tag=tag;BW.tag_step=tag_step}
 
 let sourced (v:N.kernel CS.connection_state) (e:C.setup{SS.facts v e.C.kernel}) :
   d:BW.domain e{forall st. d.BW.ok st <==> SS.sourced v st.T.world} =
@@ -79,10 +91,12 @@ unfold type setup (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
 let domain (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
-  d:BW.domain e{forall st. d.BW.ok st <==> ((RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world) /\
-    Live.ok pub clock f.End.reader st} =
+  d:BW.domain e{(forall st. d.BW.ok st <==> ((RW.replay keys bs f clock tail sh profile e).BW.ok st /\ SS.sourced v st.T.world) /\
+    Live.ok pub clock f.End.reader st) /\
+    (forall s. d.BW.hold s) /\ d.BW.tag == Tag.tag pub clock f.End.reader} =
   I.provisioned keys bs f clock tail ();
-  conj e (conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)) (Live.domain e clock f.End.reader ())
+  let base = conj e (conj e (RW.replay keys bs f clock tail sh profile e) (sourced v e)) (Live.domain e clock f.End.reader ()) in
+  {base with BW.tag=Tag.tag pub clock f.End.reader;BW.tag_step=Tag.tag_step pub clock f.End.reader}
 
 let held_of (x:option I.image) : option St.held =
   match x with
@@ -131,7 +145,15 @@ let apart (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (tail:tail_kernel)
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v) :
   AW.apart e (domain keys bs f clock tail sh profile v e) =
+  let tag_grab (s:F.state) (i:N.sid) (offered cap:nat) (out:B.bytes) :
+    Lemma (requires Some? (known pub clock f.End.reader s i) \/ (domain keys bs f clock tail sh profile v e).BW.tag s.F.base.C.log i)
+      (ensures (domain keys bs f clock tail sh profile v e).BW.tag ((N.Drive i offered cap,N.Output out N.Running)::s.F.base.C.log) i) =
+    let x = I.replay pub clock f.End.reader i s.F.base.C.log in
+    assert (Some? (held_of x) ==> Tag.marked x);
+    Tag.tag_grab pub clock f.End.reader s.F.base.C.log i offered cap out in
   {AW.known=known pub clock f.End.reader;
+   AW.tag_grab=tag_grab;
+   AW.hold_grab=(fun _ _ _ _ _ _ _ _ _ -> ());
    AW.sound=sound keys bs f clock tail sh profile v e;
    AW.silence=silence keys bs f clock tail sh profile v e}
 
@@ -161,7 +183,8 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) :
   BW.turns e (domain keys bs f clock tail sh profile v e) (controller keys bs f clock sh rt expand limit e)
     (cost keys bs f clock tail sh profile rt v e) =
-  fun z a -> RW.turns keys bs f clock tail sh profile rt e expand limit (TD.fallback keys bs f clock sh e)
+  fun z a -> BW.always_held e (domain keys bs f clock tail sh profile v e) (controller keys bs f clock sh rt expand limit e) z a;
+    RW.turns keys bs f clock tail sh profile rt e expand limit (TD.fallback keys bs f clock sh e)
     (TD.fallback_normal keys bs f clock sh e) (TD.residual keys bs f clock tail sh profile e)
     (TD.other keys bs f clock tail sh profile rt e expand limit) z a
 

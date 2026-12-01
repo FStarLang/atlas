@@ -140,3 +140,44 @@ let step (b:N.limits) (k:N.kernel Ep.local) (x:T.state Ep.local) (st:store) (a:N
   world_step b k x.T.world st a;
   Atlas.KeySchedule.ActivePairStartupResidual.pull (T.step b k x a) (fun u -> u.T.world)
     (fun u -> sound u (after st a u.N.public_log))
+
+// Every native step logs exactly one entry, for the action taken.
+let logs (a:N.action) (w u:N.world Ep.local) : prop =
+  Cons? u.N.public_log /\ fst (L.hd u.N.public_log) == a /\ L.tl u.N.public_log == w.N.public_log
+
+private let rec recorded_log (#r:N.role) (w:N.world Ep.local) (i:N.sid) (p:option N.point) (es:list (N.milestone r)) :
+  Lemma (ensures (N.record_many w i p es).N.public_log == w.N.public_log) (decreases es) =
+  match es with | [] -> () | e::tl -> recorded_log (N.record w i p (Some e)) i p tl
+
+let world_logs (b:N.limits) (k:N.kernel Ep.local) (w:N.world Ep.local) (a:N.action) :
+  Lemma (D.supported (N.step b k w a) (logs a w)) =
+  match a with
+  | N.Drive i offered cap -> (match w.N.at i with
+    | Some c -> if c.N.live && cap <= w.N.output_left && w.N.work_left > 0 then (
+        let n = min offered (B.length c.N.pending) in let fuel = min b.N.per_drive w.N.work_left in
+        let input = B.take n c.N.pending in
+        let d = k.N.drive c.N.side c.N.local w.N.rng input cap fuel in
+        N.scheduled_drive b k w i c offered cap;
+        let each (q:N.quantum Ep.local c.N.side n cap) : Lemma (D.supported (N.drive_answer w i c n cap fuel a q) (logs a w)) =
+          let signatures = match c.N.side,c.N.intended with
+            | N.Server,Some p -> L.append w.N.signatures (N.tag_attempts i p q.N.attempts)
+            | _ -> w.N.signatures in
+          recorded_log ({w with N.output_left=w.N.output_left-cap; work_left=w.N.work_left-fuel;
+            signatures=signatures; rng=L.append w.N.rng q.N.draws}) i c.N.intended q.N.milestones in
+        FStar.Classical.forall_intro each;
+        D.supported_all d (fun q -> D.supported (N.drive_answer w i c n cap fuel a q) (logs a w));
+        D.supported_bind d (N.drive_answer w i c n cap fuel a) (logs a w))
+      else ()
+    | None -> ())
+  | N.Start r name -> (match r,N.lookup name k.N.credentials with
+    | N.Client,None | N.Client,Some _ | N.Server,None | N.Server,Some _ -> ())
+  | N.CorruptSigningKey name -> (match N.lookup name k.N.credentials with | None | Some _ -> ())
+  | N.Feed i _ | N.Disconnect i -> (match w.N.at i with | None | Some _ -> ())
+
+let step_logs (b:N.limits) (k:N.kernel Ep.local) (x:T.state Ep.local) (a:N.action) :
+  Lemma (D.supported (T.step b k x a) (fun u -> logs a x.T.world u.T.world)) =
+  world_logs b k x.T.world a;
+  Atlas.KeySchedule.ActivePairStartupResidual.pull (T.step b k x a) (fun u -> u.T.world) (logs a x.T.world)
+
+let rec has_removed (i:N.sid) (st:store) : Lemma (ensures not (has i (remove i st))) (decreases st) =
+  match st with | [] -> () | (_,_)::rest -> has_removed i rest

@@ -221,6 +221,7 @@ _cache/Atlas.KeySchedule.ActiveServerHelloStable.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppApartState.fst.checked \
 _cache/Atlas.KeySchedule.ActiveServerApartStable.fst.checked \
 _cache/Atlas.KeySchedule.ActiveServerApartDrive.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppApartTag.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppApartStore.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppApartWalk.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerSourced.fst.checked \

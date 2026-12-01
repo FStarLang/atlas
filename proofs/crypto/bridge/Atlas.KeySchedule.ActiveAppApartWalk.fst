@@ -210,8 +210,64 @@ let normal (e:C.setup) (go:CW.drive e) (norm:Back.normalized e go) (known:F.stat
 
 (* Turns *)
 
+// Every stored session carries the domain's `tag` in the public log.
+let rec tagged (tag:N.history -> N.sid -> Tot bool) (log:N.history) (st:St.store) : Tot bool (decreases st) =
+  match st with | [] -> true | (j,_)::rest -> tag log j && tagged tag log rest
+
+let rec tagged_has (tag:N.history -> N.sid -> Tot bool) (log:N.history) (st:St.store) (j:N.sid) :
+  Lemma (requires tagged tag log st /\ St.has j st) (ensures tag log j) (decreases st) =
+  match st with | [] -> () | (i,_)::rest -> if i = j then () else tagged_has tag log rest j
+
+let rec tagged_lookup (tag:N.history -> N.sid -> Tot bool) (log:N.history) (st:St.store) (j:N.sid) :
+  Lemma (requires tagged tag log st /\ Some? (St.lookup j st)) (ensures tag log j) (decreases st) =
+  match st with | [] -> () | (i,_)::rest -> if i = j then () else tagged_lookup tag log rest j
+
+let rec tagged_remove (tag:N.history -> N.sid -> Tot bool) (log:N.history) (i:N.sid) (st:St.store) :
+  Lemma (requires tagged tag log st) (ensures tagged tag log (St.remove i st)) (decreases st) =
+  match st with | [] -> () | (_,_)::rest -> tagged_remove tag log i rest
+
+let rec tagged_extend (tag:N.history -> N.sid -> Tot bool) (log:N.history) (i:N.sid) (bytes:B.bytes) (st:St.store) :
+  Lemma (requires tagged tag log st) (ensures tagged tag log (St.extend i bytes st)) (decreases st) =
+  match st with | [] -> () | (_,(_,_))::rest -> tagged_extend tag log i bytes rest
+
+let rec tagged_step (e:C.setup) (dom:BW.domain e) (log:N.history) (a:N.action) (r:N.reply) (st:St.store) :
+  Lemma (requires tagged dom.BW.tag log st /\ (match a,r with | N.Start _ _,N.Started i -> not (St.has i st) | _ -> True))
+    (ensures tagged dom.BW.tag ((a,r)::log) st) (decreases st) =
+  match st with | [] -> () | (j,_)::rest -> dom.BW.tag_step log j a r; tagged_step e dom log a r rest
+
+let tagged_after (e:C.setup) (dom:BW.domain e) (log:N.history) (a:N.action) (r:N.reply) (st:St.store) :
+  Lemma (requires tagged dom.BW.tag log st) (ensures tagged dom.BW.tag ((a,r)::log) (St.after st a ((a,r)::log))) =
+  match a,r with
+  | N.Feed i bytes,N.Ok -> tagged_step e dom log a r st; tagged_extend dom.BW.tag ((a,r)::log) i bytes st
+  | N.Disconnect i,_ -> tagged_remove dom.BW.tag log i st; tagged_step e dom log a r (St.remove i st)
+  | N.Start _ _,N.Started i -> tagged_remove dom.BW.tag log i st; St.has_removed i st; tagged_step e dom log a r (St.remove i st)
+  | _,_ -> tagged_step e dom log a r st
+
+let tagged_native (e:C.setup) (dom:BW.domain e) (x:T.state Ep.local) (st:St.store) (a:N.action) :
+  Lemma (requires tagged dom.BW.tag x.T.world.N.public_log st)
+    (ensures D.supported (T.step e.limits e.kernel x a)
+      (fun u -> tagged dom.BW.tag u.T.world.N.public_log (St.after st a u.T.world.N.public_log))) =
+  St.step_logs e.limits e.kernel x a;
+  let each (u:T.state Ep.local) : Lemma (St.logs a x.T.world u.T.world ==>
+      tagged dom.BW.tag u.T.world.N.public_log (St.after st a u.T.world.N.public_log)) =
+    introduce St.logs a x.T.world u.T.world ==> tagged dom.BW.tag u.T.world.N.public_log (St.after st a u.T.world.N.public_log)
+    with (match u.T.world.N.public_log with | (_,r)::_ -> tagged_after e dom x.T.world.N.public_log a r st | [] -> ()) in
+  FStar.Classical.forall_intro each;
+  D.supported_mono (T.step e.limits e.kernel x a) (fun u -> St.logs a x.T.world u.T.world)
+    (fun u -> tagged dom.BW.tag u.T.world.N.public_log (St.after st a u.T.world.N.public_log))
+
+// `tag_grab` marks a session at the drive that enters it into the store;
+// `hold_grab` keeps the domain's control invariant across an intercepted
+// drive, which logs the drive and clears the session's flight slot.
 noeq type apart (e:C.setup) (dom:BW.domain e) = {
   known:F.state -> N.sid -> option St.held;
+  tag_grab:s:F.state -> i:N.sid -> offered:nat -> cap:nat -> out:B.bytes ->
+    Lemma (requires Some? (known s i) \/ dom.BW.tag s.F.base.C.log i)
+      (ensures dom.BW.tag ((N.Drive i offered cap,N.Output out N.Running)::s.F.base.C.log) i);
+  hold_grab:s:F.state -> i:N.sid -> offered:nat -> cap:nat -> work:nat -> c:N.cell Ep.local -> n:nat ->
+    input:B.bytes{B.length input == n} -> q:N.quantum Ep.local c.N.side n cap ->
+    Lemma (requires dom.BW.hold s /\ (Some? (known s i) \/ dom.BW.tag s.F.base.C.log i))
+      (ensures dom.BW.hold (AP.record e.index s i offered cap work c input q));
   sound:z:BW.state e dom -> i:N.sid -> Lemma (match known (F.control e z) i with
     | None -> True | Some v -> St.fits ((fst (fst z)).T.world.N.at i) v);
   silence:z:BW.state e dom -> i:N.sid -> c:N.cell Ep.local{(fst (fst z)).T.world.N.at i == Some c /\ c.N.live /\
@@ -220,7 +276,8 @@ noeq type apart (e:C.setup) (dom:BW.domain e) = {
 }
 
 unfold type state (e:C.setup) (dom:BW.domain e) =
-  x:(BW.state e dom & St.store){St.sound (fst (fst (fst x))).T.world (snd x)}
+  x:(BW.state e dom & St.store){St.sound (fst (fst (fst x))).T.world (snd x) /\
+    tagged dom.BW.tag (fst (fst (fst x))).T.world.N.public_log (snd x)}
 let control (e:C.setup) (#dom:BW.domain e) (x:state e dom) : core = F.control e (fst x),snd x
 unfold type branch (e:C.setup) (dom:BW.domain e) =
   either (state e dom) (b:W.boundary Ep.local core{Sch.live (inv e) (snd b)})
@@ -241,9 +298,10 @@ let located (e:C.setup) (dom:BW.domain e) (ap:apart e dom) (x:state e dom) (i:N.
 
 // The successor of an intercepted drive: the backed state moves by the
 // aligned apart successor, the store drops or refreshes the session.
-let settled (e:C.setup) (dom:BW.domain e) (x:state e dom) (i offered cap:nat)
+let settled (e:C.setup) (dom:BW.domain e) (ap:apart e dom) (x:state e dom) (i offered cap:nat)
   (c:N.cell Ep.local{let w = (fst (fst (fst x))).T.world in w.N.at i == Some c /\ c.N.live /\ c.N.side == N.Server /\
-    cap <= w.N.output_left /\ w.N.work_left > 0})
+    cap <= w.N.output_left /\ w.N.work_left > 0 /\
+    (Some? (ap.known (F.control e (fst x)) i) \/ dom.BW.tag w.N.public_log i)})
   (q:N.quantum Ep.local c.N.side (min offered (B.length c.N.pending)) cap{let st = fst (fst (fst x)) in
     AS.quiet q.N.milestones /\ dom.BW.accepts st (N.Drive i offered cap)
       (T.driven e.kernel st i c (min offered (B.length c.N.pending)) cap (min e.limits.N.per_drive st.T.world.N.work_left) (N.Drive i offered cap) q)}) :
@@ -257,7 +315,11 @@ let settled (e:C.setup) (dom:BW.domain e) (x:state e dom) (i offered cap:nat)
   let z = fst x in let st = fst (fst z) in let w = st.T.world in
   let av = min offered (B.length c.N.pending) in let fuel = min e.limits.N.per_drive w.N.work_left in
   AD.quiet_silent q;
+  let pc = F.control e z in
+  assert (pc.F.base.C.log == w.N.public_log);
+  ap.hold_grab pc i offered cap fuel c av (B.take av c.N.pending) q;
   let u = AP.next e z i offered cap c q in
+  assert ((F.control e u).F.base.C.log == (N.Drive i offered cap,N.Output q.N.emitted q.N.outcome)::w.N.public_log);
   Ag.server_frame e z i offered cap c q u;
   let n = T.driven e.kernel st i c av cap fuel (N.Drive i offered cap) q in
   let _ = dom.BW.accepts st (N.Drive i offered cap) n in
@@ -267,6 +329,12 @@ let settled (e:C.setup) (dom:BW.domain e) (x:state e dom) (i offered cap:nat)
   let st' = if q.N.outcome = N.Running && AS.apart q.N.local'.Ep.conn then (i,(q.N.local',B.drop q.N.consumed c.N.pending))::rest
     else rest in
   assert (St.sound n.T.world st');
+  let log' = (N.Drive i offered cap,N.Output q.N.emitted q.N.outcome)::w.N.public_log in
+  tagged_remove dom.BW.tag w.N.public_log i (snd x);
+  tagged_step e dom w.N.public_log (N.Drive i offered cap) (N.Output q.N.emitted q.N.outcome) rest;
+  (if q.N.outcome = N.Running then ap.tag_grab pc i offered cap q.N.emitted);
+  assert (tagged dom.BW.tag log' st');
+  assert (n.T.world.N.public_log == log');
   ((u <: BW.state e dom),st')
 
 let same_record (j:nat) (s:F.state) (i offered cap work:nat) (c1 c2:N.cell Ep.local)
@@ -295,6 +363,7 @@ let grab (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (ap:apart e dom) (x:state
   let z = fst x in let st = fst (fst z) in let db = snd (fst z) in let w = st.T.world in
   let pc = F.control e z in let a = N.Drive i offered cap in
   located e dom ap x i;
+  (match St.lookup i (snd x) with | Some _ -> tagged_lookup dom.BW.tag w.N.public_log (snd x) i | None -> ());
   let Some c = w.N.at i in
   Q.decide e.limits e.kernel w (Q.replay e.limits w.N.public_log) a;
   let av = min offered (B.length c.N.pending) in let fuel = min e.limits.N.per_drive w.N.work_left in
@@ -323,7 +392,7 @@ let grab (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (ap:apart e dom) (x:state
   [@@FStar.Attributes.inline_let_vc] let f = settle e pc (snd x) i offered cap (fst v) (snd v) in
   let mk (q:N.quantum Ep.local N.Server (min offered (B.length (snd v))) cap{keep q}) :
     b:branch e dom{fst (boundary e #dom b) == next q /\ snd (boundary e #dom b) == E.Normal (f q,db) /\ Inl? b} =
-    let y = settled e dom x i offered cap c q in
+    let y = settled e dom ap x i offered cap c q in
     same_record e.index pc i offered cap fuel c (cell (fst v) (snd v)) input q;
     Inl y in
   let law = restrict keep mk k in
@@ -362,13 +431,15 @@ let inner (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e 
   if CW.enabled e (F.control e z) a then BW.lift e dom go norm z a (cost z a) (run z a)
   else (Ag.administrative e z a; let u = BW.quiet e dom z a in D.Return (Inl u))
 
-let unsound (store:St.store) (a:N.action) (u:T.state Ep.local) : real =
-  if St.sound u.T.world (St.after store a u.T.world.N.public_log) then 0.0R else 1.0R
+let unsound (tag:N.history -> N.sid -> Tot bool) (store:St.store) (a:N.action) (u:T.state Ep.local) : real =
+  if St.sound u.T.world (St.after store a u.T.world.N.public_log) &&
+    tagged tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log) then 0.0R else 1.0R
 let kept (e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (b:BW.branch e dom) : bool =
-  match b with | Inl u -> St.sound (fst (fst u)).T.world (St.after store a (F.control e u).F.base.C.log) | Inr _ -> true
+  match b with | Inl u -> St.sound (fst (fst u)).T.world (St.after store a (F.control e u).F.base.C.log) &&
+    tagged dom.BW.tag (F.control e u).F.base.C.log (St.after store a (F.control e u).F.base.C.log) | Inr _ -> true
 let dropped (e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (b:BW.branch e dom) : bool = not (kept e dom store a b)
 let unsound_at (e:C.setup) (dom:BW.domain e) (store:St.store) (a:N.action) (b:BW.branch e dom) : real =
-  unsound store a (fst (BW.boundary e #dom b))
+  unsound dom.BW.tag store a (fst (BW.boundary e #dom b))
 
 let wrap (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:BW.costs e dom)
   (run:BW.turns e dom go cost) (ap:apart e dom) (x:state e dom) (a:N.action{None? (intercept e ap.known (control e x) a)}) :
@@ -381,8 +452,12 @@ let wrap (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e g
     St.absent store i; Q.decide e.limits e.kernel w (Q.replay e.limits w.N.public_log) a
   | _ -> () end;
   St.step e.limits e.kernel st store a;
+  tagged_native e dom st store a;
   let native = T.step e.limits e.kernel st a in
-  null native (fun u -> St.sound u.T.world (St.after store a u.T.world.N.public_log)) (unsound store a);
+  D.supported_conj native (fun u -> St.sound u.T.world (St.after store a u.T.world.N.public_log))
+    (fun u -> tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log));
+  null native (fun u -> St.sound u.T.world (St.after store a u.T.world.N.public_log) /\
+    tagged dom.BW.tag u.T.world.N.public_log (St.after store a u.T.world.N.public_log)) (unsound dom.BW.tag store a);
   [@@FStar.Attributes.inline_let_vc] let keep = kept e dom store a in
   [@@FStar.Attributes.inline_let_vc] let bad = dropped e dom store a in
   let mk (b:BW.branch e dom{keep b}) : y:branch e dom{
@@ -391,8 +466,8 @@ let wrap (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e g
     match b with
     | Inl u -> Inl ((u,St.after store a (F.control e u).F.base.C.log) <: state e dom)
     | Inr (n,out) -> Inr (n,lift_out (after_tick store a) out) in
-  eliminate forall l. D.expect d0 (fun b -> l (fst (BW.boundary e #dom b))) == D.expect native l with (unsound store a);
-  D.expect_ext d0 (fun b -> unsound store a (fst (BW.boundary e #dom b))) (unsound_at e dom store a);
+  eliminate forall l. D.expect d0 (fun b -> l (fst (BW.boundary e #dom b))) == D.expect native l with (unsound dom.BW.tag store a);
+  D.expect_ext d0 (fun b -> unsound dom.BW.tag store a (fst (BW.boundary e #dom b))) (unsound_at e dom store a);
   assert (D.expect d0 (unsound_at e dom store a) == 0.0R);
   let below (b:BW.branch e dom) : Lemma (D.indicator bad b <=. unsound_at e dom store a b) =
     match b with | Inl u -> () | Inr _ -> () in
