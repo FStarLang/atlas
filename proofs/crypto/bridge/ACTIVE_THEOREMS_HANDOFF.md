@@ -30,9 +30,16 @@ Current status, newest first:
   Remaining end-to-end obligations: (a) installed duplex records in the
   native experiment (step 3 below; the record script still starts after
   nomination), (b) inhabitation of `S.checked` by the buffered Pulse driver
-  (`ActiveClassicalSampled` constructor premises), (c) the GET-all
-  refinement is no longer needed for a finite bound, since record turns
-  are outside the App0 experiment, but it remains the route to step 3.
+  (`ActiveClassicalSampled` constructor premises), (c) **BDEFKK parity on
+  key independence**: the App0 distinguisher gets only the nominee's pair;
+  BDEFKK's adversary also GETs every other honest key. A finite bound no
+  longer needs GET-all (record turns are outside the App0 experiment), but
+  parity does. Route: give `N.answer` the other eligible sessions'
+  `first_keys`; in the Core program GET them at the terminal (relax
+  `CoreTest.unread` to "the nominee's handles unread"); generalize
+  `SealedSecrecy.ideal_secrecy` using `Cp.lonely` for the nominee; and union
+  the per-session `Test.remainder` coupling events (already summed over
+  indices). The same GET-all controller is the route to step 3.
 - **Sampled App0 secrecy is end to end (fb4e5929).**
   `ClassicalSecurity.sampled_secrecy` (= `ActiveAppTopSecrecy.application`)
   instantiates `ServerTailDispatch.tailored` for every checked configuration,
