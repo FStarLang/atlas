@@ -509,3 +509,141 @@ let miss_turn (#pb:N.public_setup) (#time:SZ.t) (#n:nat) (pub:N.public_setup) (c
         rets_intro (holds pub clock rd xs) (TLS.Core.Combine z y) (PF.derived r fk) der
       end)
   | _ -> ()
+
+// A peer-flight program returns what its continuation returns.
+let peer_program (#a:Type0) (ok:a -> prop) (x y:nat) (r:Atlas.KeySchedule.NoPSKExecution.nodes)
+  (k:Atlas.KeySchedule.Adaptive.answer -> Atlas.KeySchedule.Adaptive.answer -> PF.code a) :
+  Lemma (requires forall c sv. rets ok (k c sv)) (ensures rets ok (PF.program x y r k)) =
+  let two (cl:Atlas.KeySchedule.Adaptive.answer) : Lemma (rets ok (PF.second r k cl)) =
+    rets_intro ok (TLS.Core.GetOutput (Atlas.KeySchedule.Plan.address r.Atlas.KeySchedule.NoPSKExecution.server_handshake)) (k cl) (fun sv -> ()) in
+  let one (u:unit) : Lemma (rets ok (PF.reads r k u)) =
+    rets_intro ok (TLS.Core.GetOutput (Atlas.KeySchedule.Plan.address r.Atlas.KeySchedule.NoPSKExecution.client_handshake)) (PF.second r k) two in
+  let der (hd:TLS.Handles.handle) : Lemma (rets ok (PF.derived r k hd)) =
+    FStar.Classical.forall_intro one;
+    let p = Atlas.KeySchedule.Plan.program (Atlas.KeySchedule.Adaptive.handshake_commands r) in
+    rets_all (fun v -> rets ok (PF.reads r k v)) p;
+    rets_bind ok p (PF.reads r k) in
+  rets_intro ok (TLS.Core.Combine y x) (PF.derived r k) der
+
+module RL = Atlas.KeySchedule.ActiveAppRefreshLedger
+module Flight = Atlas.KeySchedule.ActivePairHelloGame
+module FP = Atlas.KeySchedule.ActiveAppFlightPlan
+module DHm = Atlas.KeySchedule.DH
+module Enc = Atlas.KeySchedule.Encoding
+module Gen = Atlas.KeySchedule.ActivePairPrivateGenerate
+
+// The routing premise of a refresh: a running X25519 flight the writer
+// replay begins is one Core's transcript parser routes.
+let routed (parse:TLS.Check.transcript) (limit:nat) (peer:TLS13.Crypto.Spec.x25519_public) (opened:bool) (rc:Flight.receipt) : prop =
+  (F.running rc.Flight.reply /\ opened) ==> (match rc.Flight.issued with | None -> False | Some (y,raw) ->
+    TLS13.Bytes.length raw <= limit /\ Gen.matches parse (DHm.encode peer) y (Enc.from_bytes raw))
+
+// The post-state of a refresh drive of a session at its flight gate.
+let refresh_post (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (j:nat) (s:F.state) (id offered cap:nat) (peer:TLS13.Crypto.Spec.x25519_public) (h:N.rng_history)
+  (rc:Flight.receipt) (answers:option (Atlas.KeySchedule.Adaptive.answer & Atlas.KeySchedule.Adaptive.answer)) :
+  Lemma (requires SP.hold pub clock rd xs s /\ Some? (I.replay pub clock rd id s.F.base.C.log) /\ N.Output? rc.Flight.reply /\
+      ((F.running rc.Flight.reply /\ Some? (R.begin_flight xs (Some?.v (I.replay pub clock rd id s.F.base.C.log)))) ==>
+        Some? rc.Flight.issued /\ Some? answers))
+    (ensures SP.hold pub clock rd xs (F.finish j s id offered cap peer h rc answers)) =
+  let lg = s.F.base.C.log in
+  let t = F.finish j s id offered cap peer h rc answers in
+  let a = N.Drive id offered cap in
+  SP.exclusive pub clock rd xs id lg; R.ingress_exact pub clock rd xs id lg;
+  let pre,old = R.replay pub clock rd xs id lg in
+  assert (R.replay pub clock rd xs id t.F.base.C.log ==
+    (I.update pub clock rd id pre a rc.Flight.reply,R.update xs id pre old a rc.Flight.reply));
+  assert (Tl.replay pub clock rd xs id t.F.base.C.log ==
+    Tl.update id old (Tl.replay pub clock rd xs id lg) a rc.Flight.reply);
+  assert (F.lookup id t.F.flights == F.save peer rc answers);
+  SP.push pub clock rd xs s t id a rc.Flight.reply
+
+module Slot = Atlas.KeySchedule.ActiveExponentPrefix
+module FR = Atlas.KeySchedule.ActiveFocusedRefresh
+module Ent = Atlas.KeySchedule.Entropy
+
+// The refresh premise for selection p of a session whose ingress image is v:
+// every running flight drawn against a generated share is routed.
+let routes (e:C.setup) (codec:Atlas.KeySchedule.ActiveClassicalFlight.functions) (xs:list Registry.leaf) (limit cap:nat)
+  (v:I.image) (p:FP.selection) : prop =
+  forall (seed:TLS13.Crypto.Spec.x25519_private) (r:FR.nonce).
+    routed e.C.parse limit p.FP.pk (Some? (R.begin_flight xs v))
+      (Flight.finish (FP.build codec p.FP.flight) (Flight.probe e.C.dh p.FP.pk) (FP.room p.FP.flight) cap p.FP.ticks r (Slot.key e.C.dh seed))
+
+let ret_some (#a:Type0) (done_:Flight.receipt -> option (Atlas.KeySchedule.Adaptive.answer & Atlas.KeySchedule.Adaptive.answer) -> a)
+  (rc:Flight.receipt) (c t:Atlas.KeySchedule.Adaptive.answer) : PF.code a = O.Ret (done_ rc (Some (c,t)))
+
+let read_turn_rets (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf)
+  (j:nat) (s:F.state) (id offered cap:nat) (parse:TLS.Check.transcript) (limit:nat)
+  (peer:TLS13.Crypto.Spec.x25519_public) (h:N.rng_history) (rc:Flight.receipt) :
+  Lemma (requires SP.hold pub clock rd xs s /\ Some? (I.replay pub clock rd id s.F.base.C.log) /\ N.Output? rc.Flight.reply /\
+      routed parse limit peer (Some? (R.begin_flight xs (Some?.v (I.replay pub clock rd id s.F.base.C.log)))) rc)
+    (ensures rets (holds pub clock rd xs) (RL.read_turn parse limit peer (F.finish j s id offered cap peer h) rc)) =
+  let done_ = F.finish j s id offered cap peer h in
+  let x = DHm.encode peer in
+  assert (RL.read_turn parse limit peer done_ rc ==
+    (match rc.Flight.issued with | None -> O.Ret (done_ rc None) | Some (pk,bytes) ->
+      let m = Enc.from_bytes bytes in
+      if TLS13.Bytes.length bytes <= limit && Gen.matches parse (DHm.encode peer) pk m then
+        PF.program (DHm.encode peer) pk (Atlas.KeySchedule.NoPSKExecution.make_nodes (DHm.encode peer) pk m m) (ret_some done_ rc)
+      else O.Ret (done_ rc None))) by (FStar.Tactics.norm [delta_only [`%RL.read_turn;`%PF.route;`%ret_some];zeta;iota]; FStar.Tactics.trefl ());
+  match rc.Flight.issued with
+  | None -> refresh_post pub clock rd xs j s id offered cap peer h rc None
+  | Some (y,raw) ->
+    let m = Enc.from_bytes raw in
+    if TLS13.Bytes.length raw <= limit && Gen.matches parse x y m then begin
+      let each (c t:Atlas.KeySchedule.Adaptive.answer) : Lemma (rets (holds pub clock rd xs) (ret_some done_ rc c t)) =
+        refresh_post pub clock rd xs j s id offered cap peer h rc (Some (c,t)) in
+      FStar.Classical.forall_intro_2 each;
+      peer_program (holds pub clock rd xs) x y (Atlas.KeySchedule.NoPSKExecution.make_nodes x y m m) (ret_some done_ rc)
+    end else refresh_post pub clock rd xs j s id offered cap peer h rc None
+
+private let rec sampled (#a #b:Type0) (d:D.dist a) (k:a -> PF.code b) (e:C.setup) (db:DB.state)
+  (post:E.result (b & DB.state) -> prop) :
+  Lemma (requires forall x. D.supported (E.run (k x) (C.step e) db) post)
+    (ensures D.supported (E.run (O.bind (O.sample d) k) (C.step e) db) post) (decreases d) =
+  match d with | D.Choice l r | D.Weighted _ l r -> sampled l k e db post; sampled r k e db post | _ -> ()
+
+private let call (#q #b #s:Type0) (#r:q -> Type0) (op:q) (k:r op -> O.code q r b)
+  (step:E.handler q r s) (db:s) (post:E.result (b & s) -> prop) (good:r op -> s -> prop)
+  (_:unit{D.supported (step op db) (H.outcome good) /\
+    post E.Win /\ (forall v u. good v u ==> D.supported (E.run (k v) step u) post)}) :
+  Lemma (D.supported (E.run (O.Call op k) step db) post) =
+  [@@FStar.Attributes.inline_let_vc] let cont (p:r op & s) = E.run (k (fst p)) step (snd p) in
+  let one (out:E.result (r op & s)) : Lemma (H.outcome good out ==> D.supported (E.finish cont out) post) =
+    match out with | E.Win | E.Normal _ -> () in
+  FStar.Classical.forall_intro one;
+  D.supported_mono (step op db) (H.outcome good) (fun out -> D.supported (E.finish cont out) post);
+  D.supported_bind #(E.result (r op & s)) #(E.result (b & s)) (step op db) (E.finish cont) post;
+  assert (E.run (O.Call op k) step db == D.bind (step op db) (E.finish (fun p -> E.run (k (fst p)) step (snd p))))
+    by (FStar.Tactics.trefl ())
+
+// A refresh drive of a session at its flight gate keeps presence.
+let refresh (pub:N.public_setup) (clock:SZ.t) (rd:Reader.reader) (xs:list Registry.leaf) (e:C.setup)
+  (codec:Atlas.KeySchedule.ActiveClassicalFlight.functions) (policy:Atlas.KeySchedule.RandomTrace.failure_policy)
+  (s:F.state) (id offered cap limit:nat) (p:FP.selection) (db:DB.state) :
+  Lemma (requires SP.hold pub clock rd xs s /\ Some? (I.replay pub clock rd id s.F.base.C.log) /\
+      routes e codec xs limit cap (Some?.v (I.replay pub clock rd id s.F.base.C.log)) p)
+    (ensures D.supported (E.run (F.command e codec policy s id offered cap limit p) (C.step e) db)
+      (H.outcome (fun v _ -> holds pub clock rd xs v))) =
+  let h = s.F.base.C.rng in let finish = F.finish e.C.index s id offered cap p.FP.pk in
+  let build = FP.build codec p.FP.flight in let ready = Flight.probe e.C.dh p.FP.pk in let room = FP.room p.FP.flight in
+  let k = RL.on_draw h e.C.parse limit p.FP.pk build ready room cap p.FP.ticks finish in
+  let step = C.step e in let post = H.outcome (fun v (_:DB.state) -> holds pub clock rd xs v) in
+  [@@FStar.Attributes.inline_let_vc] let gen (pk:nat) (u:DB.state) = Slot.slot e.C.dh u pk /\ u.DB.stores == db.DB.stores in
+  Atlas.KeySchedule.ActiveSharedSlots.generated_slot e.C.pr e.C.parse e.C.dh db;
+  let fresh (r:FR.nonce) : Lemma (D.supported (E.run (FR.fresh k r) step db) post) =
+    let each (pk:nat) (u:DB.state) : Lemma (gen pk u ==> D.supported (E.run (FR.tail k r pk) step u) post) =
+      introduce _ ==> _ with (
+        eliminate exists (seed:TLS13.Crypto.Spec.x25519_private). u.DB.exponents pk == Some (DHm.encode seed) /\ Slot.key e.C.dh seed == pk
+        with (
+        let rc = Flight.finish build ready room cap p.FP.ticks r pk in
+        read_turn_rets pub clock rd xs e.C.index s id offered cap e.C.parse limit p.FP.pk (RL.record_draw h true) rc;
+        let aux (x:FR.aux) : Lemma (D.supported (E.run (k r pk x) step u) post) =
+          rets_run (holds pub clock rd xs) (k r pk x) step u in
+        FStar.Classical.forall_intro aux; sampled (Ent.sample 64) (k r pk) e u post)) in
+    FStar.Classical.forall_intro_2 each;
+    call (TLS.Core.Generate DHm.group_id) (FR.tail k r) step db post gen () in
+  FStar.Classical.forall_intro fresh; sampled (Ent.sample 32) (FR.fresh k) e db post;
+  refresh_post pub clock rd xs e.C.index s id offered cap p.FP.pk (RL.record_draw h false) Flight.failed None;
+  rets_run (holds pub clock rd xs) (O.Ret #Core.request #Core.response (finish (RL.record_draw h false) Flight.failed None)) step db
