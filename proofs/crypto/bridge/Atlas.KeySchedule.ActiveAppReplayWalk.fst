@@ -45,12 +45,12 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     Atlas.KeySchedule.ClientHelloSampling.realizes_p256 f.p256 /\ Atlas.KeySchedule.ActiveTranscriptBounds.limit <= n /\
     n == Atlas.KeySchedule.ActiveTranscriptBounds.limit /\ Atlas.KeySchedule.ClientCertificate.wire_bound <= f.leaf_bound /\ Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= f.names /\ None? f.read_budget /\ Tl.served f sh tail})
   (e:C.setup{e.kernel == End.kernel keys bs f clock tail () /\ e.pub == pub}) :
-  dom:B.domain e{forall (st:T.state Ep.local). dom.ok st <==>
+  dom:B.domain e{(forall s. dom.B.hold s) /\ (forall (st:T.state Ep.local). dom.ok st <==>
     RD.domain pub clock f.reader e.kernel st.world /\
     First.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) n st.world /\ Seed.tracks st.world /\
     Tracks.ok f.profiles clock st /\ Names.tracks e.kernel st.world /\
     Tl.tracks pub clock f.reader (Reg.leaves (Alias.directory bs)) sh.Tl.decoder f.mac sh.Tl.width (SZ.v sh.Tl.other) st.world /\
-    SC.held st /\ Live.live f.profiles clock st} =
+    SC.held st /\ Live.live f.profiles clock st)} =
   I.provisioned keys bs f clock tail ();
   let xs = Reg.leaves (Alias.directory bs) in
   [@@FStar.Attributes.inline_let_vc] let first (st:T.state Ep.local) = First.tracks pub clock f.reader xs n st.world in
@@ -100,6 +100,10 @@ let replay (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
     RD.transfer pub clock f.reader e.kernel x.world y.world
       (fun id -> Atlas.KeySchedule.ActiveAppReachableCells.at x y id) in
   Atlas.KeySchedule.ActiveAppReachableCells.domain e ok start round transfer
+
+private let certificate_receipt (ep:Ep.local) (v:F.entry) (t:TLS13.Bytes.bytes) :
+  Lemma (requires Atlas.KeySchedule.ActiveAppWriterAgreement.signature_receipt ep v /\ v.F.progress == F.Certificate t)
+    (ensures F.transcript ep == t) = ()
 
 let route (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.provisioning count)
   (bs:list (Alias.binding keys)) (f:End.parameters pub time n) (clock:SZ.t) (j:nat) (pc:F.state) (a:N.action) =
@@ -284,6 +288,7 @@ private let inner (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys
             First.signing_keys n cell.local img slot (Atlas.KeySchedule.ActiveTraceProjection.trace Ep.project (fst (fst z)).past) (snd (fst z));
             let F.Certificate t = slot.progress in
             assert (Ag.signature_receipt cell.local slot /\ Bytes.length t <= n);
+            certificate_receipt cell.local slot t;
             assert (F.transcript cell.local == t /\ src.cred.identity == img.chain);
             assert (Write.keys_for cell.local img.alg slot (expand img.alg));
             assert (cost == 0.0R);
@@ -414,6 +419,7 @@ let turns (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.pr
   B.turns e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
     (cost keys bs f clock tail sh profile rt e residual) =
   fun z a ->
+    B.always_held e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest) z a;
     let pc = F.control e z in
     let go = Fin.controller keys bs f clock expand limit e rest in
     match chosen rt f clock e.parse e.kernel.N.credentials e.index pc a with

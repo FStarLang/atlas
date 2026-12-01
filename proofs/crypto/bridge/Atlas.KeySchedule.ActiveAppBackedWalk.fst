@@ -55,8 +55,6 @@ let backed (pc:F.state) (db:DB.state) : b:bool{b <==> Fin.backed pc db} =
     found id pc.flights in
   FStar.Classical.forall_intro_2 each; b && Atlas.KeySchedule.ActiveAppOfferExponents.check pc.base.C.offers db
 
-let good (out:E.result (F.state & DB.state)) =
-  match out with | E.Win -> true | E.Normal (s,db) -> backed s db
 
 private let rec zero (#a:Type0) (d:D.dist a) : Lemma (ensures D.expect d (fun _ -> 0.0R) == 0.0R) (decreases d) =
   match d with | D.Choice l r | D.Weighted _ l r -> zero l; zero r | _ -> ()
@@ -79,21 +77,41 @@ private let rec exact (#a #b:Type0) (keep:a -> Tot bool) (f:(x:a{keep x} -> Tot 
     if w.numerator > 0 then exact keep f l old test bad;
     if w.numerator < w.denominator then exact keep f r old test bad
 
+// `hold` is a decidable invariant of the Core control state (flight cache
+// and log), established initially, kept by administrative (quiet) actions,
+// and kept by enabled turns through the `held` refinement of `turns`.
+// `tag` is a public-log marker of the sessions a wrapping walk may intercept
+// (ActiveAppApartWalk); it survives every entry except a restart of the id.
 noeq type domain (e:C.setup) = {
   ok:T.state Ep.local -> prop;
   start:unit -> Lemma (ok (fst (fst (Origin.initial e))));
   accepts:st:T.state Ep.local{ok st} -> a:N.action -> u:T.state Ep.local -> Tot (b:bool{b ==> ok u});
   round:st:T.state Ep.local{ok st} -> a:N.action ->
-    Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> accepts st a u))
+    Lemma (D.supported (T.step e.limits e.kernel st a) (fun u -> accepts st a u));
+  hold:F.state -> Tot bool;
+  hold_start:unit -> Lemma (hold (F.control e (Origin.initial e)));
+  hold_quiet:z:Origin.state e{ok (fst (fst z)) /\ hold (F.control e z)} -> a:N.action{not (CW.enabled e (F.control e z) a)} ->
+    Lemma (hold (F.control e (F.quiet e z a)));
+  tag:N.history -> N.sid -> Tot bool;
+  tag_step:log:N.history -> j:N.sid -> a:N.action -> r:N.reply ->
+    Lemma (requires tag log j /\ (match a,r with | N.Start _ _,N.Started i -> i <> j | _ -> True))
+      (ensures tag ((a,r)::log) j)
 }
-unfold type state (e:C.setup) (dom:domain e) = z:Origin.state e{dom.ok (fst (fst z))}
-let initial (e:C.setup) (dom:domain e) : state e dom = dom.start (); Origin.initial e
+unfold type state (e:C.setup) (dom:domain e) = z:Origin.state e{dom.ok (fst (fst z)) /\ dom.hold (F.control e z)}
+let initial (e:C.setup) (dom:domain e) : state e dom = dom.start (); dom.hold_start (); Origin.initial e
+
+let good (e:C.setup) (dom:domain e) (out:E.result (F.state & DB.state)) =
+  match out with | E.Win -> true | E.Normal (s,db) -> backed s db && dom.hold s
+
+// The Core run of an enabled turn keeps `hold`.
+let held (e:C.setup) (dom:domain e) (go:CW.drive e) (z:Origin.state e) (a:N.action{CW.enabled e (F.control e z) a}) : prop =
+  D.supported (E.run (go (F.control e z) a) (C.step e) (snd (fst z))) (SSProve.Hoare.outcome (fun s _ -> dom.hold s == true))
 unfold type branch (e:C.setup) (dom:domain e) = either (state e dom)
   (x:W.boundary Ep.local F.state{Sch.live (Back.inv e) (snd x)})
 let boundary (e:C.setup) (#dom:domain e) (b:branch e dom) : W.boundary Ep.local F.state =
   match b with | Inl z -> fst (fst z),E.Normal (F.control e z,snd (fst z)) | Inr apart -> apart
 
-let stronger (e:C.setup) (dom:domain e) (b:Origin.branch e{good (snd (Origin.boundary e b)) /\ dom.ok (fst (Origin.boundary e b))}) :
+let stronger (e:C.setup) (dom:domain e) (b:Origin.branch e{good e dom (snd (Origin.boundary e b)) /\ dom.ok (fst (Origin.boundary e b))}) :
   u:branch e dom{boundary e #dom u == Origin.boundary e b /\ Inr? u == Inr? b} =
   match b with | Inl z -> Inl z | Inr (st,E.Win) -> Inr (st,E.Win) | Inr (st,E.Normal (pc,db)) -> Inr (st,E.Normal (pc,db))
 
@@ -106,17 +124,20 @@ private let union_zero (#a:Type0) (d:D.dist a) (p q:a -> Tot real) (bad:a -> Tot
   D.expect_add d p q; D.probability_bounds d bad
 
 let lift (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (z:state e dom)
-  (a:N.action{CW.enabled e (F.control e z) a}) (risk:real) (d:D.dist (Origin.branch e){G.coupled e go z a risk d}) :
+  (a:N.action{CW.enabled e (F.control e z) a}) (risk:real) (d:D.dist (Origin.branch e){G.coupled e go z a risk d /\ held e dom go z a}) :
   Tot (law:D.dist (branch e dom){let st,db = fst z in
     (forall l. D.expect law (fun b -> l (fst (boundary e #dom b))) == D.expect (T.step e.limits e.kernel st a) l) /\
     (forall r. D.expect law (fun b -> r (snd (boundary e #dom b))) == D.expect (E.run (go (F.control e z) a) (C.step e) db) r) /\
     D.probability law Inr? == D.probability d Inr? /\ D.probability law Inr? <=. risk}) =
   let st,db = fst z in let pc = F.control e z in Fin.synchronized_backed e z; norm pc a db;
   let right = E.run (go pc a) (C.step e) db in
-  [@@FStar.Attributes.inline_let_vc] let fail (out:E.result (F.state & DB.state)) = not (good out) in
-  let one (out:E.result (F.state & DB.state)) : Lemma (SSProve.Hoare.outcome Fin.backed out ==> D.indicator fail out == 0.0R) =
+  [@@FStar.Attributes.inline_let_vc] let fail (out:E.result (F.state & DB.state)) = not (good e dom out) in
+  [@@FStar.Attributes.inline_let_vc] let kept (out:E.result (F.state & DB.state)) : prop =
+    SSProve.Hoare.outcome Fin.backed out /\ SSProve.Hoare.outcome (fun s _ -> dom.hold s == true) out in
+  D.supported_conj right (SSProve.Hoare.outcome Fin.backed) (SSProve.Hoare.outcome (fun s _ -> dom.hold s == true));
+  let one (out:E.result (F.state & DB.state)) : Lemma (kept out ==> D.indicator fail out == 0.0R) =
     match out with | E.Win | E.Normal _ -> () in
-  FStar.Classical.forall_intro one; D.supported_mono right (SSProve.Hoare.outcome Fin.backed) (fun out -> D.indicator fail out == 0.0R);
+  FStar.Classical.forall_intro one; D.supported_mono right kept (fun out -> D.indicator fail out == 0.0R);
   D.expect_supported_ext right (D.indicator fail) (fun _ -> 0.0R); zero right;
   [@@FStar.Attributes.inline_let_vc] let accepts = dom.accepts st a in
   [@@FStar.Attributes.inline_let_vc] let missing (u:T.state Ep.local) = not (accepts u) in
@@ -124,7 +145,7 @@ let lift (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) 
   D.supported_mono native (fun u -> accepts u) (fun u -> D.indicator missing u == 0.0R);
   D.expect_supported_ext native (D.indicator missing) (fun _ -> 0.0R); zero native;
   eliminate forall l. D.expect d (fun b -> l (fst (Origin.boundary e b))) == D.expect native l with (D.indicator missing);
-  [@@FStar.Attributes.inline_let_vc] let keep (b:Origin.branch e) = good (snd (Origin.boundary e b)) && accepts (fst (Origin.boundary e b)) in
+  [@@FStar.Attributes.inline_let_vc] let keep (b:Origin.branch e) = good e dom (snd (Origin.boundary e b)) && accepts (fst (Origin.boundary e b)) in
   [@@FStar.Attributes.inline_let_vc] let bad (b:Origin.branch e) = not (keep b) in
   [@@FStar.Attributes.inline_let_vc] let lhs (b:Origin.branch e) = D.indicator missing (fst (Origin.boundary e b)) in
   [@@FStar.Attributes.inline_let_vc] let rhs (b:Origin.branch e) = D.indicator fail (snd (Origin.boundary e b)) in
@@ -142,15 +163,19 @@ let lift (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) 
   FStar.Classical.forall_intro left; FStar.Classical.forall_intro core;
   exact keep (stronger e dom) d (D.indicator Inr?) (D.indicator Inr?) bad; law
 
+let always_held (e:C.setup) (dom:domain e{forall s. dom.hold s}) (go:CW.drive e) (z:Origin.state e)
+  (a:N.action{CW.enabled e (F.control e z) a}) : Lemma (held e dom go z a) =
+  D.supported_all (E.run (go (F.control e z) a) (C.step e) (snd (fst z))) (SSProve.Hoare.outcome (fun s _ -> dom.hold s == true))
+
 unfold type costs (e:C.setup) (dom:domain e) = state e dom -> N.action -> Tot real
 unfold type turns (e:C.setup) (dom:domain e) (go:CW.drive e) (cost:costs e dom) =
   z:state e dom -> a:N.action{CW.enabled e (F.control e z) a} ->
-  Tot (d:D.dist (Origin.branch e){G.coupled e go z a (cost z a) d})
+  Tot (d:D.dist (Origin.branch e){G.coupled e go z a (cost z a) d /\ held e dom go z a})
 
 let quiet (e:C.setup) (dom:domain e) (z:state e dom) (a:N.action{not (CW.enabled e (F.control e z) a)}) :
   Tot (u:state e dom{u == F.quiet e z a}) =
   Atlas.KeySchedule.ActiveAppWriterAgreement.administrative e z a;
-  let u = F.quiet e z a in dom.round (fst (fst z)) a; let _ = dom.accepts (fst (fst z)) a (fst (fst u)) in u
+  let u = F.quiet e z a in dom.round (fst (fst z)) a; dom.hold_quiet z a; let _ = dom.accepts (fst (fst z)) a (fst (fst u)) in u
 
 let turn (e:C.setup) (dom:domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:costs e dom) (run:turns e dom go cost)
   (z:state e dom) (a:N.action) : D.dist (branch e dom) =

@@ -65,7 +65,7 @@ let domain (e:C.setup) (ok:T.state Ep.local -> prop)
   (start:(unit -> Lemma (ok (fst (fst (O.initial e))))))
   (round:(st:T.state Ep.local{ok st} -> a:N.action -> Lemma (D.supported (T.step e.limits e.kernel st a) ok)))
   (transfer:(x:T.state Ep.local{ok x} -> y:T.state Ep.local{matches x y} -> Lemma (ok y))) :
-  v:B.domain e{v.ok == ok} =
+  v:B.domain e{v.ok == ok /\ (forall s. v.B.hold s)} =
   let accept (st:T.state Ep.local{ok st}) (a:N.action) (y:T.state Ep.local) :
     b:bool{(b ==> ok y) /\ b == any (fun x -> matches x y) (T.step e.limits e.kernel st a)} =
     let d = T.step e.limits e.kernel st a in let p x = matches x y in
@@ -80,4 +80,6 @@ let domain (e:C.setup) (ok:T.state Ep.local -> prop)
       let _ = R.all x.world.next (fun id -> same (x.world.at id) (x.world.at id)) in () in
     FStar.Classical.forall_intro refl; included matches d;
     D.supported_mono d (fun y -> any (fun x -> matches x y) d) (fun y -> accept st a y) in
-  {B.ok=ok;start=start;accepts=accept;round=supported}
+  {B.ok=ok;start=start;accepts=accept;round=supported;
+   hold=(fun _ -> true);hold_start=(fun () -> ());hold_quiet=(fun _ _ -> ());
+   tag=(fun _ _ -> false);tag_step=(fun _ _ _ _ -> ())}
