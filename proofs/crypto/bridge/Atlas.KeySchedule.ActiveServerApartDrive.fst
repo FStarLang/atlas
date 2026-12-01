@@ -35,6 +35,23 @@ let quiet_silent (#n #cap:nat) (q:N.quantum E.local N.Server n cap)
   : Lemma (requires AS.quiet q.milestones) (ensures forall v. not (Cut.emits v q.milestones)) =
   introduce forall v. not (Cut.emits v q.milestones) with AS.quiet_emits v q.milestones
 
+// The same fact from an installed source whose configuration the cell carries.
+let sourced (v:N.kernel CS.connection_state) (inv:Guard.domain E.local)
+  (k:N.kernel E.local{Guard.implements inv k E.project (Src.contract v)})
+  (ep:E.local{inv N.Server ep /\ AS.apart ep.E.conn})
+  (src:Auth.source{Src.installed v src /\ (E.project ep).cs_model.model_config == src.cfg})
+  (h:N.rng_history) (input:B.bytes) (cap work:nat)
+  : Lemma (D.supported (k.drive N.Server ep h input cap work) (fun q -> inv N.Server q.local' /\ result q)) =
+  Guard.at inv E.project (Src.contract v) k N.Server ep h input cap work;
+  let each (q:N.quantum E.local N.Server (B.length input) cap) :
+    Lemma (inv N.Server q.local' /\ Src.contract v N.Server (E.project ep) h input cap work (P.quantum E.project q) ==>
+      inv N.Server q.local' /\ result q) =
+    if Src.contract v N.Server (E.project ep) h input cap work (P.quantum E.project q) then one src ep q in
+  FStar.Classical.forall_intro each;
+  D.supported_mono (k.drive N.Server ep h input cap work)
+    (fun q -> inv N.Server q.local' /\ Src.contract v N.Server (E.project ep) h input cap work (P.quantum E.project q))
+    (fun q -> inv N.Server q.local' /\ result q)
+
 let drive (v:N.kernel CS.connection_state{Src.initializes v}) (inv:Guard.domain E.local)
   (k:N.kernel E.local{P.setup E.project k v /\ Guard.implements inv k E.project (Src.contract v)})
   (st:T.state E.local{T.invariant k st /\ P.steps (Src.contract v) (P.trace E.project st.past)})
@@ -42,17 +59,7 @@ let drive (v:N.kernel CS.connection_state{Src.initializes v}) (inv:Guard.domain 
     AS.apart c.local.E.conn})
   (h:N.rng_history) (input:B.bytes) (cap work:nat)
   : Lemma (D.supported (k.drive N.Server c.local h input cap work) (fun q -> inv N.Server q.local' /\ result q)) =
-  let ep = c.local in
   Src.live_source_from_steps E.project v k st i c;
   eliminate exists (src:Auth.source). Src.installed v src /\ c.intended == Some src.cred.verification_point /\
-    (E.project ep).cs_model.model_config == src.cfg
-  with (
-    Guard.at inv E.project (Src.contract v) k N.Server ep h input cap work;
-    let each (q:N.quantum E.local N.Server (B.length input) cap) :
-      Lemma (inv N.Server q.local' /\ Src.contract v N.Server (E.project ep) h input cap work (P.quantum E.project q) ==>
-        inv N.Server q.local' /\ result q) =
-      if Src.contract v N.Server (E.project ep) h input cap work (P.quantum E.project q) then one src ep q in
-    FStar.Classical.forall_intro each;
-    D.supported_mono (k.drive N.Server ep h input cap work)
-      (fun q -> inv N.Server q.local' /\ Src.contract v N.Server (E.project ep) h input cap work (P.quantum E.project q))
-      (fun q -> inv N.Server q.local' /\ result q))
+    (E.project c.local).cs_model.model_config == src.cfg
+  with sourced v inv k c.local src h input cap work
