@@ -137,6 +137,10 @@ let assumptions (q:parameters) (blank:E.local) (b:N.limits) (k:N.kernel E.local)
 let budget (limit:nat) (cut:Cut.boundary E.local) =
   match cut with | Cut.Done st -> Peer.checked st | Cut.Pending st _ r -> Peer.checked st /\ L.length st.past+1+r == limit
 
+private let shorter (u st:T.state E.local) (fuel limit:nat) :
+  Lemma (requires L.length u.past == 1+L.length st.past /\ L.length st.past+fuel == limit /\ fuel > 0)
+    (ensures L.length u.past+(fuel-1) == limit) = ()
+
 let rec cuts (b:N.limits) (k:N.kernel E.local{Domain.admissible k})
   (a:N.strategy) (skip fuel limit:nat) (st:T.state E.local{Domain.ready k st /\ L.length st.past+fuel == limit}) :
   Lemma (D.supported (Cut.before b k a skip fuel st) (budget limit)) (decreases fuel) =
@@ -149,7 +153,7 @@ let rec cuts (b:N.limits) (k:N.kernel E.local{Domain.admissible k})
         let longer (u:T.state E.local) = L.length u.past == 1+L.length st.past in
         D.supported_conj d (Domain.ready k) longer;
         let sub (u:T.state E.local) : Lemma (Domain.ready k u /\ longer u ==> D.supported (next u) ok) =
-          if Domain.ready k u /\ longer u then cuts b k a (skip-1) r limit u in
+          if Domain.ready k u /\ longer u then (shorter u st fuel limit; cuts b k a (skip-1) r limit u) in
         FStar.Classical.forall_intro sub; D.supported_mono d (fun u -> Domain.ready k u /\ longer u) (fun u -> D.supported (next u) ok);
         D.supported_bind d next ok in
     Cut.stopped_round b k a skip fuel st; FStar.Classical.forall_intro one;

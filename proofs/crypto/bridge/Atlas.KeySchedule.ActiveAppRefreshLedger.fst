@@ -155,6 +155,7 @@ let drawn (f:X.functions) (db:DB.state) (build:Flight.builder) (ready room:bool)
     assert (Ex.written f (Flight.exponent m) db == Atlas.KeySchedule.ActiveExponentPrefix.advance f db (Some (Flight.exponent m)))
       by (FStar.Tactics.trefl ())
 
+#push-options "--z3rlimit 40"
 private let leaf (b:N.limits) (k:N.kernel Ep.local) (id offered cap:nat)
   (st:T.state Ep.local{cap <= st.world.output_left}) (c:Pair.cell st id) (src:Auth.source) (ticks:pos)
   (ep:Mixed.endpoint src ticks{ep == c.local /\ not (TLS13.Impl.Server.Driver.BufferedHandshake.uses_hybrid_flight ep.conn)})
@@ -192,6 +193,7 @@ private let leaf (b:N.limits) (k:N.kernel Ep.local) (id offered cap:nat)
     assert (receipt == Flight.native src ticks ep av cap v);
     assert (receipt.reply == N.Output q.emitted q.outcome);
     match receipt.issued with | None | Some _ -> ())
+#pop-options
 
 let coupling (l:D.dist (T.state Ep.local)) (r:D.dist J.end_of_turn) (ok:sample -> prop) (price probe:real) =
   exists (law:D.dist sample). D.map native law == l /\ D.equivalent #J.end_of_turn (D.map core law) r /\
