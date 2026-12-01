@@ -4,6 +4,8 @@ module Atlas.KeySchedule.ActiveAppExplicitSecrecy
 // secrecy charge replaced by explicit terms: the DR/RH/ER reduction cost,
 // the walk's share-collision term, the authentication bound of the same
 // configuration, and the share-origin ceiling of `ActiveAppShareCount`.
+// The walk's coverage premise is discharged; the sampled configuration
+// need only satisfy the curve guard and the client P-256 PKI premises.
 
 open FStar.Real
 module S = Atlas.KeySchedule.ActiveClassicalSampled
@@ -22,6 +24,10 @@ module Top = Atlas.KeySchedule.ActiveAppTopSecrecy
 module BS = Atlas.KeySchedule.ActiveAppBoundedSecrecy
 module SC = Atlas.KeySchedule.ActiveAppShareCount
 module ID = FStar.IndefiniteDescription
+module Cov = Atlas.KeySchedule.ActiveAppServerCovered
+module CC = Atlas.KeySchedule.ActiveAppClientCoverage
+module End = Atlas.KeySchedule.ActiveClassicalEndpoints
+module B = TLS13.Bytes
 
 // The explicit per-(configuration, adversary, index) secrecy bound.
 let local_bound (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid})
@@ -67,13 +73,24 @@ let explicit_charge (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fu
   (q:Sec.parameters) (b:N.limits) (#t:Type0) (coins:N.law t) (f:N.public_setup -> t -> N.adversary) (j:nat) : GTot real =
   G.expect d (fun x -> G.expect coins (fun rho -> bound_at () cfg sec q b f x rho j))
 
+// The coverage premise of the walk is discharged (`ActiveAppServerCovered`):
+// only the curve guard and the client P-256 PKI premises remain.
+let covered (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t{SZ.v fuel > 0}) (_:unit{not TLS13.KEX.client_offers_hybrid})
+  (x:S.checked p time fuel TB.limit ()) (s:HB.settings{Top.ready () x s}) (sec:Top.secrecy) (b:N.limits) (a:N.adversary) (j:nat) :
+  Lemma (requires Atlas.KeySchedule.X25519CurveGuard.scalar_blind /\
+      (forall (name:B.bytes). CC.premises (x.S.tools.End.profiles name)))
+    (ensures BS.local_premises () x s sec b a j) =
+  Top.profiled () x s;
+  Cov.premises x.S.keys x.S.aliases x.S.tools fuel x.S.tail (Top.shape s) () sec.Top.rt x.S.spec (Top.apart_setup () x sec b a j)
+
 // Everything the explicit theorem asks of a sampled configuration.
 let premises (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t) (_:unit{not TLS13.KEX.client_offers_hybrid})
   (cfg:S.checked p time fuel TB.limit () -> HB.settings) (sec:Top.secrecy) (q:Sec.parameters) (b:N.limits) (#t:Type0)
   (f:N.public_setup -> t -> N.adversary) (x:S.checked p time fuel TB.limit ()) : prop =
   HB.configured x (cfg x) q /\ (forall rho. HB.reductions x () (cfg x) q b (f x.S.pub rho).N.act) /\
   Top.primitive () cfg sec b f x /\
-  (forall rho j. j < b.N.actions ==> BS.local_premises () x (cfg x) sec b (f x.S.pub rho) j)
+  Atlas.KeySchedule.X25519CurveGuard.scalar_blind /\
+  (forall (name:B.bytes). CC.premises (x.S.tools.End.profiles name))
 
 private let rec sum_mono (f g:nat -> GTot real) (n:nat) :
   Lemma (requires forall j. j < n ==> f j <=. g j) (ensures Top.sum f n <=. Top.sum g n) (decreases n) =
@@ -88,8 +105,9 @@ let per_index (#c:pos) (#p:Pub.implementation E.local c{p.project == E.project})
   [@@FStar.Attributes.inline_let_vc] let before (x:S.checked p time fuel TB.limit ()) (rho:t) = Top.charge () cfg sec b f x rho j in
   [@@FStar.Attributes.inline_let_vc] let after (x:S.checked p time fuel TB.limit ()) (rho:t) = bound_at () cfg sec q b f x rho j in
   let point (x:S.checked p time fuel TB.limit ()) (rho:t) : Lemma (premises () cfg sec q b f x ==> before x rho <=. after x rho +. 0.0R) =
-    if ID.strong_excluded_middle (premises () cfg sec q b f x) then
-      local () x q (cfg x) sec b (f x.S.pub rho) j in
+    if ID.strong_excluded_middle (premises () cfg sec q b f x) then (
+      covered () x (cfg x) sec b (f x.S.pub rho) j;
+      local () x q (cfg x) sec b (f x.S.pub rho) j) in
   let outer (x:S.checked p time fuel TB.limit ()) : Lemma (premises () cfg sec q b f x ==>
       G.expect coins (fun rho -> before x rho) <=. G.expect coins (fun rho -> after x rho) +. 0.0R) =
     if ID.strong_excluded_middle (premises () cfg sec q b f x) then (
