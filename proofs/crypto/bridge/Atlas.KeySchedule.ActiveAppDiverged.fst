@@ -106,28 +106,28 @@ let marginals (#s:Type0) (a:N.adversary) (step:E.handler Core.request Core.respo
 let resume (#s:Type0) (a:N.adversary) (j:nat) (marked:bool) (z:J.boundary s) =
   if marked then separate a z else J.online_extend a j z
 
-let bad (#s:Type0) (track:J.tracking s) (j:nat) (marked:bool) (out:J.joint s) =
-  marked || J.exception_at track j out
+let bad (#s:Type0) (track:J.tracking s) (cap:nat) (j:nat) (marked:bool) (out:J.joint s) =
+  marked || J.exception_at track cap j out
 
-let cost (#s:Type0) (track:J.tracking s) (a:N.adversary) (j:nat) (marked:bool) (z:J.boundary s) =
-  if marked then 1.0R else D.indicator (J.excluded track j) (fst z) +. J.residual track a j z
+let cost (#s:Type0) (track:J.tracking s) (cap:nat) (a:N.adversary) (j:nat) (marked:bool) (z:J.boundary s) =
+  if marked then 1.0R else D.indicator (J.excluded track cap j) (fst z) +. J.residual track cap a j z
 
-let safe (#s:Type0) (track:J.tracking s) (j:nat) (marked:bool) (o:J.joint s) =
-  not (bad track j marked o) ==> Test.corresponds j (fst o) (snd o)
-let indicator (#s:Type0) (track:J.tracking s) (j:nat) (marked:bool) (o:J.joint s) =
-  D.indicator (bad track j marked) o
+let safe (#s:Type0) (track:J.tracking s) (cap:nat) (j:nat) (marked:bool) (o:J.joint s) =
+  not (bad track cap j marked o) ==> Test.corresponds cap j (fst o) (snd o)
+let indicator (#s:Type0) (track:J.tracking s) (cap:nat) (j:nat) (marked:bool) (o:J.joint s) =
+  D.indicator (bad track cap j marked) o
 
-let terminal (#s:Type0) (track:J.tracking s) (a:N.adversary) (j:nat) (marked:bool)
+let terminal (#s:Type0) (track:J.tracking s) (cap:nat) (a:N.adversary) (j:nat) (marked:bool)
   (z:J.boundary s{not marked ==> J.monitored track j z}) (step:E.handler Core.request Core.response DB.state)
   (f:Store.terminal s -> Tot real) (g:Test.real_end -> Tot real) :
   Lemma (let law = resume a j marked z in
     D.expect (J.left_law law) f == D.expect (Store.named a (fst z)) f /\
     D.expect (J.right_law law) g == Bind.scored (J.finish a) step g (snd z) /\
-    D.supported law (safe track j marked) /\
-    D.expect law (indicator track j marked) == cost track a j marked z) =
+    D.supported law (safe track cap j marked) /\
+    D.expect law (indicator track cap j marked) == cost track cap a j marked z) =
   [@@FStar.Attributes.inline_let_vc] let law = resume a j marked z in
-  [@@FStar.Attributes.inline_let_vc] let ok = safe track j marked in
-  [@@FStar.Attributes.inline_let_vc] let obs = indicator track j marked in
+  [@@FStar.Attributes.inline_let_vc] let ok = safe track cap j marked in
+  [@@FStar.Attributes.inline_let_vc] let obs = indicator track cap j marked in
   if marked then (
     assert (law == separate a z);
     marginals a step z f g;
@@ -145,10 +145,10 @@ let terminal (#s:Type0) (track:J.tracking s) (a:N.adversary) (j:nat) (marked:boo
       == { terminal_mass a (fst z) } 1.0R;
     })
   else (
-    J.online_laws track a j z step g; J.leaf_cost track a j z;
+    J.online_laws track cap a j z step g; J.leaf_cost track cap a j z;
     assert (law == J.online_extend a j z);
-    D.expect_ext law obs (D.indicator (J.exception_at track j));
-    D.supported_mono (J.online_extend a j z) (fun (o:J.joint s) -> not (J.exception_at track j o) ==> Test.corresponds j (Test.native_end o) (Test.core_end o))
+    D.expect_ext law obs (D.indicator (J.exception_at track cap j));
+    D.supported_mono (J.online_extend a j z) (fun (o:J.joint s) -> not (J.exception_at track cap j o) ==> Test.corresponds cap j (Test.native_end o) (Test.core_end o))
       ok)
 
 // Once divergence has occurred the two strategies can stop at different

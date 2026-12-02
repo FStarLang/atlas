@@ -23,7 +23,7 @@ module FlightPlan = Atlas.KeySchedule.ActiveAppFlightPlan
 
 type control = {log:N.history; rng:N.rng_history; monitor:J.monitor; offers:Start.offers; arrivals:FlightPlan.journal}
 let start : control = {log=[];rng=[];monitor=J.empty;offers=[];arrivals=[]}
-let view (pc:control) : J.view = pc.log,pc.monitor.ticket_at
+let view (pc:control) : J.view = pc.log,pc.monitor
 let observed (j:nat) (st:T.state Ep.local) : control =
   {log=st.world.public_log;rng=st.world.rng;monitor=J.monitor_at j st.past;offers=Start.offers_at st.past;
    arrivals=FlightPlan.journal_at st.past}
@@ -195,7 +195,7 @@ let application (#t:Type0) (e:setup) (go:drive e) (draw:enabled_joint e)
   Lemma (let play = T.experiment e.limits e.kernel e.strategy in let track = Origin.policy Ep.project in
     SSProve.Game.gap_le (Index.part play r.adversary false e.index) (Index.part play r.adversary true e.index)
       (CoreTest.cost r +. 2.0R *. D.expect (Walk.walk (model e go draw normal) e.limits.actions (origin e))
-        (Test.charge track r.adversary e.index view))) =
+        (Test.charge track r.reveals r.adversary e.index view))) =
   Test.application (model e go draw normal) r (Origin.policy Ep.project) e.index view e.limits.actions (origin e)
     (local e go draw normal active) (clean e go draw normal)
 
@@ -218,7 +218,7 @@ let application_budget (#t:Type0) (e:setup) (go:drive e) (draw:enabled_joint e)
     let play = T.experiment e.limits e.kernel e.strategy in
     SSProve.Game.gap_le (Index.part play r.adversary false e.index) (Index.part play r.adversary true e.index)
       (CoreTest.cost r +. 2.0R *. (Walk.budget m (turn_risk e risk) fuel u +.
-        D.expect (Walk.walk m fuel u) (Test.remainder (Origin.policy Ep.project) r.adversary e.index view)))) =
+        D.expect (Walk.walk m fuel u) (Test.remainder (Origin.policy Ep.project) r.reveals r.adversary e.index view)))) =
   [@@FStar.Attributes.inline_let_vc] let m = model e go draw normal in
   let each (z:joint e) (a:N.action) : Lemma (D.probability (m.turn z a) Inr? <=. turn_risk e risk z a) =
     assert (m.turn z a == turn e draw z a) by (FStar.Tactics.trefl ());
@@ -238,11 +238,11 @@ let application_budget (#t:Type0) (e:setup) (go:drive e) (draw:enabled_joint e)
         FStar.Tactics.grewrite (quote (m.turn z a)) (quote (turn e draw z a)); FStar.Tactics.assumption ())) in
   application e go draw normal active r;
   let track = Origin.policy Ep.project in let fuel = e.limits.actions in let u = origin e in
-  Test.charge_bound m track r.adversary e.index view (turn_risk e risk) each fuel u;
+  Test.charge_bound m track r.reveals r.adversary e.index view (turn_risk e risk) each fuel u;
   let play = T.experiment e.limits e.kernel e.strategy in let d = Walk.walk m fuel u in
   enlarge (Index.part play r.adversary false e.index) (Index.part play r.adversary true e.index) (CoreTest.cost r)
-    (D.expect d (Test.charge track r.adversary e.index view))
-    (Walk.budget m (turn_risk e risk) fuel u +. D.expect d (Test.remainder track r.adversary e.index view))
+    (D.expect d (Test.charge track r.reveals r.adversary e.index view))
+    (Walk.budget m (turn_risk e risk) fuel u +. D.expect d (Test.remainder track r.reveals r.adversary e.index view))
 
 module Game = Atlas.KeySchedule.ActivePairStartupGame
 module EH = Atlas.KeySchedule.ActiveSharedStartup
