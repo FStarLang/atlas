@@ -1,8 +1,34 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `9cc02cba` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` | full `verify-classical` green (native BDEFKK reveals closed).**
 
 Current status, newest first:
+- **Native BDEFKK key-reveal parity is end to end (658ff311..43fb4856).**
+  The native App0 distinguisher is now
+  `N.tester = history -> sid -> reveals -> option app_keys -> law bool`:
+  besides the nominee's pair it receives `N.revealed w i`, the application
+  secrets of every other fresh in-profile client session that is not the
+  nominee's own session (`same_session`: same transcript and shares up to
+  swap). `ActiveAppNominationJoint` records a reveal ticket (address pair)
+  for each such first acceptance, at most `cap = actions`;
+  `ActiveAppPrefixTest`, `ShareOrigin` and `ShareRounds.guarded` carry the
+  cap (every capture is tracked under the action bound, so the excluded
+  event is still exactly the share alarm), and `ActiveAppCoreTest` GETs the
+  ticketed handles after the nominee's pair (`SealedReveal.secrecy` on the
+  ideal side). `ClassicalSecurity.explicit_secrecy` is unchanged in shape;
+  the reduction's query limit grows from `2*(actions*calls)` to
+  `2*(actions*calls + 2 + 2*actions)` for the reveal GETs. The record
+  observers (`ActiveRecordNomination.test`,
+  `ActiveRecordNominatedChannel.strategy.records/missing`) also receive the
+  reveals, so `explicit_nominated_records` holds against a record adversary
+  that knows every other fresh session's application secrets.
+  Build note: the change to `ActiveHandshake` re-checks the whole
+  ActivePair/ActiveOffer chain; proof-heavy modules that time out under load
+  are on the pruning list and in `SLOW_MODULES` (`--z3rlimit_factor 4`) in
+  the Makefile. `IdealInstall`/`PeerIdeal` (superseded pre-reveal route) are
+  filtered out of `SOURCES`.
+  Remaining differences from BDEFKK reveals: server-only keys (a server
+  session whose client partner never accepted) are not revealed.
 - **BDEFKK key-reveal parity, Core side (3700d9d3, 9cc02cba).**
   `ClassicalSecurity.key_schedule_security` exports `TLS.Security.bound`:
   the BDEFKK key-schedule theorem in which the distinguisher may GET every
@@ -13,9 +39,7 @@ Current status, newest first:
   random tests stay within the same ideal cost (tail GETs are db reads, so
   `middle n` is unchanged). An absent revealed handle yields the zero test,
   so aborting GETs and `None` reads score identically.
-  Still open for native parity: the native App0 distinguisher
-  (`N.adversary.distinguish`) does not yet receive the other sessions'
-  keys. Design (decided, not yet implemented):
+  Native parity (implemented; see the entry above). Design:
   `distinguish : history -> sid -> reveals -> option app_keys -> law bool`
   with `reveals = FE.restricted_t sid (fun _ -> option app_keys)`;
   `N.revealed w i j` is `nominated_keys w j` unless `j = i` or
@@ -70,16 +94,8 @@ Current status, newest first:
   Remaining end-to-end obligations: (a) installed duplex records in the
   native experiment (step 3 below; the record script still starts after
   nomination), (b) inhabitation of `S.checked` by the buffered Pulse driver
-  (`ActiveClassicalSampled` constructor premises), (c) **BDEFKK parity on
-  key independence**: the App0 distinguisher gets only the nominee's pair;
-  BDEFKK's adversary also GETs every other honest key. A finite bound no
-  longer needs GET-all (record turns are outside the App0 experiment), but
-  parity does. Route: give `N.answer` the other eligible sessions'
-  `first_keys`; in the Core program GET them at the terminal (relax
-  `CoreTest.unread` to "the nominee's handles unread"); generalize
-  `SealedSecrecy.ideal_secrecy` using `Cp.lonely` for the nominee; and union
-  the per-session `Test.remainder` coupling events (already summed over
-  indices). The same GET-all controller is the route to step 3.
+  (`ActiveClassicalSampled` constructor premises), (c) BDEFKK parity on
+  key independence is done (native reveals, entry at the top).
 - **Sampled App0 secrecy is end to end (fb4e5929).**
   `ClassicalSecurity.sampled_secrecy` (= `ActiveAppTopSecrecy.application`)
   instantiates `ServerTailDispatch.tailored` for every checked configuration,
