@@ -64,7 +64,7 @@ let rec exact (#s:Type0) (i j:nat) (ts:list (C.tick s)) :
 
 let score (#s:Type0) (a:N.adversary) (ideal:bool) (v:option candidate) (st:T.state s) (i:N.sid) =
   if st.world.bad then 0.0R else match nominated i v with
-  | None -> 0.0R | Some obs -> let f = A.observe a st.world.public_log i in
+  | None -> 0.0R | Some obs -> let f = A.observe a st.world.public_log i (N.revealed st.world i) in
     if ideal then A.uniform f else f obs.app
 
 let leaf (#s:Type0) (a:N.adversary) (ideal:bool) (j:nat) (st:T.state s) (i:N.sid) :

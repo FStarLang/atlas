@@ -21,7 +21,7 @@ let candidate (#s:Type0) (p:Tick.pair) (j:nat) (v:terminal s) =
     if Idx.index st id = Some j && Pick.addresses w = p then Some w.app else None
 
 let test (#s:Type0) (a:N.adversary) (p:Tick.pair) (j:nat) (v:terminal s) : A.test =
-  let st,id = v in if Some? (candidate p j v) then A.observe a st.world.public_log id else fun _ -> 0.0R
+  let st,id = v in if Some? (candidate p j v) then A.observe a st.world.public_log id (N.revealed st.world id) else fun _ -> 0.0R
 
 // Nothing is demanded of the store for a different nominee, an ineligible
 // acceptance, or an off-index world; matching nominations need both honest rows.
@@ -53,7 +53,7 @@ let exact (#s:Type0) (a:N.adversary) (p:Tick.pair) (j:nat) (ideal:bool)
     assert (N.nominated_keys st.world id == Some ks);
     if ideal then (
       A.random_answer a st.world id;
-      assert (f == A.observe a st.world.public_log id))
+      assert (f == A.observe a st.world.public_log id (N.revealed st.world id)))
 
 module P = Atlas.KeySchedule.ActivePairCut
 let named (#s:Type0) (a:N.adversary) (st:T.state s) =

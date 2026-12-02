@@ -66,13 +66,13 @@ let lookup (#s:Type0) (st:T.state s) (i:N.sid) :
 
 let reveal (#s:Type0) (a:N.adversary) (st:T.state s) =
   D.bind (a.nominate st.world.public_log) (fun i -> match from_producer st i with
-    | Some ks -> a.distinguish st.world.public_log i (Some ks)
+    | Some ks -> a.distinguish st.world.public_log i (N.revealed st.world i) (Some ks)
     | None -> D.Return false)
 
 private let at_world (#s:Type0) (a:N.adversary) (st:T.state s) :
   Lemma (D.probability (Nom.terminal a false st.world) NomBool.yes == D.probability (reveal a st) NomBool.yes) =
   let choices = a.nominate st.world.public_log in
-  let test i = match from_producer st i with | Some ks -> a.distinguish st.world.public_log i (Some ks) | None -> D.Return false in
+  let test i = match from_producer st i with | Some ks -> a.distinguish st.world.public_log i (N.revealed st.world i) (Some ks) | None -> D.Return false in
   if st.world.bad then (
     D.expect_bind choices test (D.indicator NomBool.yes);
     D.expect_ext choices (fun i -> D.probability (test i) NomBool.yes) (fun _ -> 0.0R);

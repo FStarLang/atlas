@@ -57,7 +57,7 @@ let fresh (v:N.agreement) (db:F.state) =
 
 let trial (#s:Type0) (a:N.adversary) (db:stores s) (st:T.state s) (i:N.sid) = match nominated st i with
   | None -> 0.0R
-  | Some v -> let c,s = addresses v in let f = Out.observe a st.world.public_log i in
+  | Some v -> let c,s = addresses v in let f = Out.observe a st.world.public_log i (N.revealed st.world i) in
     if fresh v (db st) then Loss.real_install c (Loss.real_install s (Out.observation c s f)) (db st) else 0.0R
 
 let charge (#s:Type0) (db:stores s) (st:T.state s) (i:N.sid) = match nominated st i with
@@ -70,7 +70,7 @@ private let leaf (#s:Type0) (a:N.adversary) (db:stores s) (st:T.state s{not st.w
   eligible st i;
   match nominated st i with | None -> () | Some v ->
     if fresh v (db st) then (
-      let c,s = addresses v in Out.fresh c s (db st) (Out.observe a st.world.public_log i);
+      let c,s = addresses v in Out.fresh c s (db st) (Out.observe a st.world.public_log i (N.revealed st.world i));
       Out.random_answer a st.world i)
     else D.probability_bounds (Nom.selected a true st.world i) Filter.accepts
 

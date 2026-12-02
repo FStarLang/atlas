@@ -21,7 +21,7 @@ let matches (#t:Type0) (c:A.client) (s:A.server) (x:choice t) =
   let st,i = x in match Pick.nominated st i with | None -> false | Some v -> Pick.addresses v = (c,s)
 
 let test (#t:Type0) (a:N.adversary) (c:A.client) (s:A.server) (x:choice t) : A.test =
-  let st,i = x in if matches c s x then A.observe a st.world.public_log i else fun _ -> 0.0R
+  let st,i = x in if matches c s x then A.observe a st.world.public_log i (N.revealed st.world i) else fun _ -> 0.0R
 
 let selected (#t:Type0) (a:N.adversary) (c:A.client) (s:A.server) (out:E.result (choice t & S.slots)) =
   match out with | E.Win -> 0.0R | E.Normal (x,_) ->

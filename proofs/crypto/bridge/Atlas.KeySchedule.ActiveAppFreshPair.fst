@@ -72,9 +72,9 @@ let fresh (c:client) (s:server) (db:F.state) (f:test) :
 module Filter = Atlas.KeySchedule.TerminalFilter
 module Nom = Atlas.KeySchedule.ActiveAppNomination
 
-let observe (a:N.adversary) (history:N.history) (i:N.sid) (ks:N.app_keys) :
+let observe (a:N.adversary) (history:N.history) (i:N.sid) (rv:N.reveals) (ks:N.app_keys) :
   r:real{0.0R <=. r /\ r <=. 1.0R} =
-  let d = a.distinguish history i (Some ks) in
+  let d = a.distinguish history i rv (Some ks) in
   D.probability_bounds d Filter.accepts; Filter.win d
 
 private let wins (#t:Type0) (d:D.dist t) (k:t -> D.dist bool) (score:t -> Tot real)
@@ -84,18 +84,20 @@ private let wins (#t:Type0) (d:D.dist t) (k:t -> D.dist bool) (score:t -> Tot re
   D.expect_bind d k (D.indicator Filter.accepts);
   D.expect_ext d (fun x -> D.expect (k x) (D.indicator Filter.accepts)) score
 
-private let inner (a:N.adversary) (h:N.history) (i:N.sid) (ck:C.secret) :
-  Lemma (Filter.win (N.random_server a.distinguish h i ck) == outer (observe a h i) ck) =
-  wins (U.sample 32) (N.supplied_pair a.distinguish h i ck) (right (observe a h i) ck) (N.random_server a.distinguish h i ck)
+private let inner (a:N.adversary) (h:N.history) (i:N.sid) (rv:N.reveals) (ck:C.secret) :
+  Lemma (Filter.win (N.random_server a.distinguish h i rv ck) == outer (observe a h i rv) ck) =
+  wins (U.sample 32) (N.supplied_pair a.distinguish h i rv ck) (right (observe a h i rv) ck) (N.random_server a.distinguish h i rv ck)
 
-let random_test (a:N.adversary) (h:N.history) (i:N.sid) :
-  Lemma (Filter.win (N.random_pair a.distinguish h i) == uniform (observe a h i)) =
-  FStar.Classical.forall_intro (inner a h i);
-  wins (U.sample 32) (N.random_server a.distinguish h i) (outer (observe a h i)) (N.random_pair a.distinguish h i)
+let random_test (a:N.adversary) (h:N.history) (i:N.sid) (rv:N.reveals) :
+  Lemma (Filter.win (N.random_pair a.distinguish h i rv) == uniform (observe a h i rv)) =
+  FStar.Classical.forall_intro (inner a h i rv);
+  wins (U.sample 32) (N.random_server a.distinguish h i rv) (outer (observe a h i rv)) (N.random_pair a.distinguish h i rv)
 
 let random_answer (#t:Type0) (a:N.adversary) (w:N.world t) (i:N.sid{Some? (N.nominated_keys w i)}) :
-  Lemma (Filter.win (Nom.selected a true w i) == uniform (observe a w.public_log i)) =
-  random_test a w.public_log i
+  Lemma (Filter.win (Nom.selected a true w i) == uniform (observe a w.public_log i (N.revealed w i))) =
+  N.answer_ideal a.distinguish w i;
+  assert (Nom.selected a true w i == N.answer a.distinguish true w i);
+  random_test a w.public_log i (N.revealed w i)
 
 // Reissuing an existing address is not a new draw, even if a different
 // session is the one that nominates it.

@@ -55,11 +55,14 @@ let part (#s:Type0) (d:D.dist (T.state s)) (a:N.adversary) (ideal:bool) (j:nat) 
 let rec sum (f:nat -> Tot real) (n:nat) : Tot real (decreases n) =
   if n = 0 then 0.0R else f (n-1) +. sum f (n-1)
 
+private let split_real (j:nat) (n:pos) (x:real) :
+  Lemma ((if j < n then x else 0.0R) == (if j = n-1 then x else 0.0R) +. (if j < n-1 then x else 0.0R)) = ()
+
 private let split (#s:Type0) (a:N.adversary) (ideal:bool) (n:pos) (st:T.state s) (i:N.sid) :
   Lemma (below a ideal n st i == at a ideal (n-1) st i +. below a ideal (n-1) st i) =
-  match index st i with | None -> () | Some j ->
-    if j = n-1 then () else if j < n-1 then () else ()
+  match index st i with | None -> () | Some j -> split_real j n (score a ideal st i)
 
+#push-options "--z3rlimit 40"
 private let rec partition (#s:Type0) (d:D.dist (T.state s)) (a:N.adversary) (ideal:bool) (n:nat) :
   Lemma (D.expect d (choose a (below a ideal n)) == sum (part d a ideal) n) (decreases n) =
   if n = 0 then (
@@ -81,6 +84,7 @@ private let rec partition (#s:Type0) (d:D.dist (T.state s)) (a:N.adversary) (ide
     D.expect_ext d (choose a (below a ideal n)) (fun st -> choose a left st +. choose a right st);
     D.expect_add d (choose a left) (choose a right))
 
+#pop-options
 let exact (#s:Type0) (b:N.limits) (k:N.kernel s) (a:N.adversary) (ideal:bool) :
   Lemma (F.win (Nom.run b k a ideal) == sum (part (T.experiment b k a.act) a ideal) b.actions) =
   let d = T.experiment b k a.act in let n = b.actions in

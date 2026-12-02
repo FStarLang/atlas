@@ -12,7 +12,8 @@ module G = SSProve.Game
 module On = Atlas.KeySchedule.ActiveFinishedOnline
 
 type test (a:C.aead_alg) = N.history -> N.sid -> option (K.material a & K.material a) -> N.law bool
-let lift (#a:C.aead_alg) (x:T.expand a) (e:test a) (log:N.history) (i:N.sid) (ks:option N.app_keys) =
+// Record-level observers ignore the BDEFKK reveals of other sessions' keys.
+let lift (#a:C.aead_alg) (x:T.expand a) (e:test a) (log:N.history) (i:N.sid) (_:N.reveals) (ks:option N.app_keys) =
   match ks with | None -> e log i None | Some k ->
     e log i (Some (K.derived x k.client_app,K.derived x k.server_app))
 
@@ -24,20 +25,20 @@ private let bind_bit (#s:Type0) (d:D.dist s) (f:s -> D.dist bool) (out:D.dist bo
   D.expect_bind d f (D.indicator (fun (b:bool) -> b));
   D.expect_ext d (fun v -> D.expect (f v) (D.indicator (fun (b:bool) -> b))) (fun v -> On.bit (f v))
 
-private let random (#a:C.aead_alg) (x:T.expand a) (e:test a) (log:N.history) (i:N.sid) :
-  Lemma (On.bit (N.random_pair (lift x e) log i) == K.joint (K.real_keys x) (K.real_keys x) (trial e log i)) =
+private let random (#a:C.aead_alg) (x:T.expand a) (e:test a) (log:N.history) (i:N.sid) (rv:N.reveals) :
+  Lemma (On.bit (N.random_pair (lift x e) log i rv) == K.joint (K.real_keys x) (K.real_keys x) (trial e log i)) =
   let f = trial e log i in let r = K.real_keys x in let t = lift x e in
-  let inner (c:C.secret) : Lemma (On.bit (N.random_server t log i c) ==
+  let inner (c:C.secret) : Lemma (On.bit (N.random_server t log i rv c) ==
     K.score (K.after_server r f) (K.derived x c)) =
     let row = f (K.derived x c) in
-    bind_bit (U.sample 32) (N.supplied_pair t log i c) (N.random_server t log i c);
+    bind_bit (U.sample 32) (N.supplied_pair t log i rv c) (N.random_server t log i rv c);
     D.expect_map_as (U.sample 32) (K.derived x) (K.score row)
-      (fun s -> On.bit (N.supplied_pair t log i c s));
+      (fun s -> On.bit (N.supplied_pair t log i rv c s));
     K.server_score r f (K.derived x c) in
   FStar.Classical.forall_intro inner;
-  bind_bit (U.sample 32) (N.random_server t log i) (N.random_pair t log i);
+  bind_bit (U.sample 32) (N.random_server t log i rv) (N.random_pair t log i rv);
   D.expect_map_as (U.sample 32) (K.derived x) (K.score (K.after_server r f))
-    (fun c -> On.bit (N.random_server t log i c))
+    (fun c -> On.bit (N.random_server t log i rv c))
 
 let ideal_answer (#s:Type0) (#a:C.aead_alg) (e:test a) (w:N.world s) (i:N.sid) =
   match N.nominated_keys w i with | None -> On.bit (e w.public_log i None)
@@ -48,7 +49,7 @@ let answer (#s:Type0) (a:C.aead_alg) (x:T.expand a{forall s l. x s l == T.native
   Lemma (G.gap_le (On.bit (N.answer (lift x e) true w i)) (ideal_answer e w i)
     (if Some? (N.nominated_keys w i) then eps +. eps else 0.0R)) =
   match N.nominated_keys w i with | None -> () | Some _ ->
-    random x e w.public_log i; K.joint_security a x h (trial e w.public_log i) eps
+    random x e w.public_log i (N.revealed w i); K.joint_security a x h (trial e w.public_log i) eps
 
 private let mix (#s:Type0) (d:N.law s) (f:s -> D.dist bool) (g:s -> Tot real)
   (out:D.dist bool{out == D.bind d f}) (loss:real)
