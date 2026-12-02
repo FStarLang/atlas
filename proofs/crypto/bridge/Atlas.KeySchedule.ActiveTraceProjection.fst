@@ -83,7 +83,8 @@ let state (#a #b:Type0) (p:a -> b) (st:T.state a) : v:T.state b{v.past == trace 
     match Chain.last i ts,w.at i with | Some (_,_,_,_),Some _ | _,_ -> () in
   FStar.Classical.forall_intro slots;
   let cuts (i:N.sid) : Lemma (C.key (C.first i es) == C.key (C.first i ts) /\
-    C.eligible (C.first i es) == C.eligible (C.first i ts) /\ C.failed (C.first i es) == C.failed (C.first i ts)) =
+    C.eligible (C.first i es) == C.eligible (C.first i ts) /\ C.failed (C.first i es) == C.failed (C.first i ts) /\
+    (match C.first i es with Some r -> r.observed | None -> None) == (match C.first i ts with Some r -> r.observed | None -> None)) =
     first p i ts; match C.first i ts with | None -> () | Some r -> logs p r.prior; violation p r in
   FStar.Classical.forall_intro cuts;
   FStar.Classical.forall_intro (fun v -> produced p v ts);

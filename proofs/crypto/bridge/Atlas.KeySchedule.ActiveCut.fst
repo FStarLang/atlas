@@ -166,6 +166,7 @@ let agrees (#s:Type0) (w:N.world s) (ts:list (tick s)) : prop =
   (forall i. w.first_keys i == key (first i ts)) /\
   (forall i. L.mem i w.eligible == eligible (first i ts)) /\
   (forall v. N.found N.Server v w.events == produced v ts) /\
+  (forall i. N.client_view i w.events == (match first i ts with Some r -> r.observed | None -> None)) /\
   (w.bad <==> (exists i. failed (first i ts)))
 
 let silent (#s:Type0) (st u:N.world s) (ts:list (tick s)) (p:option N.point)
@@ -188,6 +189,13 @@ private let rec server (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point)
   | e::tl -> (match e with | N.ProducedServerFinished _ | N.VerifiedClientFinished ->
     server (N.record w i p (Some e)) i p tl v)
 
+private let rec server_view (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point)
+  (ms:list (N.milestone N.Server)) (j:N.sid)
+  : Lemma (N.client_view j (N.record_many w i p ms).events == N.client_view j w.events)
+    (decreases ms) =
+  match ms with | [] -> () | e::tl -> (match e with
+    | N.ProducedServerFinished _ | N.VerifiedClientFinished -> server_view (N.record w i p (Some e)) i p tl j)
+
 private let rec server_frame (#s:Type0) (w:N.world s) (i:N.sid) (p:option N.point)
   (ms:list (N.milestone N.Server))
   : Lemma (let u = N.record_many w i p ms in
@@ -201,6 +209,18 @@ private let rec sticky (#s:Type0) (w:N.world s) (i:N.sid{Some? (w.first_keys i)}
   : Lemma (N.record_many w i p ms == w) (decreases ms) =
   match ms with | [] -> () | e::tl -> (match e with
     | N.VerifiedServerFinished _ | N.VerifiedOutsideProfile _ -> sticky w i p tl)
+
+private let client_events (#s:Type0) (w:N.world s) (i j:N.sid) (p:option N.point)
+  (ms:list (N.milestone N.Client))
+  : Lemma (let u = N.record_many w i p ms in
+      (match w.first_keys i,accepts ms with
+       | None,Some (keys,obs) ->
+         N.client_view j u.events == (if i = j then (match obs with
+           | Some a -> Some a | None -> N.client_view j w.events) else N.client_view j w.events)
+       | _ -> u.events == w.events)) =
+  match ms with | [] -> () | e::tl -> (match e with
+    | N.VerifiedServerFinished _ | N.VerifiedOutsideProfile _ ->
+      sticky (N.record w i p (Some e)) i p tl)
 
 private let client (#s:Type0) (w:N.world s) (i j:N.sid) (p:option N.point)
   (ms:list (N.milestone N.Client)) (v:N.agreement)
@@ -239,6 +259,7 @@ let drive (#s:Type0) (w:N.world s) (ts:list (tick s){agrees w ts}) (i:N.sid) (c:
     let one v : Lemma (N.found N.Server v u.events == produced v (t::ts)) =
       server base i c.intended q.milestones v in
     FStar.Classical.forall_intro one;
+    FStar.Classical.forall_intro (server_view base i c.intended q.milestones);
     server_frame base i c.intended q.milestones
   | N.Client ->
     let keys j : Lemma (u.first_keys j == key (first j (t::ts)) /\
@@ -252,6 +273,11 @@ let drive (#s:Type0) (w:N.world s) (ts:list (tick s){agrees w ts}) (i:N.sid) (c:
     let one v : Lemma (N.found N.Server v u.events == produced v (t::ts)) =
       client base i i c.intended q.milestones v in
     FStar.Classical.forall_intro one;
+    let view j : Lemma (N.client_view j u.events ==
+        (match first j (t::ts) with Some r -> r.observed | None -> None)) =
+      client_events base i j c.intended q.milestones;
+      match first j ts,first i ts with | Some _,_ | None,Some _ | None,None -> () in
+    FStar.Classical.forall_intro view;
     (match q.milestones with
      | [] -> ()
      | e::tl -> (match e with | N.VerifiedServerFinished _ | N.VerifiedOutsideProfile _ ->

@@ -6,6 +6,7 @@ module L = FStar.List.Tot
 module B = TLS13.Bytes
 module C = TLS13.Crypto.Spec
 module T = TLS13.Types
+module FE = FStar.FunctionalExtensionality
 
 type role = | Client | Server
 type status = | Running | Success | Failure
@@ -289,32 +290,62 @@ let auth_probability (#s:Type0) (b:limits) (k:kernel s) (a:strategy) =
 let nominated_keys (#s:Type0) (w:world s) (i:sid) =
   if L.mem i w.eligible then w.first_keys i else None
 
-let supplied_pair (test:history -> sid -> option app_keys -> law bool) (h:history) (i:sid) (c s:C.secret) =
-  test h i (Some {client_app=c;server_app=s})
+let rec client_view (i:sid) (events:audit) : Tot (option agreement) (decreases events) =
+  match events with
+  | [] -> None
+  | (j,r,v)::rest -> if j = i && r = Client then Some v else client_view i rest
 
-let random_server (test:history -> sid -> option app_keys -> law bool) (h:history) (i:sid) (c:C.secret)
-  : d:law bool{d == D.bind (Atlas.KeySchedule.Entropy.sample 32) (supplied_pair test h i c)} =
+// Two client acceptances are the same session when they agree on the
+// transcript through server Finished and on the pair of DH shares.
+let same_session (v u:agreement) : bool =
+  v.through_finished = u.through_finished &&
+  ((v.client_share = u.client_share && v.server_share = u.server_share) ||
+   (v.client_share = u.server_share && v.server_share = u.client_share))
+
+// BDEFKK-style reveals: the distinguisher also receives the application
+// keys of every other fresh eligible client session that is not the same
+// session as the nominee.
+type reveals = FE.restricted_t sid (fun _ -> option app_keys)
+type tester = history -> sid -> reveals -> option app_keys -> law bool
+
+let revealed_at (#s:Type0) (w:world s) (i j:sid) : option app_keys =
+  if j = i then None else
+  match nominated_keys w j,client_view i w.events,client_view j w.events with
+  | Some ks,Some vi,Some vj -> if same_session vi vj then None else Some ks
+  | _ -> None
+
+let revealed (#s:Type0) (w:world s) (i:sid) : reveals = FE.on_dom sid (revealed_at w i)
+
+let supplied_pair (test:tester) (h:history) (i:sid) (r:reveals) (c s:C.secret) =
+  test h i r (Some {client_app=c;server_app=s})
+
+let random_server (test:tester) (h:history) (i:sid) (r:reveals) (c:C.secret)
+  : d:law bool{d == D.bind (Atlas.KeySchedule.Entropy.sample 32) (supplied_pair test h i r c)} =
   Atlas.KeySchedule.Entropy.normalized 32;
-  bind (Atlas.KeySchedule.Entropy.sample 32) (supplied_pair test h i c)
+  bind (Atlas.KeySchedule.Entropy.sample 32) (supplied_pair test h i r c)
 
-let random_pair (test:history -> sid -> option app_keys -> law bool) (h:history) (i:sid)
-  : d:law bool{d == D.bind (Atlas.KeySchedule.Entropy.sample 32) (random_server test h i)} =
+let random_pair (test:tester) (h:history) (i:sid) (r:reveals)
+  : d:law bool{d == D.bind (Atlas.KeySchedule.Entropy.sample 32) (random_server test h i r)} =
   Atlas.KeySchedule.Entropy.normalized 32;
-  bind (Atlas.KeySchedule.Entropy.sample 32) (random_server test h i)
+  bind (Atlas.KeySchedule.Entropy.sample 32) (random_server test h i r)
 
-let answer (#s:Type0) (test:history -> sid -> option app_keys -> law bool)
-  (ideal:bool) (w:world s) (i:sid) : law bool =
+let answer (#s:Type0) (test:tester) (ideal:bool) (w:world s) (i:sid) : law bool =
+  let r = revealed w i in
   match nominated_keys w i with
-  | Some keys -> if ideal then random_pair test w.public_log i else test w.public_log i (Some keys)
-  | None -> test w.public_log i None
+  | Some keys -> if ideal then random_pair test w.public_log i r else test w.public_log i r (Some keys)
+  | None -> test w.public_log i r None
+
+let answer_ideal (#s:Type0) (test:tester) (w:world s) (i:sid) :
+  Lemma (requires Some? (nominated_keys w i))
+    (ensures answer test true w i == random_pair test w.public_log i (revealed w i)) = ()
 
 let terminal (#s:Type0)
-  (choose:history -> law sid) (test:history -> sid -> option app_keys -> law bool)
+  (choose:history -> law sid) (test:tester)
   (ideal:bool) (w:world s) : d:law bool{d == D.bind (choose w.public_log) (answer test ideal w)} =
   bind (choose w.public_log) (answer test ideal w)
 
 let challenge (#s:Type0) (b:limits) (k:kernel s) (a:strategy)
-  (choose:history -> law sid) (test:history -> sid -> option app_keys -> law bool)
+  (choose:history -> law sid) (test:tester)
   (ideal:bool) : law bool =
   bind (real b k a) (terminal choose test ideal)
 
@@ -331,7 +362,7 @@ type setup (s:Type0) =
 noeq type adversary = {
   act:strategy;
   nominate:history -> law sid;
-  distinguish:history -> sid -> option app_keys -> law bool
+  distinguish:tester
 }
 type game = | Authentication | App0Real | App0Random
 
