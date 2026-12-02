@@ -361,7 +361,7 @@ let tailored (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
     Atlas.KeySchedule.Primitives.agrees n e.C.pr /\ Atlas.KeySchedule.Transcript.agrees n e.C.parse})
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11})
-  (lim:nat{2*(e.C.limits.N.actions*calls+2) <= lim})
+  (lim:nat{2*(e.C.limits.N.actions*calls+(2+2*e.C.limits.N.actions)) <= lim})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
   Lemma (requires (let dom = RW.replay keys bs f clock tail sh profile e in let rest = fallback keys bs f clock sh e in

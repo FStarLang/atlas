@@ -652,13 +652,13 @@ let application (#t:Type0) (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:B
   (run:BW.turns e dom go cost) (ap:apart e dom)
   (reads:(s:F.state -> a:N.action -> Lemma (Core.unread (CW.tick e go s a))))
   (red:Core.reduction t{BW.primitive red /\ red.pr == e.pr /\ red.parse == e.parse /\
-    red.dh == Atlas.KeySchedule.DH.completion e.dh /\ red.adversary.act == e.strategy /\
+    red.dh == Atlas.KeySchedule.DH.completion e.dh /\ red.adversary.act == e.strategy /\ red.reveals == e.limits.actions /\
     SSProve.Oracle.bind red.before red.after == Test.program (model e dom go norm cost run ap) red.adversary view e.limits.actions (initial e dom)}) :
   Lemma (let m = model e dom go norm cost run ap in let play = T.experiment e.limits e.kernel e.strategy in
     let track = Policy.policy Ep.project in let fuel = e.limits.actions in let z = initial e dom in
     SSProve.Game.gap_le (Index.part play red.adversary false e.index) (Index.part play red.adversary true e.index)
       (Core.cost red +. 2.0R *. (W.budget m (risk e dom ap cost) fuel z +.
-        D.expect (W.walk m fuel z) (Test.remainder track red.adversary e.index view)))) =
+        D.expect (W.walk m fuel z) (Test.remainder track fuel red.adversary e.index view)))) =
   [@@FStar.Attributes.inline_let_vc] let m = model e dom go norm cost run ap in
   [@@FStar.Attributes.inline_let_vc] let track = Policy.policy Ep.project in let fuel = e.limits.actions in let z = initial e dom in
   let law (u:state e dom) (a:N.action) (l:T.state Ep.local -> Tot real) (r:E.result (core & DB.state) -> Tot real) :
@@ -669,12 +669,12 @@ let application (#t:Type0) (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:B
   let tick (pc:core) (act:N.action) : Lemma (Core.unread (m.tick pc act)) = tick_reads e go ap.known reads pc act in
   FStar.Classical.forall_intro_2 tick; Unread.program m red.adversary view fuel z; BW.certify red;
   Test.application m red track e.index view fuel z law ready;
-  Test.charge_bound m track red.adversary e.index view (risk e dom ap cost) bound fuel z;
+  Test.charge_bound m track fuel red.adversary e.index view (risk e dom ap cost) bound fuel z;
   let play = T.run m.b m.k m.a fuel (m.native z) in
   assert (play == T.experiment e.limits e.kernel e.strategy);
   [@@FStar.Attributes.inline_let_vc] let d = W.walk m fuel z in
-  let x = D.expect #(W.marked Ep.local core) d (Test.charge track red.adversary e.index view) in
-  let y = W.budget m (risk e dom ap cost) fuel z +. D.expect #(W.marked Ep.local core) d (Test.remainder track red.adversary e.index view) in
+  let x = D.expect #(W.marked Ep.local core) d (Test.charge track fuel red.adversary e.index view) in
+  let y = W.budget m (risk e dom ap cost) fuel z +. D.expect #(W.marked Ep.local core) d (Test.remainder track fuel red.adversary e.index view) in
   widen (Index.part play red.adversary false e.index) (Index.part play red.adversary true e.index) (Core.cost red) x y
 
 private let unused_pair : Atlas.KeySchedule.ActiveAppFreshPair.client & Atlas.KeySchedule.ActiveAppFreshPair.server =
@@ -685,21 +685,21 @@ private let unused_pair : Atlas.KeySchedule.ActiveAppFreshPair.client & Atlas.Ke
 let reduction (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:BW.costs e dom)
   (run:BW.turns e dom go cost) (ap:apart e dom)
   (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (QB.bounded (CW.tick e go s a) calls)))
-  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.limits.actions*calls+2) <= limit})
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.limits.actions*calls+(2+2*e.limits.actions)) <= limit})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) : Core.reduction unit =
   let m = model e dom go norm cost run ap in let fuel = e.limits.actions in let z = initial e dom in
   let tick (pc:core) (act:N.action) : Lemma (QB.bounded (m.tick pc act) calls) = tick_calls e go ap.known calls bound pc act in
   FStar.Classical.forall_intro_2 tick; Test.program_budget m adv view fuel calls z;
   {Core.pr=e.pr;dh=Atlas.KeySchedule.DH.completion e.dh;limit;parse=e.parse;
-   before=SSProve.Oracle.Ret ();after=(fun () -> Test.program m adv view fuel z);queries=fuel*calls;
+   before=SSProve.Oracle.Ret ();after=(fun () -> Test.program m adv view fuel z);reveals=fuel;queries=fuel*calls;
    pair=(fun _ -> unused_pair);fuel=(fun _ -> 0);
    adversary=adv;preprocess;entry;sodh;xtr;xpd;hash;endpoint_hash;early;outputs}
 
 let secure (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:BW.costs e dom)
   (run:BW.turns e dom go cost) (ap:apart e dom)
   (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (QB.bounded (CW.tick e go s a) calls)))
-  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.limits.actions*calls+2) <= limit})
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.limits.actions*calls+(2+2*e.limits.actions)) <= limit})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) : prop =
   let red = reduction e dom go norm cost run ap calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
@@ -707,13 +707,13 @@ let secure (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e
   let track = Policy.policy Ep.project in let fuel = e.limits.actions in let z = initial e dom in
   SSProve.Game.gap_le (Index.part play adv false e.index) (Index.part play adv true e.index)
     (Core.cost red +. 2.0R *. (W.budget m (risk e dom ap cost) fuel z +.
-      D.expect (W.walk m fuel z) (Test.remainder track adv e.index view)))
+      D.expect (W.walk m fuel z) (Test.remainder track fuel adv e.index view)))
 
 let closed (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:BW.costs e dom)
   (run:BW.turns e dom go cost) (ap:apart e dom)
   (reads:(s:F.state -> a:N.action -> Lemma (Core.unread (CW.tick e go s a))))
   (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (QB.bounded (CW.tick e go s a) calls)))
-  (pr:TLS.Crypto.primitives{pr == e.pr}) (limit:nat{2*(e.limits.actions*calls+2) <= limit})
+  (pr:TLS.Crypto.primitives{pr == e.pr}) (limit:nat{2*(e.limits.actions*calls+(2+2*e.limits.actions)) <= limit})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
   Lemma (requires BW.primitive (reduction e dom go norm cost run ap calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs))
@@ -725,11 +725,11 @@ let closed (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e
 let remainder_bound (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go) (cost:BW.costs e dom)
   (run:BW.turns e dom go cost) (ap:apart e dom) (adv:N.adversary) :
   Lemma (D.expect (W.walk (model e dom go norm cost run ap) e.limits.actions (initial e dom))
-      (Test.remainder (Policy.policy Ep.project) adv e.index view) <=.
+      (Test.remainder (Policy.policy Ep.project) e.limits.actions adv e.index view) <=.
     D.probability (T.experiment e.limits e.kernel e.strategy)
-      (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy Ep.project) e.index)) =
+      (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy Ep.project) e.limits.actions e.index)) =
   [@@FStar.Attributes.inline_let_vc] let m = model e dom go norm cost run ap in
   let law (u:state e dom) (a:N.action) (l:T.state Ep.local -> Tot real) (r:E.result (core & DB.state) -> Tot real) :
     Lemma (W.local_law m u a l r) = local e dom go norm cost run ap u a l r in
-  Test.remainder_bound m (Policy.policy Ep.project) adv e.index view law e.limits.actions (initial e dom);
+  Test.remainder_bound m (Policy.policy Ep.project) e.limits.actions adv e.index view law e.limits.actions (initial e dom);
   assert (T.run m.b m.k m.a e.limits.actions (m.native (initial e dom)) == T.experiment e.limits e.kernel e.strategy)

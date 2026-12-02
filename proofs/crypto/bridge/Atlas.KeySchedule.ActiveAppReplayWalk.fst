@@ -581,7 +581,7 @@ let closed (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.p
       R.Remaining? (route keys bs f clock e.index (F.control e z) a) /\
       not (handled keys bs f clock (F.control e z) a) /\ chosen rt f clock e.parse e.kernel.N.credentials e.index (F.control e z) a == None} ->
     Tot (d:D.dist (Origin.branch e){G.coupled e (Fin.controller keys bs f clock expand limit e rest) z a (residual z a) d})))
-  (lim:nat{2*(e.limits.actions*calls+2) <= lim})
+  (lim:nat{2*(e.limits.actions*calls+(2+2*e.limits.actions)) <= lim})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
   Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)
@@ -641,7 +641,7 @@ let exhaustive (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Pr
   (limit:nat{Atlas.KeySchedule.Primitives.agrees limit e.pr}) (rest:CW.drive e)
   (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e rest)
   (rest_reads:CU.unread_drive e rest) (calls:nat{calls >= 11}) (rest_calls:Budget.bounded e rest calls)
-  (lim:nat{2*(e.limits.actions*calls+2) <= lim})
+  (lim:nat{2*(e.limits.actions*calls+(2+2*e.limits.actions)) <= lim})
   (adv:N.adversary{adv.act == e.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
   Lemma (requires B.primitive (B.reduction e (replay keys bs f clock tail sh profile e) (controller keys bs f clock rt expand limit e rest)

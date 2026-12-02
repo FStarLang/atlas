@@ -54,7 +54,7 @@ let collision_term (fuel calls:nat) : real = of_int fuel *. TC.per_share *. (of_
 let reduction_cost (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go)
   (cost:BW.costs e dom) (run:BW.turns e dom go cost) (ap:AW.apart e dom)
   (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
-  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+2) <= limit})
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+(2+2*e.C.limits.N.actions)) <= limit})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) : real =
   Core.cost (AW.reduction e dom go norm cost run ap calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs)
@@ -62,12 +62,12 @@ let reduction_cost (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.norm
 let remainder (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go)
   (cost:BW.costs e dom) (run:BW.turns e dom go cost) (ap:AW.apart e dom) (adv:N.adversary) : real =
   D.expect (W.walk (AW.model e dom go norm cost run ap) e.C.limits.N.actions (AW.initial e dom))
-    (Test.remainder (Policy.policy E.project) adv e.C.index AW.view)
+    (Test.remainder (Policy.policy E.project) e.C.limits.N.actions adv e.C.index AW.view)
 
 let split (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.normalized e go)
   (cost:BW.costs e dom) (run:BW.turns e dom go cost) (ap:AW.apart e dom)
   (calls:nat) (bound:(s:F.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
-  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+2) <= limit})
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+(2+2*e.C.limits.N.actions)) <= limit})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) (bnd:real) :
   Lemma (requires AB.walk_budget e dom go norm cost run ap e.C.limits.N.actions <=. bnd)
@@ -141,14 +141,14 @@ module Alias = Atlas.KeySchedule.ActiveAliases
 let excluded (#c:pos) (#p:Pub.implementation E.local c) (#time:SZ.t) (#fuel:SZ.t{SZ.v fuel > 0}) (_:unit{not TLS13.KEX.client_offers_hybrid})
   (x:S.checked p time fuel TB.limit ()) (b:N.limits) (a:N.strategy) (j:nat) :
   Lemma (D.probability (T.experiment b (S.endpoint x ()) a)
-      (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) j) <=.
+      (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) b.N.actions j) <=.
     N.auth_probability b (S.endpoint x ()) a +. SC.ceiling b.N.actions 0) =
   let f = x.S.tools in let v = x.S.spec in let bs = x.S.aliases in
   let k = EP.kernel x.S.keys bs f fuel x.S.tail () in
   Startup.initial x.S.pub (Alias.directory bs) fuel time (EP.rest x.S.keys bs f x.S.tail) f.EP.policy f.EP.x f.EP.p256 ();
   Init.provision fuel time x.S.pub k v;
   Server.initialized fuel time x.S.pub k v; Server.projection x.S.keys bs f fuel v x.S.tail ();
-  SR.guarded x.S.keys bs f fuel x.S.tail () v b a j;
+  SR.guarded x.S.keys bs f fuel x.S.tail () v b a b.N.actions j;
   SC.initial f.EP.x b v (Server.domain v) k a
 
 private let same_probability (#a:Type0) (d1 d2:D.dist a) (ev1 ev2:a -> Tot bool) :
@@ -159,14 +159,14 @@ private let at_setup (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Back.no
   (cost:BW.costs e dom) (run:BW.turns e dom go cost) (ap:AW.apart e dom) (adv:N.adversary)
   (b:N.limits) (k:N.kernel E.local) (st:N.strategy) (j:nat) (bnd:real) :
   Lemma (requires e.C.kernel == k /\ e.C.limits == b /\ e.C.strategy == st /\ e.C.index == j /\
-      D.probability (T.experiment b k st) (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) j) <=. bnd)
+      D.probability (T.experiment b k st) (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) b.N.actions j) <=. bnd)
     (ensures remainder e dom go norm cost run ap adv <=. bnd) =
   AW.remainder_bound e dom go norm cost run ap adv;
   assert (remainder e dom go norm cost run ap adv == D.expect (W.walk (AW.model e dom go norm cost run ap) e.C.limits.N.actions (AW.initial e dom))
-    (Test.remainder (Policy.policy E.project) adv e.C.index AW.view)) by (FStar.Tactics.V2.norm [delta_only [`%remainder]]; FStar.Tactics.V2.trefl ());
+    (Test.remainder (Policy.policy E.project) e.C.limits.N.actions adv e.C.index AW.view)) by (FStar.Tactics.V2.norm [delta_only [`%remainder]]; FStar.Tactics.V2.trefl ());
   same_probability (T.experiment e.C.limits e.C.kernel e.C.strategy) (T.experiment b k st)
-    (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) e.C.index)
-    (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) j)
+    (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) e.C.limits.N.actions e.C.index)
+    (Atlas.KeySchedule.ActiveAppNominationJoint.excluded (Policy.policy E.project) b.N.actions j)
 #pop-options
 
 #push-options "--z3rlimit 100"

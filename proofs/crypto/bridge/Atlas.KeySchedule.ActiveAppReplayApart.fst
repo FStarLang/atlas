@@ -299,7 +299,7 @@ let tailored (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (rt:RS.tools) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
   (expand:Write.expansions{forall alg s l. expand alg s l == Atlas.KeySchedule.ActiveTrafficFinished.native alg s l})
   (limit:nat{limit == n /\ Atlas.KeySchedule.Primitives.agrees limit e.C.pr}) (calls:nat{calls >= 11})
-  (lim:nat{2*(e.C.limits.N.actions*calls+2) <= lim})
+  (lim:nat{2*(e.C.limits.N.actions*calls+(2+2*e.C.limits.N.actions)) <= lim})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) :
   Lemma (requires BW.primitive (AW.reduction e (domain keys bs f clock tail sh profile v e)

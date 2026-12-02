@@ -83,7 +83,7 @@ let setup (#c:pos) (#p:Pub.implementation E.local c) (#time #fuel:SZ.t) (_:unit{
   {C.limits=b; C.pub=x.S.pub; C.kernel=S.endpoint x (); C.decode=Client.concrete (Q.largest x.S.pub.N.certificates);
    C.index=j; C.pr=sec.pr; C.parse=sec.parse; C.dh=x.S.tools.x; C.strategy=a.N.act}
 
-let lim (b:N.limits) (sec:secrecy) : n:nat{2*(b.N.actions*sec.calls+2) <= n} = 2*(b.N.actions*sec.calls+2)
+let lim (b:N.limits) (sec:secrecy) : n:nat{2*(b.N.actions*sec.calls+(2+2*b.N.actions)) <= n} = 2*(b.N.actions*sec.calls+(2+2*b.N.actions))
 
 module RA = Atlas.KeySchedule.ActiveAppReplayApart
 module AW = Atlas.KeySchedule.ActiveAppApartWalk
@@ -115,14 +115,14 @@ let apart_setup (#c:pos) (#p:Pub.implementation E.local c) (#time #fuel:SZ.t) (_
 let loss (e:C.setup) (dom:BW.domain e) (go:CW.drive e) (norm:Atlas.KeySchedule.ActiveAppBackedController.normalized e go)
   (cost:BW.costs e dom) (run:BW.turns e dom go cost) (ap:AW.apart e dom)
   (calls:nat) (bound:(s:Atlas.KeySchedule.ActiveAppFlightCache.state -> a:N.action -> Lemma (SSProve.QueryBound.bounded (CW.tick e go s a) calls)))
-  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+2) <= limit})
+  (pr:TLS.Crypto.primitives) (limit:nat{2*(e.C.limits.N.actions*calls+(2+2*e.C.limits.N.actions)) <= limit})
   (adv:N.adversary{adv.N.act == e.C.strategy}) (preprocess:TLS.DPatternReduction.stage -> Tot real)
   (entry sodh xtr xpd hash endpoint_hash early outputs:real) : real =
   let red = AW.reduction e dom go norm cost run ap calls bound pr limit adv preprocess entry sodh xtr xpd hash endpoint_hash early outputs in
   let m = AW.model e dom go norm cost run ap in let track = Policy.policy E.project in
   let fuel = e.C.limits.N.actions in let z = AW.initial e dom in
   Core.cost red +. 2.0R *. (W.budget m (AW.risk e dom ap cost) fuel z +.
-    D.expect (W.walk m fuel z) (Test.remainder track adv e.C.index AW.view))
+    D.expect (W.walk m fuel z) (Test.remainder track fuel adv e.C.index AW.view))
 
 // The per-(configuration, coin, index) secrecy charge: the apart walk's
 // loss at the instantiated setup.
