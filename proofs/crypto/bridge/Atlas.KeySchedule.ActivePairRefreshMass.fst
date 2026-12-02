@@ -142,6 +142,7 @@ private let guessed (#s:Type0) (w:N.world s) (blank:s) (client:N.sid) (ch:option
   Lemma (Wait.visible client blank (Wait.Guessed w ch r) ==
     Wait.Guessed (Shadow.table client client blank (Mon.erase w)) ch r) = ()
 
+#push-options "--z3rlimit_factor 4"
 let selected (b:N.limits) (k:N.kernel Local.local) (a:N.strategy) (remaining:nat)
   (h:H.hash) (i j:nat{i<j}) (client server:N.sid{client <> server}) (offered cap:nat)
   (st:T.state Local.local{L.length st.past == j /\ cap <= st.world.output_left /\ st.world.work_left > 0})
@@ -200,3 +201,4 @@ let selected (b:N.limits) (k:N.kernel Local.local) (a:N.strategy) (remaining:nat
       c.local == e /\ t == plan.ticks /\ (forall v. g v == M.issue source t e n cap v) /\
       (let s = G.expect (E.sample 128) (fun v -> score (g (Some v))) in value == (1.0R -. D.weight_value w) *. s /\ value <=. s)
     with src ticks ep run (pol (RT.public_history hist) 128) and ())
+#pop-options

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairPendingWriter
 
+#set-options "--z3rlimit_factor 4"
+
 module Domain = Atlas.KeySchedule.ActivePairContinuationDomain
 
 open FStar.Real

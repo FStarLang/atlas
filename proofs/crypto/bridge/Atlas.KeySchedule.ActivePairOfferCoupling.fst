@@ -26,7 +26,7 @@ module B = TLS13.Bytes
 module SZ = FStar.SizeT
 module RT = TLS13.Crypto.RandomTrace
 
-#set-options "--z3rlimit 10"
+#set-options "--z3rlimit 40"
 
 noeq type profile = {
   cfg:c:CS.connection_config{c.config_role == CS.ClientEndpoint};

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairOfferTicket
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module U = Atlas.KeySchedule.ActivePairOfferCoupling
 module J = Atlas.KeySchedule.ActivePairOfferJournal

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairDrainDrive
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module V = Atlas.KeySchedule.ActivePairReaderState
 module Turns = Atlas.KeySchedule.ActivePairReaderTurns

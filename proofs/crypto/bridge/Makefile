@@ -41,6 +41,9 @@ SOURCES := $(wildcard *.fst *.fsti) \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.fst \
 	$(ATLAS_ROOT)/src/impl/TLS13.Impl.Server.Driver.BufferedTopHandshake.fst
 
+# Superseded pre-reveal ideal-install route (old CoreTest.at_cut API); kept for reference.
+SOURCES := $(filter-out Atlas.KeySchedule.ActiveAppIdealInstall.fst Atlas.KeySchedule.ActiveAppPeerIdeal.fst,$(SOURCES))
+
 .depend: $(SOURCES) Makefile ../tls/fstar.sh
 	@mkdir -p _cache
 	$(FSTAR) --dep full $(SOURCES) --output_deps_to $@
@@ -191,6 +194,7 @@ _cache/Atlas.KeySchedule.ActiveAppServerTailReplay.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerTailDispatch.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppStreamLaw.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppStreamResample.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppSealedReveal.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppOfferExponents.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppMissCombine.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppSealedSecrecy.fst.checked \
@@ -237,12 +241,53 @@ _cache/Atlas.KeySchedule.ActiveAppServerComplete.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerFull.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerCovered.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerLive.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairPendingKeys.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairInstalledInduction.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairJointEntry.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairRefreshMaterial.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairInstallScore.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairTailScore.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairReceiptCharge.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairWriterInstallRound.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairEarlyPeer.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairSetupInstall.fst.checked \
+_cache/Atlas.KeySchedule.ActiveSharedWait.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairCutName.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairWriterSteps.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairCut.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairOfferJournal.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairProductionCommit.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairInstallBoundary.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppRevealTail.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
+
+# Proof-heavy modules that need extra rlimit under load (on top of pruning).
+_cache/Atlas.KeySchedule.ActiveExplicitRecordBound.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients --z3rlimit_factor 4
+SLOW_MODULES := \
+  Atlas.KeySchedule.ActiveAppClientDispatch \
+  Atlas.KeySchedule.ActiveAppClientKeyTurn \
+  Atlas.KeySchedule.ActiveAppClientOfferTurn \
+  Atlas.KeySchedule.ActiveAppClientPrimaryTurn \
+  Atlas.KeySchedule.ActiveAppClientTracks \
+  Atlas.KeySchedule.ActiveAppController \
+  Atlas.KeySchedule.ActiveAppExposureGrowth \
+  Atlas.KeySchedule.ActiveAppIngressReplay \
+  Atlas.KeySchedule.ActiveAppOriginDispatch \
+  Atlas.KeySchedule.ActiveAppRefreshLedger \
+  Atlas.KeySchedule.ActiveAppRefusedTurn \
+  Atlas.KeySchedule.ActiveAppSeedCells \
+  Atlas.KeySchedule.ActiveAppStartupLedger \
+  Atlas.KeySchedule.ActiveAppWriterAgreement \
+  Atlas.KeySchedule.ActiveAppWriterSign \
+  Atlas.KeySchedule.ActiveClassicalServerDispatch \
+  Atlas.KeySchedule.ActiveOfferHandlers \
+  Atlas.KeySchedule.ActiveOfferIssuedEntry \
+  Atlas.KeySchedule.ActiveOfferIssuedProgram \
+  Atlas.KeySchedule.ActiveOfferReachability \
+  Atlas.KeySchedule.ActiveOfferRefreshCommit \
+  Atlas.KeySchedule.ActivePairIssuedComparison \
+  Atlas.KeySchedule.ActivePairStartupFlightScore
+$(addprefix _cache/,$(addsuffix .fst.checked,$(SLOW_MODULES))): private MODULE_FLAGS += --z3rlimit_factor 4
 
 _cache/%.checked:
 	$(FSTAR) $(MODULE_FLAGS) $<

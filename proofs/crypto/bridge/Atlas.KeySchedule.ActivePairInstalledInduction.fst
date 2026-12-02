@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairInstalledInduction
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module J = Atlas.KeySchedule.ActivePairJointState
 module Entry = Atlas.KeySchedule.ActivePairJointEntry

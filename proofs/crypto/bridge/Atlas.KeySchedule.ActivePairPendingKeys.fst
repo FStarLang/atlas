@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairPendingKeys
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module A = Atlas.KeySchedule.ActivePairInstalledInduction
 module Installed = Atlas.KeySchedule.ActivePairInstalledKernel

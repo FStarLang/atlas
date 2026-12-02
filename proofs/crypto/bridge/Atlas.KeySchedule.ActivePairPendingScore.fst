@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairPendingScore
 
+#set-options "--z3rlimit_factor 4"
+
 module Online = Atlas.KeySchedule.ActivePairOnlineFlight
 module Checked = Atlas.KeySchedule.ActivePairCheckedMachine
 module Core = Atlas.KeySchedule.ActivePairControllerFinished

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairJointEntry
 
+#set-options "--z3rlimit_factor 4"
+
 module J = Atlas.KeySchedule.ActivePairJointState
 module N = Atlas.KeySchedule.ActiveHandshake
 module E = Atlas.KeySchedule.ActiveBufferedEndpoint

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairOnlineEntryScore
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module Online = Atlas.KeySchedule.ActivePairOnlineFlight
 module Checked = Atlas.KeySchedule.ActivePairCheckedMachine

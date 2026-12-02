@@ -395,6 +395,7 @@ let reply_exact (#n:nat) (tab:Atlas.KeySchedule.ActiveInstallLaw.tables n) (code
   if cap < Byte.length wire then assert (q.outcome == Net.Failure)
   else if ticks = 1 then assert (q.outcome == Net.Failure) else assert (q.outcome == Net.Running)
 
+#push-options "--z3rlimit_factor 4"
 let other_writer (#n:nat) (tab:Atlas.KeySchedule.ActiveInstallLaw.tables n) (codec:Prod.functions n)
   (point:Net.point) (b:Net.limits) (st:Chron.state EP.local) (tail:Net.kernel EP.local) (i:Net.sid)
   (x:C.x25519_public) (c:Net.cell EP.local{st.world.at i == Some c /\ c.side == Net.Server /\ c.live /\
@@ -426,3 +427,4 @@ let other_writer (#n:nat) (tab:Atlas.KeySchedule.ActiveInstallLaw.tables n) (cod
   assert (next.world.public_log == (act,Net.Output q.emitted q.outcome)::w.public_log);
   assert (Joint.event_of tick == Joint.Idle);
   assert (Joint.monitor_at j next.past == Joint.advance_ticket j (Joint.monitor_at j st.past) Joint.Idle)
+#pop-options

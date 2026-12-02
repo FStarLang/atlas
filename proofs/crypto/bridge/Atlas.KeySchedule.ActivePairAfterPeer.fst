@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairAfterPeer
 
+#set-options "--z3rlimit_factor 4"
+
 module N = Atlas.KeySchedule.ActiveHandshake
 module T = Atlas.KeySchedule.ActiveChronology
 module E = Atlas.KeySchedule.ActiveBufferedEndpoint

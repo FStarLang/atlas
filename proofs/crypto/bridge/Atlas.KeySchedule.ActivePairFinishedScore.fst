@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActivePairFinishedScore
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module P = Atlas.KeySchedule.ActivePairWriterFinishedRound
 module V = Atlas.KeySchedule.ActivePairWriterState
