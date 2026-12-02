@@ -1,8 +1,48 @@
 # Active TLS 1.3 theorems: implementation handoff
 
-**`keyschedule_crypto_proof` at `6bb96b0a` | full `verify-classical` green.**
+**`keyschedule_crypto_proof` at `9cc02cba` | full `verify-classical` green.**
 
 Current status, newest first:
+- **BDEFKK key-reveal parity, Core side (3700d9d3, 9cc02cba).**
+  `ClassicalSecurity.key_schedule_security` exports `TLS.Security.bound`:
+  the BDEFKK key-schedule theorem in which the distinguisher may GET every
+  honest output (not only the nominee's). `ActiveAppSealedReveal.secrecy`
+  lifts this to the App0 tail: after the nominee's CAT/SAT handles are
+  sealed, the distinguisher additionally reads every other handle the
+  prefix produced (`strip c s os`, read from the db), and the real and
+  random tests stay within the same ideal cost (tail GETs are db reads, so
+  `middle n` is unchanged). An absent revealed handle yields the zero test,
+  so aborting GETs and `None` reads score identically.
+  Still open for native parity: the native App0 distinguisher
+  (`N.adversary.distinguish`) does not yet receive the other sessions'
+  keys. Design (decided, not yet implemented):
+  `distinguish : history -> sid -> reveals -> option app_keys -> law bool`
+  with `reveals = FE.restricted_t sid (fun _ -> option app_keys)`;
+  `N.revealed w i j` is `nominated_keys w j` unless `j = i` or
+  `same_session (client_view i) (client_view j)` (same transcript and the
+  same shares up to swap, which is exactly address equality, since
+  `H.dh_handle` is symmetric). The monitor records the address pair of
+  every fresh in-profile first acceptance (`tickets`, at most `count`), the
+  Core tail GETs those addresses after the nominee's pair, and
+  `CoreTest.real_leaf` shows the rebuilt reveal map equals
+  `N.revealed` via address injectivity and decode-after-encode. The ideal
+  side is `SealedReveal.secrecy`. Scope: reveals cover fresh eligible client
+  sessions (BDEFKK reveal any honest key; server-only keys whose client
+  partner never accepted are not revealed here; this is recorded as a
+  difference).
+- **Relation to BDEFKK (ePrint 2021/467).** Same: key-schedule
+  indistinguishability with GET-all via the Core package graph
+  (`TLS.Security.bound`, hops DR/RH/ER with collision terms
+  `64 n^2 2^-256`); App0 keys of a fresh, partnered client session are
+  indistinguishable from random. Stronger/different: the native experiment
+  is an active network attacker driving real state machines (ServerHello,
+  certificates, CertificateVerify, Finished parsing) rather than a
+  key-schedule oracle game, so authentication (a strictly earlier matching
+  server Finished, `auth`) and the reduction from the native experiment to
+  the Core game are proved, not assumed; partnering is by transcript and
+  shares rather than an abstract session identifier; single nominee
+  per experiment with a hybrid sum over indices (`sum_j`) instead of
+  multi-test.
 - **Explicit, non-vacuous App0 secrecy and nominated records (e89b0959..6bb96b0a).**
   `ActiveAppServerCovered.server_covered` proves the last coverage
   obligation: every enabled, non-intercepted drive of a live server cell is
