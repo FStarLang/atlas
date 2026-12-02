@@ -18,21 +18,21 @@ module Game = SSProve.Game
 noeq type strategy = {
   prefix:N.strategy;
   nominate:N.history -> N.law N.sid;
-  missing:N.history -> N.sid -> N.law bool;
-  records:N.history -> N.sid -> X.adversary
+  missing:N.history -> N.sid -> N.reveals -> N.law bool;
+  records:N.history -> N.sid -> N.reveals -> X.adversary
 }
 
 let observer (#a:C.aead_alg) (f:C.aead_key a -> Tot X.machine) (s:strategy) (fuel:nat) : M.observer a =
-  let observe (h:N.history) (i:N.sid) (pair:option (K.material a & K.material a)) : N.law bool =
-    match pair with | None -> s.missing h i | Some (l,r) ->
-      R.trial f (s.records h i) fuel l r in
+  let observe (h:N.history) (i:N.sid) (rv:N.reveals) (pair:option (K.material a & K.material a)) : N.law bool =
+    match pair with | None -> s.missing h i rv | Some (l,r) ->
+      R.trial f (s.records h i rv) fuel l r in
   {act=s.prefix;nominate=s.nominate;observe}
 
 private let joint (a:C.aead_alg) (f:C.aead_key a -> Tot X.machine) (o:strategy)
-  (fuel:nat) (h:N.history) (i:N.sid) :
-  Lemma (let d = K.ideal a in K.joint d d (M.trial (observer f o fuel).observe h i) ==
-    K.joint d d (R.trial f (o.records h i) fuel)) =
-  let d = K.ideal a in let l = M.trial (observer f o fuel).observe h i in let r = R.trial f (o.records h i) fuel in
+  (fuel:nat) (h:N.history) (i:N.sid) (rv:N.reveals) :
+  Lemma (let d = K.ideal a in K.joint d d (M.trial (observer f o fuel).observe h i rv) ==
+    K.joint d d (R.trial f (o.records h i rv) fuel)) =
+  let d = K.ideal a in let l = M.trial (observer f o fuel).observe h i rv in let r = R.trial f (o.records h i rv) fuel in
   let each (c:K.material a) : Lemma (K.score (K.after_server d l) c == K.score (K.after_server d r) c) =
     let eq (s:K.material a) : Lemma (K.score (l c) s == K.score (r c) s) =
       let ck,iv = c in let sk,sv = s in () in
@@ -43,12 +43,13 @@ private let joint (a:C.aead_alg) (f:C.aead_key a -> Tot X.machine) (o:strategy)
 private let present (#s:Type0) (a:C.aead_alg) (dummy:bool) (f:R.family a dummy) (o:strategy)
   (fuel:nat) (w:N.world s) (i:N.sid{Some? (N.nominated_keys w i)}) :
   Lemma (M.ideal_answer (observer f o fuel).observe w i ==
-    X.score a (o.records w.public_log i) fuel dummy dummy) =
+    X.score a (o.records w.public_log i (N.revealed w i)) fuel dummy dummy) =
   let d = K.ideal a in let test = (observer f o fuel).observe in
-  assert (M.ideal_answer test w i == K.joint d d (M.trial test w.public_log i));
-  joint a f o fuel w.public_log i;
-  R.exact a (K.ideal a) (o.records w.public_log i) fuel dummy f;
-  R.independent a (o.records w.public_log i) fuel dummy
+  [@@FStar.Attributes.inline_let_vc] let rv = N.revealed w i in
+  assert (M.ideal_answer test w i == K.joint d d (M.trial test w.public_log i rv));
+  joint a f o fuel w.public_log i rv;
+  R.exact a (K.ideal a) (o.records w.public_log i rv) fuel dummy f;
+  R.independent a (o.records w.public_log i rv) fuel dummy
 
 private let row (#s:Type0) (a:C.aead_alg) (f:R.family a false) (g:R.family a true)
   (o:strategy) (fuel:nat) (w:N.world s) (i:N.sid)
@@ -58,7 +59,7 @@ private let row (#s:Type0) (a:C.aead_alg) (f:R.family a false) (g:R.family a tru
     (M.ideal_answer (observer g o fuel).observe w i) (2.0R *. (of_int fuel *. auth +. priv))) =
   match N.nominated_keys w i with | None -> () | Some _ ->
     present a false f o fuel w i; present a true g o fuel w i;
-    X.security a (o.records w.public_log i) fuel auth priv
+    X.security a (o.records w.public_log i (N.revealed w i)) fuel auth priv
 
 private let mean (#s:Type0) (d:N.law s) (f g:s -> Tot real) (loss:real)
   (h:(v:s -> Lemma (Game.gap_le (f v) (g v) loss))) :
