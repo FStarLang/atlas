@@ -68,3 +68,11 @@ let explicit_secrecy #c p time fuel = Build.profile (); Atlas.KeySchedule.Active
 // or coupling certificate is supplied by the caller.
 let explicit_nominated_records #c p time fuel =
   Build.profile (); Atlas.KeySchedule.ActiveExplicitRecordBound.nominated #c p time fuel ()
+
+// BDEFKK key-schedule security (ePrint 2021/467, Thm. on the core key
+// schedule): against any bounded Core adversary, which registers honest or
+// dishonest PSKs, generates and combines DH shares, drives extractions and
+// expansions adaptively and GETs every output (no test/reveal split), the
+// real key schedule is indistinguishable from the ideal output
+// functionality where honest outputs are uniform.
+let key_schedule_security = TLS.Security.bound
