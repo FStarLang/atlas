@@ -190,6 +190,7 @@ _cache/Atlas.KeySchedule.ActiveAppSealedCoupling.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerTailReplay.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerTailDispatch.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppStreamLaw.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppStreamResample.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppOfferExponents.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppMissCombine.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppSealedSecrecy.fst.checked \
@@ -236,6 +237,11 @@ _cache/Atlas.KeySchedule.ActiveAppServerComplete.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerFull.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerCovered.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerLive.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairCut.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairOfferJournal.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairProductionCommit.fst.checked \
+_cache/Atlas.KeySchedule.ActivePairInstallBoundary.fst.checked \
+_cache/Atlas.KeySchedule.ActiveAppRevealTail.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 _cache/%.checked:

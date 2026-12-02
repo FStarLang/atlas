@@ -55,6 +55,7 @@ private let buffered_law (fuel:pos) (x:E.local{x.pc == E.Client (K.Tick fuel) /\
   let d = E.client_start x policy pub f p n cap in
   assert (actual == fuel)
 
+#push-options "--z3rlimit 40"
 let startup (k:N.kernel E.local) (st:T.state E.local{not (alarm st)})
   (fuel:pos) (x:E.local{x.pc == E.Client (K.Tick fuel) /\ E.synchronized x /\ Reach.connection_state_consistent x.conn /\
     Q.client_start_ready x.conn /\ x.conn.cs_model.model_handshake.hs_start == None /\ not TLS13.KEX.client_offers_hybrid})
@@ -96,6 +97,7 @@ let startup (k:N.kernel E.local) (st:T.state E.local{not (alarm st)})
 
 module Loss = Atlas.KeySchedule.ActiveSchedulerLoss
 module W = SSProve.Word
+#pop-options
 
 let frame (side:N.role) (x:E.local) (#n #cap:nat) (q:N.quantum E.local side n cap) =
   side == N.Server \/ Some? x.conn.cs_model.model_handshake.hs_start \/ q.local'.conn.cs_model.model_handshake.hs_start == None

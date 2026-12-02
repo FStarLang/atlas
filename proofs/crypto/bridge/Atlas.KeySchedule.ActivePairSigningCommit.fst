@@ -58,6 +58,7 @@ let observed (#s:Type0) (client server:N.sid) (b:N.limits) (k:N.kernel s) (st:C.
     if i <> server then assert (I.slot (mask i) (st.world.at i) (u.at i)) in
   FStar.Classical.forall_intro one
 
+#push-options "--z3rlimit 40"
 let signed (client server:N.sid) (b:N.limits) (k:N.kernel E.local) (st:C.state E.local)
   (u:N.world E.local{I.agrees (S.pair client server) st.world u}) (blank:E.local)
   (c:N.cell E.local{st.world.at server == Some c /\ c.side == N.Server /\ c.live /\ E.Server? c.local.pc})
@@ -89,3 +90,5 @@ let signed (client server:N.sid) (b:N.limits) (k:N.kernel E.local) (st:C.state E
     clock ticks l.after;
     assert (q.outcome == (if ticks = 1 then N.Failure else N.Running)));
   observed client server b k st u blank c offered cap ticks t reply q
+
+#pop-options

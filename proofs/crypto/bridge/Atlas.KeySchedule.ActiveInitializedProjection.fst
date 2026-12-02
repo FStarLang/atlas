@@ -84,6 +84,12 @@ private let rec pullback (#a #b:Type0) (d:D.dist a) (f:a -> b) (pred:b -> prop) 
   Lemma (requires D.supported (D.map f d) pred) (ensures D.supported d (fun x -> pred (f x))) (decreases d) =
   match d with | D.Return _ | D.Abort -> () | D.Choice l r | D.Weighted _ l r -> pullback l f pred; pullback r f pred
 
+private let disabled (#a:Type0) (lim:N.limits) (w:N.world a) (act:N.action) :
+  Lemma (requires not (T.enabled lim w act))
+    (ensures (match act with | N.Drive i _ cap -> (match w.at i with
+       | Some c -> not c.live || cap > w.output_left || w.work_left = 0 | _ -> True) | _ -> True)) =
+  match act with | N.Drive i _ _ -> (match w.at i with | None | Some _ -> ()) | _ -> ()
+
 // A reduction may substitute a draw outside the original sampler's support.
 // Resuming only needs the actual occupied slots and the projected prefix.
 let step (#a #b:Type0) (inv:domain a) (p:a -> b) (spec:P.contract b) (lim:N.limits)
@@ -96,7 +102,7 @@ let step (#a #b:Type0) (inv:domain a) (p:a -> b) (spec:P.contract b) (lim:N.limi
     let past (u:T.state a) = u.past == tick::st.past in
     let free (i:N.sid) : Lemma (i >= w.next ==> w.at i == None) = assert (K.slot w st.past i) in
     FStar.Classical.forall_intro free;
-    (match act with | N.Drive i _ _ -> (match w.at i with | None | Some _ -> ()) | _ -> ());
+    disabled lim w act;
     Start.quiet_step lim k w act;
     pullback d (fun u -> u.T.world) (Start.frame k w);
     let one (u:T.state a) : Lemma (frame u /\ past u ==> ok u) =
