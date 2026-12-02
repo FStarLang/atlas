@@ -108,16 +108,23 @@ module Offer = Atlas.KeySchedule.ActiveNativeOffer
 let sampled (#s:Type0) (p:s -> CS.connection_state) (lim:N.limits)
   (k:N.kernel s{P.implements k p Client.contract}) (v:N.kernel CS.connection_state{P.setup p k v /\
     (forall name. SO.stored (v.init_client name) == None /\ Offer.invariant (v.init_client name))})
-  (a:N.strategy) (j:nat) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
-  Lemma (D.supported (T.experiment lim k a) (fun st -> Joint.covered (tracked (P.trace p st.T.past)) j st)) =
-  let inv (st:T.state s) = let ts = P.trace p st.past in P.steps Client.contract ts /\ Chain.chain ts /\ Start.firsts v ts in
-  let one (st:T.state s) : Lemma (inv st ==> Joint.covered (tracked (P.trace p st.past)) j st) =
-    if inv st then match Save.frozen j st.past with | None -> () | Some (i,w) ->
-      Save.exact i j st.past; let Some r = C.first i st.past in
-      P.first p i st.past; Client.first_steps v i (P.trace p st.past);
-      first v i (P.trace p st.past) (P.cut p r) w in
-  FStar.Classical.forall_intro one; P.provisioned p Client.contract lim k v a;
-  D.supported_mono (T.experiment lim k a) inv (fun st -> Joint.covered (tracked (P.trace p st.T.past)) j st)
+  (a:N.strategy) (cap:nat{lim.actions <= cap}) (j:nat) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
+  Lemma (D.supported (T.experiment lim k a) (fun st -> Joint.covered (tracked (P.trace p st.T.past)) cap j st)) =
+  let steps (st:T.state s) = let ts = P.trace p st.past in P.steps Client.contract ts /\ Chain.chain ts /\ Start.firsts v ts in
+  let short (st:T.state s) : prop = L.length st.T.past <= lim.actions in
+  let inv (st:T.state s) = steps st /\ short st in
+  let one (st:T.state s) : Lemma (requires inv st) (ensures Joint.covered (tracked (P.trace p st.past)) cap j st) =
+    match Save.frozen j st.past with | None -> () | Some _ ->
+      let l = Joint.captures st.past in let track = tracked (P.trace p st.past) in
+      let each (e:Save.candidate) : Lemma (L.mem e l ==> Joint.tracked_entry track e) =
+        if L.mem e l then (
+          Joint.captured_first st.past e; let Some r = C.first (fst e) st.past in
+          P.first p (fst e) st.past; Client.first_steps v (fst e) (P.trace p st.past);
+          first v (fst e) (P.trace p st.past) (P.cut p r) (snd e)) in
+      FStar.Classical.forall_intro each; Joint.for_all_mem (Joint.tracked_entry track) l in
+  FStar.Classical.forall_intro (FStar.Classical.move_requires one); P.provisioned p Client.contract lim k v a; T.action_bound lim k a;
+  D.supported_conj (T.experiment lim k a) steps short;
+  D.supported_mono (T.experiment lim k a) (fun st -> steps st /\ short st) (fun st -> Joint.covered (tracked (P.trace p st.T.past)) cap j st)
 
 let rec shares (ms:list (N.milestone N.Server)) : Tot (list Cr.x25519_public) (decreases ms) =
   match ms with | [] -> [] | N.ProducedServerFinished w::tl -> w.client_share::shares tl
@@ -176,19 +183,23 @@ let alarm (#s:Type0) (p:s -> CS.connection_state) (j:nat) (st:T.state s) =
 let protection (#s:Type0) (p:s -> CS.connection_state) (lim:N.limits)
   (k:N.kernel s{P.implements k p Client.contract}) (v:N.kernel CS.connection_state{P.setup p k v /\
     (forall name. SO.stored (v.init_client name) == None /\ Offer.invariant (v.init_client name))})
-  (a:N.strategy) (j:nat) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
-  Lemma (let play = T.experiment lim k a in D.probability play (Joint.excluded (policy p) j) == D.probability play (alarm p j)) =
-  let play = T.experiment lim k a in let ok (st:T.state s) : prop = Joint.covered (tracked (P.trace p st.past)) j st in
-  let left = D.indicator (Joint.excluded (policy p) j) in let right = D.indicator (alarm p j) in
+  (a:N.strategy) (cap:nat{lim.actions <= cap}) (j:nat) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
+  Lemma (let play = T.experiment lim k a in D.probability play (Joint.excluded (policy p) cap j) == D.probability play (alarm p j)) =
+  let play = T.experiment lim k a in let ok (st:T.state s) : prop = Joint.covered (tracked (P.trace p st.past)) cap j st in
+  let left = D.indicator (Joint.excluded (policy p) cap j) in let right = D.indicator (alarm p j) in
   let one (st:T.state s) : Lemma (ok st ==> left st == right st) =
-    match Save.frozen j st.past with | None | Some _ -> () in
-  sampled p lim k v a j (); FStar.Classical.forall_intro one;
+    match Save.frozen j st.past with | None -> () | Some e ->
+      let l = Joint.captures st.past in let ts = P.trace p st.past in
+      Joint.frozen_captured j st.past;
+      Joint.for_all_mem (Joint.tracked_entry (tracked ts)) l;
+      Joint.for_all_mem (Joint.tracked_entry (policy p st)) l in
+  sampled p lim k v a cap j (); FStar.Classical.forall_intro one;
   D.supported_mono play ok (fun st -> left st == right st); D.expect_supported_ext play left right
 
 let application (#s #u:Type0) (p:s -> CS.connection_state) (lim:N.limits)
   (k:N.kernel s{P.implements k p Client.contract}) (v:N.kernel CS.connection_state{P.setup p k v /\
     (forall name. SO.stored (v.init_client name) == None /\ Offer.invariant (v.init_client name))})
-  (r:Test.reduction u{Test.certified r}) (j:nat) (prefix:O.code Core.request Core.response Joint.view)
+  (r:Test.reduction u{Test.certified r /\ lim.actions <= r.reveals}) (j:nat) (prefix:O.code Core.request Core.response Joint.view)
   (law:D.dist (Joint.boundary s)) (_:unit{not TLS13.KEX.client_offers_hybrid}) :
   Lemma (requires D.supported law (Joint.monitored (policy p) j) /\
     D.equivalent (D.map fst law) (T.experiment lim k r.adversary.act) /\
@@ -196,17 +207,17 @@ let application (#s #u:Type0) (p:s -> CS.connection_state) (lim:N.limits)
     O.bind r.before r.after == O.bind prefix (Joint.finish r.adversary))
     (ensures (let a = r.adversary in let play = T.experiment lim k a.act in
       SSProve.Game.gap_le (Index.part play a false j) (Index.part play a true j)
-        (Test.cost r +. 2.0R *. (D.probability play (alarm p j) +. D.expect law (Joint.residual (policy p) a j))))) =
+        (Test.cost r +. 2.0R *. (D.probability play (alarm p j) +. D.expect law (Joint.residual (policy p) r.reveals a j))))) =
   [@@FStar.Attributes.inline_let_vc] let a = r.adversary in
   [@@FStar.Attributes.inline_let_vc] let play = T.experiment lim k a.act in
-  [@@FStar.Attributes.inline_let_vc] let tr = Joint.trace (policy p) a j law in
+  [@@FStar.Attributes.inline_let_vc] let tr = Joint.trace (policy p) r.reveals a j law in
   Joint.charged_simulation (policy p) r j prefix play law;
   Test.on_trace play j r tr;
   calc (==) {
     Test.charge r tr;
     == {assert (Test.charge r tr == Test.cost r +. 2.0R *. D.probability tr.law tr.bad) by (FStar.Tactics.trefl ())}
        Test.cost r +. 2.0R *. D.probability tr.law tr.bad;
-    == {Joint.exception_mass (policy p) a j law play} Test.cost r +.
-         2.0R *. (D.probability play (Joint.excluded (policy p) j) +. D.expect law (Joint.residual (policy p) a j));
-    == {protection p lim k v a.act j ()} Test.cost r +. 2.0R *. (D.probability play (alarm p j) +. D.expect law (Joint.residual (policy p) a j));
+    == {Joint.exception_mass (policy p) r.reveals a j law play} Test.cost r +.
+         2.0R *. (D.probability play (Joint.excluded (policy p) r.reveals j) +. D.expect law (Joint.residual (policy p) r.reveals a j));
+    == {protection p lim k v a.act r.reveals j ()} Test.cost r +. 2.0R *. (D.probability play (alarm p j) +. D.expect law (Joint.residual (policy p) r.reveals a j));
   }

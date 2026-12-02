@@ -190,7 +190,7 @@ let application (#t:Type0) (e:C.setup) (go:drive e) (law:draw e) (norm:normalize
     O.bind r.before r.after == Test.program m r.adversary view e.limits.actions (F.initial e)}) :
   Lemma (let play = T.experiment e.limits e.kernel e.strategy in let track = Origin.policy Ep.project in
     SSProve.Game.gap_le (Index.part play r.adversary false e.index) (Index.part play r.adversary true e.index)
-      (Core.cost r +. 2.0R *. D.expect (W.walk m e.limits.actions (F.initial e)) (Test.charge track r.adversary e.index view))) =
+      (Core.cost r +. 2.0R *. D.expect (W.walk m e.limits.actions (F.initial e)) (Test.charge track r.reveals r.adversary e.index view))) =
   let all (z:F.aligned e) (a:N.action) (l:T.state Ep.local -> Tot real) (r:E.result (F.state & DB.state) -> Tot real) :
     Lemma (W.local_law m z a l r) =
     if enabled e (F.control e z) a then active z a l r else quiet_law e go law norm z a l r in

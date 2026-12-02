@@ -188,9 +188,9 @@ let guarded (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:U.pro
   (bs:list (A.binding keys){Init.trusted time pub (A.directory bs)}) (f:E.parameters pub time n) (clock:SZ.t{SZ.v clock > 0})
   (tail:N.kernel EP.local{X.realizes f.x /\ H.realizes_p256 f.p256 /\ Guard.implements Domain.domain tail EP.project Check.spec})
   (_:unit{not TLS13.KEX.client_offers_hybrid}) (v:N.kernel CS.connection_state{P.setup EP.project (E.kernel keys bs f clock tail ()) v})
-  (b:N.limits) (a:N.strategy) (j:nat) :
+  (b:N.limits) (a:N.strategy) (cap:nat{b.actions <= cap}) (j:nat) :
   Lemma (let k = E.kernel keys bs f clock tail () in let play = T.experiment b k a in
-    D.probability play (Joint.excluded (O.policy EP.project) j) <=.
+    D.probability play (Joint.excluded (O.policy EP.project) cap j) <=.
     N.auth_probability b k a +. expense f.x b k a b.actions {T.past=[];world=N.initial b}) =
   [@@FStar.Attributes.inline_let_vc] let k = E.kernel keys bs f clock tail () in
   [@@FStar.Attributes.inline_let_vc] let play = T.experiment b k a in
@@ -198,17 +198,25 @@ let guarded (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:U.pro
   Init.profile clock time pub k v;
   Atlas.KeySchedule.ActiveClassicalClientProjection.projection keys bs f clock tail ();
   Atlas.KeySchedule.ActiveClassicalFirstReport.histories k v b a;
-  let left = D.indicator (Joint.excluded (O.policy EP.project) j) in
+  T.action_bound b k a;
+  let short (st:T.state EP.local) : prop = FStar.List.Tot.length st.T.past <= b.actions in
+  D.supported_conj play (Hist.client_history v) short;
+  let left = D.indicator (Joint.excluded (O.policy EP.project) cap j) in
   let right = D.indicator (O.alarm EP.project j) in
-  let each (st:T.state EP.local) : Lemma (Hist.client_history v st ==> left st == right st) =
-    if Hist.client_history v st then match Save.frozen j st.past with | None -> () | Some (i,w) ->
-      Save.exact i j st.past; let Some r = Cut.first i st.past in
-      P.first EP.project i st.past; Client.first_steps v i (P.trace EP.project st.past);
-      O.first v i (P.trace EP.project st.past) (P.cut EP.project r) w in
-  FStar.Classical.forall_intro each;
-  D.supported_mono play (Hist.client_history v) (fun st -> left st == right st);
+  let each (st:T.state EP.local) : Lemma (requires Hist.client_history v st /\ short st) (ensures left st == right st) =
+      match Save.frozen j st.past with | None -> () | Some _ ->
+      let l = Joint.captures st.past in let ts = P.trace EP.project st.past in
+      let one (e:Save.candidate) : Lemma (FStar.List.Tot.mem e l ==> O.tracked ts (snd e)) =
+        if FStar.List.Tot.mem e l then (
+          Joint.captured_first st.past e; let Some r = Cut.first (fst e) st.past in
+          P.first EP.project (fst e) st.past; Client.first_steps v (fst e) ts;
+          O.first v (fst e) ts (P.cut EP.project r) (snd e)) in
+      FStar.Classical.forall_intro one; Joint.frozen_captured j st.past;
+      Joint.for_all_mem (Joint.tracked_entry (O.policy EP.project st)) l in
+  FStar.Classical.forall_intro (FStar.Classical.move_requires each);
+  D.supported_mono play (fun st -> Hist.client_history v st /\ short st) (fun st -> left st == right st);
   calc (<=.) {
-    D.probability play (Joint.excluded (O.policy EP.project) j);
+    D.probability play (Joint.excluded (O.policy EP.project) cap j);
     == { D.expect_supported_ext play left right } D.probability play (O.alarm EP.project j);
     <=. { nomination keys bs f clock tail () b a j }
       N.auth_probability b k a +. expense f.x b k a b.actions {T.past=[];world=N.initial b};
@@ -228,7 +236,7 @@ let application (#u:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
   (bs:list (A.binding keys){Init.trusted time pub (A.directory bs)}) (f:E.parameters pub time n) (clock:SZ.t{SZ.v clock > 0})
   (tail:N.kernel EP.local{X.realizes f.x /\ H.realizes_p256 f.p256 /\ Guard.implements Domain.domain tail EP.project Check.spec})
   (_:unit{not TLS13.KEX.client_offers_hybrid}) (v:N.kernel CS.connection_state{P.setup EP.project (E.kernel keys bs f clock tail ()) v})
-  (b:N.limits) (r:Test.reduction u{Test.certified r}) (j:nat) (prefix:Oracle.code Core.request Core.response Joint.view)
+  (b:N.limits) (r:Test.reduction u{Test.certified r /\ b.actions <= r.reveals}) (j:nat) (prefix:Oracle.code Core.request Core.response Joint.view)
   (law:D.dist (Joint.boundary EP.local)) :
   Lemma (requires D.supported law (Joint.monitored (O.policy EP.project) j) /\
     D.equivalent (D.map fst law) (T.experiment b (E.kernel keys bs f clock tail ()) r.adversary.act) /\
@@ -237,21 +245,21 @@ let application (#u:Type0) (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:p
     (ensures (let k = E.kernel keys bs f clock tail () in let a = r.adversary in let play = T.experiment b k a.act in
       SSProve.Game.gap_le (Index.part play a false j) (Index.part play a true j)
         (Test.cost r +. 2.0R *. (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b) +.
-          D.expect law (Joint.residual (O.policy EP.project) a j))))) =
+          D.expect law (Joint.residual (O.policy EP.project) r.reveals a j))))) =
   [@@FStar.Attributes.inline_let_vc] let k = E.kernel keys bs f clock tail () in
   [@@FStar.Attributes.inline_let_vc] let a = r.adversary in
   [@@FStar.Attributes.inline_let_vc] let play = T.experiment b k a.act in
   [@@FStar.Attributes.inline_let_vc] let track = O.policy EP.project in
-  [@@FStar.Attributes.inline_let_vc] let tr = Joint.trace track a j law in
+  [@@FStar.Attributes.inline_let_vc] let tr = Joint.trace track r.reveals a j law in
   Joint.charged_simulation track r j prefix play law; Test.on_trace play j r tr;
   calc (<=.) {
     Test.charge r tr;
     == { assert (Test.charge r tr == Test.cost r +. 2.0R *. D.probability tr.law tr.bad) by (FStar.Tactics.trefl ()) }
        Test.cost r +. 2.0R *. D.probability tr.law tr.bad;
-    == { Joint.exception_mass track a j law play } Test.cost r +. 2.0R *. (D.probability play (Joint.excluded track j) +. D.expect law (Joint.residual track a j));
-    <=. { guarded keys bs f clock tail () v b a.act j;
-      twice (Test.cost r) (D.probability play (Joint.excluded track j))
+    == { Joint.exception_mass track r.reveals a j law play } Test.cost r +. 2.0R *. (D.probability play (Joint.excluded track r.reveals j) +. D.expect law (Joint.residual track r.reveals a j));
+    <=. { guarded keys bs f clock tail () v b a.act r.reveals j;
+      twice (Test.cost r) (D.probability play (Joint.excluded track r.reveals j))
         (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b))
-        (D.expect law (Joint.residual track a j)) } Test.cost r +. 2.0R *.
-      (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b) +. D.expect law (Joint.residual track a j));
+        (D.expect law (Joint.residual track r.reveals a j)) } Test.cost r +. 2.0R *.
+      (N.auth_probability b k a.act +. expense f.x b k a.act b.actions (origin b) +. D.expect law (Joint.residual track r.reveals a j));
   }

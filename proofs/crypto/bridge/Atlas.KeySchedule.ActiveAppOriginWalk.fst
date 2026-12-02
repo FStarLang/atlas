@@ -147,7 +147,7 @@ let application (#t:Type0) (e:C.setup) (go:CW.drive e) (run:draw e) (norm:CW.nor
     O.bind red.before red.after == Test.program m red.adversary CW.view e.limits.actions (initial e)}) :
   Lemma (let play = T.experiment e.limits e.kernel e.strategy in let track = Origin.policy Ep.project in
     SSProve.Game.gap_le (Index.part play red.adversary false e.index) (Index.part play red.adversary true e.index)
-      (Core.cost red +. 2.0R *. D.expect (W.walk m e.limits.actions (initial e)) (Test.charge track red.adversary e.index CW.view))) =
+      (Core.cost red +. 2.0R *. D.expect (W.walk m e.limits.actions (initial e)) (Test.charge track red.reveals red.adversary e.index CW.view))) =
   let all (z:state e) (a:N.action) (l:T.state Ep.local -> Tot real) (r:E.result (F.state & DB.state) -> Tot real) :
     Lemma (W.local_law m z a l r) =
     if CW.enabled e (F.control e z) a then active z a l r else quiet_law e go run norm z a l r in
