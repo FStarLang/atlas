@@ -304,7 +304,9 @@ modes and levels.
    their model), so `CD.risk = 0` (`ActiveAppReplayWalk.blind_cost`).
 3. A later honest share equal to an earlier one (slot overwrite) is charged
    as a collision of honest values, like their `UNQdh` aborts. It is not
-   excluded. Still to do.
+   excluded. Done (c52e6cfb): `X25519Preimage.point`/`startup_risk` charge
+   each new startup/refresh share against every prior Core share
+   (`64*2^-256` each), summed in `ActiveAppShareCount`.
 
 ## Where the checked proof stops
 
