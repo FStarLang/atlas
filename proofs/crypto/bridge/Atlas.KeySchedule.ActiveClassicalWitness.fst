@@ -278,6 +278,51 @@ let idles (#c:pos) (pub:N.public_setup) (fuel time:SZ.t) (keys:U.provisioning c)
       (fun q -> D.expect (Prog.play keys input v (resume q) (Audit.signed keys i cell q st)) test)
   with ()
 
+// The game drives only with positive work, so a fallback needs to serve only
+// there: `positive gap` wraps it to idle at work 0, where the contract is vacuous.
+let positive (gap:N.kernel E.local) : N.kernel E.local =
+  let drive (r:N.role) (ep:E.local) (h:N.rng_history) (input:B.bytes) (cap work:nat) :
+    Tot (law:N.law (N.quantum E.local r (B.length input) cap){D.supported law (fun q -> L.length q.attempts <= work)}) =
+    if work = 0 then D.Return (idle r ep (B.length input) cap) else gap.drive r ep h input cap work in
+  {gap with N.drive=drive}
+
+let serving_positive (spec:N.kernel CS.connection_state) (gap:N.kernel E.local) =
+  forall (ep:E.local) (h:N.rng_history) (bytes:B.bytes) (cap:nat) (w:pos). Server.domain spec N.Server ep ==>
+    D.supported (gap.drive N.Server ep h bytes cap w) (contracted spec N.Server ep h bytes cap w)
+
+let serves_positive (#c:pos) (spec:N.kernel CS.connection_state) (keys:U.provisioning c)
+  (input:Prefix.cv_input TB.limit) (v:V.verifier) (gap:N.kernel E.local) (srv:Mon.drive E.local c) =
+  serving_positive spec gap /\
+  (forall i (cell:N.cell E.local{cell.N.side == N.Server}) hist bytes cap (fuel:pos).
+    D.supported (gap.drive cell.N.side cell.N.local hist bytes cap fuel) (fun q -> NR.fits TB.limit (J.batch i cell q))) /\
+  (forall i (cell:N.cell E.local{cell.N.side == N.Server}) hist bytes cap (fuel:pos) budget
+    (resume:N.quantum E.local cell.N.side (B.length bytes) cap -> Scheduler.bounded TB.limit c budget)
+    (st:U.state TB.limit c) test.
+    Live.guard (Server.domain spec) E.project spec cell.N.side cell.N.intended cell.N.local ==>
+    D.expect (Prog.play keys input v (srv i cell hist bytes cap fuel budget resume) st) test ==
+    D.expect (gap.drive cell.N.side cell.N.local hist bytes cap fuel)
+      (fun q -> D.expect (Prog.play keys input v (resume q) (Audit.signed keys i cell q st)) test))
+
+let positive_serves (#c:pos) (spec:N.kernel CS.connection_state) (keys:U.provisioning c)
+  (input:Prefix.cv_input TB.limit) (v:V.verifier) (gap:N.kernel E.local) (srv:Mon.drive E.local c) :
+  Lemma (requires serves_positive spec keys input v gap srv) (ensures serves spec keys input v (positive gap) srv) =
+  let sv = positive gap in
+  introduce forall (ep:E.local) (h:N.rng_history) (bytes:B.bytes) (cap w:nat). Server.domain spec N.Server ep ==>
+    D.supported (sv.drive N.Server ep h bytes cap w) (contracted spec N.Server ep h bytes cap w)
+  with introduce _ ==> _ with (if w = 0 then () else ());
+  assert (serving spec sv)
+
+// `witness_given` from a fallback that need serve only positive-work drives.
+let witness_positive (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
+  (q:Sec.parameters) (pub:N.public_setup) (keys:U.provisioning c)
+  (bs:list (A.binding keys){Init.trusted time pub (A.directory bs) /\ Pre.bounded_directory (A.directory bs) /\
+    pub.certificates == N.public_directory (A.directory bs)})
+  (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) (gap:N.kernel E.local) (srv:Mon.drive E.local c)
+  (_:squash (serves_positive (spec_for pub (A.directory bs) fuel time) keys (Prefix.concrete_input TB.limit) (verifier keys bs) gap srv)) :
+  GTot (witnessed time fuel u q pub keys bs) =
+  positive_serves (spec_for pub (A.directory bs) fuel time) keys (Prefix.concrete_input TB.limit) (verifier keys bs) gap srv;
+  witness time fuel u q pub keys bs width other (positive gap) srv
+
 // The configuration premises are jointly satisfiable, with no assumption
 // beyond the cryptographic parameters `q` and the public setup.
 let empty (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})

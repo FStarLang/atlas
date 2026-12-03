@@ -3,6 +3,21 @@
 **`keyschedule_crypto_proof` | full `verify-classical` green (native BDEFKK reveals closed).**
 
 Current status, newest first:
+- **Zero-work premise defect fixed.** The server clause of
+  `ActiveSigningSource.contract` (and so `ActiveClassicalWitness.serves`)
+  quantified over every drive, including `work = 0`. At a signing gate every
+  valid server step yields a signing `Attempt`, but a zero-work drive has
+  room for none, so the premise could fail for a reason the game never
+  exercises. The game drives only with `work = min per_drive work_left > 0`.
+  The clause now reads `fuel > 0 ==> ...`. Its consumers on past ticks
+  (`derive_steps`) take `ActiveSigningSource.positive ts`, which every valid
+  trace satisfies (`valid_positive`, preserved by projection), and the
+  eliminators (`ActiveServerApartDrive.sourced`/`drive`, the `silence` field
+  of `ActiveAppApartWalk.apart`) take `pos` work. This weakens a premise of
+  every theorem, so it strengthens them. `ActiveClassicalWitness.positive`
+  wraps any fallback to idle at work 0, and `witness_positive` (exported as
+  `ClassicalSecurity.configured_positive`) needs only `serves_positive`:
+  `serves` restricted to positive-work drives.
 - **Configuration premises are satisfiable (non-vacuity witness).**
   [`ActiveClassicalWitness`](Atlas.KeySchedule.ActiveClassicalWitness.fst)
   builds, through `HB.provision`, a `S.checked` provision with

@@ -84,5 +84,8 @@ let key_schedule_security = TLS.Security.bound
 // a total server driver); `configurable` discharges it for an empty directory.
 let configured_with #c time fuel q pub keys bs width other sv srv serving =
   Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.witness_given #c time fuel () q pub keys bs width other sv srv serving
+// The same, from a fallback that need serve only positive-work drives.
+let configured_positive #c time fuel q pub keys bs width other gap srv serving =
+  Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.witness_positive #c time fuel () q pub keys bs width other gap srv serving
 let configurable #c time fuel q pub keys width other =
   Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.empty #c time fuel () q pub keys width other
