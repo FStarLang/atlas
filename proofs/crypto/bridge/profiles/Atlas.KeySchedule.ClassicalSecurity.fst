@@ -76,3 +76,13 @@ let explicit_nominated_records #c p time fuel =
 // real key schedule is indistinguishable from the ideal output
 // functionality where honest outputs are uniform.
 let key_schedule_security = TLS.Security.bound
+
+// Non-vacuity of the configuration premise of `authentication`, the secrecy
+// and the record theorems: concrete parameters, reduction helper and client
+// residue realize a configured provision. `configured_with` needs only a
+// server fallback meeting `ActiveClassicalWitness.serves` (supplied in full by
+// a total server driver); `configurable` discharges it for an empty directory.
+let configured_with #c time fuel q pub keys bs width other sv srv serving =
+  Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.witness_given #c time fuel () q pub keys bs width other sv srv serving
+let configurable #c time fuel q pub keys width other =
+  Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.empty #c time fuel () q pub keys width other

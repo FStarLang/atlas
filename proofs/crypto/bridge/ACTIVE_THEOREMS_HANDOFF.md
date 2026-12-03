@@ -3,6 +3,30 @@
 **`keyschedule_crypto_proof` | full `verify-classical` green (native BDEFKK reveals closed).**
 
 Current status, newest first:
+- **Configuration premises are satisfiable (non-vacuity witness).**
+  [`ActiveClassicalWitness`](Atlas.KeySchedule.ActiveClassicalWitness.fst)
+  builds, through `HB.provision`, a `S.checked` provision with
+  `HB.configured x s q`, `x.pub == pub`, `x.keys == keys`, `x.aliases == bs`
+  for any trusted, bounded directory and any `Sec.parameters q`. Every
+  `EP.parameters` field is the verified concrete instance (`tools`), the
+  reduction helper is `Pub.native_helpers` at `Sig.verifier_limit`, and the
+  client residue stalls (every client stage is handled by the concrete
+  layers above it). All client-side and setup premises of `HB.provision`
+  (`Client.matches`, `fits_kernel`, the offer and source `implements`,
+  `raw_law`, `P.setup`, `Sig.verifiers`, the `p.run` equation) are proved.
+  `witness` (exported as `ClassicalSecurity.configured_with`) leaves one
+  premise, `serves`: a server fallback for states the concrete server layers
+  do not handle, which must step the real `HandshakeTrace` for installed
+  sources, fit the transcript bound and satisfy the report law. No generic
+  no-op server step exists (`Source.acts` requires a valid server step from
+  every running state), so `serves` is exactly server-driver totality, i.e.
+  obligation (b) below. `empty` (exported as `ClassicalSecurity.configurable`)
+  discharges it for an empty directory, where the source contract is vacuous:
+  the configured premises, the concrete parameters and the client stack are
+  jointly consistent unconditionally. A point mass at the witness meets the
+  `D.supported d (configured ...)` premise of `authentication`,
+  `explicit_secrecy` and `explicit_nominated_records`; `HB.reductions`,
+  `Sec.usable` and the primitive premises remain cryptographic assumptions.
 - **Native BDEFKK key-reveal parity is end to end (658ff311..43fb4856).**
   The native App0 distinguisher is now
   `N.tester = history -> sid -> reveals -> option app_keys -> law bool`:
@@ -93,8 +117,10 @@ Current status, newest first:
   `charged_nominated_records`).
   Remaining end-to-end obligations: (a) installed duplex records in the
   native experiment (step 3 below; the record script still starts after
-  nomination), (b) inhabitation of `S.checked` by the buffered Pulse driver
-  (`ActiveClassicalSampled` constructor premises), (c) BDEFKK parity on
+  nomination), (b) inhabitation of `S.checked` for a non-empty directory: reduced by
+  `ActiveClassicalWitness.witness` to server-driver totality (`serves`),
+  which the buffered Pulse server driver must supply; unconditional for the
+  empty directory (`ActiveClassicalWitness.empty`), (c) BDEFKK parity on
   key independence is done (native reveals, entry at the top).
 - **Sampled App0 secrecy is end to end (fb4e5929).**
   `ClassicalSecurity.sampled_secrecy` (= `ActiveAppTopSecrecy.application`)
