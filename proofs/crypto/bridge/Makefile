@@ -104,6 +104,7 @@ _cache/Atlas.KeySchedule.ActiveClassicalServerDispatch.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalPairDispatch.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalPairLocal.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalHandshakeBound.fst.checked \
+_cache/Atlas.KeySchedule.ActiveClassicalWitness.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalRecordBound.fst.checked \
 _cache/Atlas.KeySchedule.ActiveSharedFlight.fst.checked \
 _cache/Atlas.KeySchedule.ActiveServerFinishedInterpreter.fst.checked \
