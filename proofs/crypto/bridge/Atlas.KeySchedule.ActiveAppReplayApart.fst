@@ -157,7 +157,7 @@ let silence (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (keys:Prov.
   (sh:Tl.shape) (profile:unit{profiled f sh tail}) (v:N.kernel CS.connection_state) (e:setup keys bs f clock tail v)
   (z:BW.state e (domain keys bs f clock tail sh profile v e)) (i:N.sid)
   (c:N.cell Ep.local{(fst (fst z)).T.world.N.at i == Some c /\ c.N.live /\ c.N.side == N.Server /\ AS.apart c.N.local.Ep.conn})
-  (h:N.rng_history) (input:B.bytes) (cap fuel:nat) :
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (fuel:pos) :
   Lemma (D.supported (e.C.kernel.N.drive N.Server c.N.local h input cap fuel) AD.result) =
   let st = fst (fst z) in
   assert (SS.sourced v st.T.world); assert (SS.held v c);

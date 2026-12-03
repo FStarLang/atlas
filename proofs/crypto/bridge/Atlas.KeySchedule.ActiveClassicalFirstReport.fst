@@ -57,6 +57,7 @@ private let classify (v:N.kernel CS.connection_state{CP.trust v /\ Source.initia
   P.first E.project i st.past; P.violation E.project raw;
   P.chain E.project st.past; P.starts E.project k v st.past;
   client_steps ts; CP.trace_steps v ts; Client.first_steps v i ts;
+  Source.valid_positive k st.past; Source.trace_positive E.project st.past;
   Source.derive_steps v ts; Server.derive v ts; Server.prefix i ts r;
   assert (CP.receipt v ts i);
   let Some pt = r.intended in Source.sources v ts i r pt; CP.authorized v r pt;

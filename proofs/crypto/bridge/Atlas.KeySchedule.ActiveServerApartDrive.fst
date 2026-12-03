@@ -40,7 +40,7 @@ let sourced (v:N.kernel CS.connection_state) (inv:Guard.domain E.local)
   (k:N.kernel E.local{Guard.implements inv k E.project (Src.contract v)})
   (ep:E.local{inv N.Server ep /\ AS.apart ep.E.conn})
   (src:Auth.source{Src.installed v src /\ (E.project ep).cs_model.model_config == src.cfg})
-  (h:N.rng_history) (input:B.bytes) (cap work:nat)
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos)
   : Lemma (D.supported (k.drive N.Server ep h input cap work) (fun q -> inv N.Server q.local' /\ result q)) =
   Guard.at inv E.project (Src.contract v) k N.Server ep h input cap work;
   let each (q:N.quantum E.local N.Server (B.length input) cap) :
@@ -57,7 +57,7 @@ let drive (v:N.kernel CS.connection_state{Src.initializes v}) (inv:Guard.domain 
   (st:T.state E.local{T.invariant k st /\ P.steps (Src.contract v) (P.trace E.project st.past)})
   (i:N.sid) (c:N.cell E.local{st.world.at i == Some c /\ c.live /\ c.side == N.Server /\ inv N.Server c.local /\
     AS.apart c.local.E.conn})
-  (h:N.rng_history) (input:B.bytes) (cap work:nat)
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos)
   : Lemma (D.supported (k.drive N.Server c.local h input cap work) (fun q -> inv N.Server q.local' /\ result q)) =
   Src.live_source_from_steps E.project v k st i c;
   eliminate exists (src:Auth.source). Src.installed v src /\ c.intended == Some src.cred.verification_point /\

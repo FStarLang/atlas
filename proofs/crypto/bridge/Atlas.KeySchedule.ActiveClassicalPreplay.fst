@@ -460,6 +460,7 @@ let covers (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (s:U.provisi
       Guard.from_history inv E.project (Src.contract v) k st;
       (if received ep then (
         P.chain E.project st.past; P.starts E.project k v st.past;
+        Src.valid_positive k st.past; Src.trace_positive E.project st.past;
         Src.derive_steps v (P.trace E.project st.past);
         later s bs f fuel tail () i st.past;
         assert (Chain.slot st.world st.past i);

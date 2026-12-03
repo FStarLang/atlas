@@ -94,7 +94,7 @@ module Frontier = Atlas.KeySchedule.ActiveIssuanceFrontier
 module F = TLS.OutputFunctionality
 
 let authorized (k:N.kernel CS.connection_state{init k}) (past:list FC.tick) (t:FC.tick) (s:TLS.Components.state)
-  : Lemma (requires (let ts = t::past in Start.firsts k ts /\ Chain.chain ts /\ P.steps Client.contract ts /\ P.steps (S.contract k) ts))
+  : Lemma (requires (let ts = t::past in Start.firsts k ts /\ Chain.chain ts /\ P.steps Client.contract ts /\ P.steps (S.contract k) ts /\ S.positive ts))
     (ensures (let ts = t::past in match Ex.issuance_at s t with
       | Ex.NoIssuance -> True | Ex.Honest h | Ex.NeedsPeerClassification h _ _ ->
         Frontier.allowed ts (F.Fresh h) /\ (forall v. Frontier.allowed ts (F.Chosen h v)))) =
@@ -115,7 +115,7 @@ module C = TLS13.Crypto.Spec
 module Slots = Atlas.KeySchedule.ActiveOutputSlots
 
 let valid (k:N.kernel CS.connection_state) (ts:list FC.tick) =
-  Start.firsts k ts /\ Chain.chain ts /\ P.steps Client.contract ts /\ P.steps (S.contract k) ts
+  Start.firsts k ts /\ Chain.chain ts /\ P.steps Client.contract ts /\ P.steps (S.contract k) ts /\ S.positive ts
 
 // Route by the public-hello handle of the connection being driven, not by
 // the Finished key in the post-run signing ledger.

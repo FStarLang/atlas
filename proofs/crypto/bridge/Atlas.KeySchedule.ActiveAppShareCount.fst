@@ -70,6 +70,7 @@ let at_state (v:N.kernel CS.connection_state{Source.initializes v /\ SP.initiali
   Guard.from_history inv EP.project (Source.contract v) k st;
   let ts = P.trace EP.project st.past in
   P.chain EP.project st.past; P.starts EP.project k v st.past; P.logs EP.project st.past;
+  Source.valid_positive k st.past; Source.trace_positive EP.project st.past;
   Source.derive_steps v ts; SP.derive v ts; bounded ts
 
 private let mono (#a:Type0) (d:D.dist a) (p q:a -> Tot bool) :

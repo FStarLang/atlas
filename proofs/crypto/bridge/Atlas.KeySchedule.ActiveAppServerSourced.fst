@@ -55,7 +55,7 @@ private let fresh (v:N.kernel CS.connection_state) (k:N.kernel E.local{facts v k
   | _ -> ()
 
 private let driven (v:N.kernel CS.connection_state) (k:N.kernel E.local{facts v k}) (c:N.cell E.local{held v c /\ c.live})
-  (h:N.rng_history) (input:B.bytes) (cap work:nat) (q:N.quantum E.local c.side (B.length input) cap)
+  (h:N.rng_history) (input:B.bytes) (cap:nat) (work:pos) (q:N.quantum E.local c.side (B.length input) cap)
   : Lemma (requires Server.domain v c.side q.local' /\
       Src.contract v c.side (E.project c.local) h input cap work (P.quantum E.project q))
     (ensures held v ({c with local=q.local'; live=(q.outcome = N.Running)})) =

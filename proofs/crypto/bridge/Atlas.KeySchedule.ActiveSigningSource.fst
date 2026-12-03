@@ -97,9 +97,29 @@ private let rec absent (sid:N.sid) (ts:list F.tick) (src:A.source)
   | C.Quiet _::tl | C.Ran _ _ _ _ _ _::tl -> absent sid tl src
 
 let contract (k:N.kernel CS.connection_state) : P.contract CS.connection_state =
-  fun r st _ input cap _ q -> match r with
+  fun r st _ input cap fuel q -> match r with
   | N.Client -> True
-  | N.Server -> forall src. installed k src /\ st.cs_model.model_config == src.A.cfg ==> acts src st q
+  // The game drives only with positive work (`N.follow`), so nothing is asked at fuel 0.
+  | N.Server -> fuel > 0 ==> (forall src. installed k src /\ st.cs_model.model_config == src.A.cfg ==> acts src st q)
+
+// Every recorded drive ran with positive work, as in every valid trace.
+let rec positive (#s:Type0) (ts:list (C.tick s)) : prop =
+  match ts with
+  | [] -> True
+  | C.Quiet _::tl -> positive tl
+  | C.Ran _ _ _ _ fuel _::tl -> fuel > 0 /\ positive tl
+
+let rec valid_positive (#s:Type0) (k:N.kernel s) (ts:list (C.tick s))
+  : Lemma (requires C.valid k ts) (ensures positive ts) (decreases ts) =
+  match ts with
+  | [] -> ()
+  | C.Quiet _::tl | C.Ran _ _ _ _ _ _::tl -> valid_positive k tl
+
+let rec trace_positive (#a #b:Type0) (p:a -> b) (ts:list (C.tick a))
+  : Lemma (requires positive ts) (ensures positive (P.trace p ts)) (decreases ts) =
+  match ts with
+  | [] -> ()
+  | C.Quiet _::tl | C.Ran _ _ _ _ _ _::tl -> trace_positive p tl
 
 private let advance (k:N.kernel CS.connection_state) (prior:list F.tick) (i:N.sid)
   (c:N.cell CS.connection_state{c.side == N.Server}) (input:B.bytes) (cap fuel:nat)
@@ -125,7 +145,7 @@ private let advance (k:N.kernel CS.connection_state) (prior:list F.tick) (i:N.si
       (q.outcome == N.Running ==> a.after.cs_model.model_config == a.before.cs_model.model_config) with src s and ())
 
 let rec derive_steps (k:N.kernel CS.connection_state{initializes k}) (ts:list F.tick)
-  : Lemma (requires P.steps (contract k) ts /\ Start.firsts k ts /\ Chain.chain ts)
+  : Lemma (requires P.steps (contract k) ts /\ positive ts /\ Start.firsts k ts /\ Chain.chain ts)
     (ensures Server.steps ts /\ (forall i. slot k i ts)) (decreases ts) =
   match ts with
   | [] -> ()
@@ -172,7 +192,7 @@ private let rec ordinary (k:N.kernel CS.connection_state{endpoint k}) (ts:list F
 let derive (k:N.kernel CS.connection_state{initializes k /\ endpoint k}) (ts:list F.tick)
   : Lemma (requires C.valid k ts /\ Start.firsts k ts /\ Chain.chain ts)
     (ensures Server.steps ts /\ (forall i. slot k i ts)) =
-  ordinary k ts; derive_steps k ts
+  ordinary k ts; valid_positive k ts; derive_steps k ts
 
 private let rec signer_slot (ts:list F.tick{Chain.chain ts}) (id:N.sid) (p:N.point) (a:N.signing_attempt)
   : Lemma (requires L.memP (id,p,a) (C.ledger ts))
@@ -234,6 +254,7 @@ let live_source_from_steps (#s:Type0) (p:s -> CS.connection_state) (v:N.kernel C
     (p c.local).cs_model.model_config == src.cfg) =
   let ts = P.trace p st.past in
   P.chain p st.past; P.starts p k v st.past;
+  valid_positive k st.past; trace_positive p st.past;
   derive_steps v ts; P.last p i st.past;
   assert (Chain.slot st.world st.past i /\ Start.fresh k st.world st.past i);
   match Chain.last i st.past with
@@ -265,9 +286,16 @@ let projected_sources (#s:Type0) (p:s -> CS.connection_state) (b:N.limits)
   : Lemma (D.supported (T.experiment b k a) (fun st ->
     let ts = P.trace p st.T.past in F.native ts /\
     (forall i (r:C.cut s) (pt:N.point). C.first i st.past == Some r ==> A.sources ts (P.cut p r) pt))) =
-  let ok (st:T.state s) = let ts = P.trace p st.past in
+  let base (st:T.state s) = let ts = P.trace p st.past in
     P.steps (contract v) ts /\ Chain.chain ts /\ Start.firsts v ts in
+  let pos (st:T.state s) = positive (P.trace p st.past) in
+  let ok (st:T.state s) = base st /\ pos st in
   P.provisioned p (contract v) b k v a;
+  let each (st:T.state s) : Lemma (T.invariant k st ==> pos st) =
+    if T.invariant k st then (valid_positive k st.past; trace_positive p st.past) in
+  FStar.Classical.forall_intro each;
+  D.supported_mono (T.experiment b k a) (T.invariant k) pos;
+  D.supported_conj (T.experiment b k a) base pos;
   let one (st:T.state s) : Lemma (ok st ==> (let ts = P.trace p st.past in F.native ts /\
     (forall i (r:C.cut s) (pt:N.point). C.first i st.past == Some r ==> A.sources ts (P.cut p r) pt))) =
     if ok st then (

@@ -56,7 +56,7 @@ module P = Atlas.KeySchedule.ActiveTraceProjection
 
 let projected (k:N.kernel E.local) (v:N.kernel CS.connection_state{P.setup E.project k v /\
   Server.initializes v /\ Src.initializes v})
-  (st:T.state E.local{Start.tracks k st.world st.past /\ P.steps (Src.contract v) (P.trace E.project st.past)}) (i:N.sid)
+  (st:T.state E.local{T.invariant k st /\ P.steps (Src.contract v) (P.trace E.project st.past)}) (i:N.sid)
   (c:N.cell E.local{st.world.at i == Some c /\ c.side == N.Server /\ c.live}) :
   Lemma (Some? c.intended /\ F.provisioned c.local.conn (Some?.v c.intended)) =
   match Chain.last i st.past with
@@ -70,6 +70,7 @@ let projected (k:N.kernel E.local) (v:N.kernel CS.connection_state{P.setup E.pro
     assert (Chain.slot st.world st.past i);
     let ts = P.trace E.project st.past in
     P.last E.project i st.past; P.starts E.project k v st.past; P.chain E.project st.past;
+    Src.valid_positive k st.past; Src.trace_positive E.project st.past;
     Src.derive_steps v ts; Server.resumed v ts i c.intended c.local.conn
 
 let live (k:N.kernel E.local) (v:N.kernel CS.connection_state{P.setup E.project k v /\

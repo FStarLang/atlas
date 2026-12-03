@@ -281,7 +281,7 @@ noeq type apart (e:C.setup) (dom:BW.domain e) = {
   sound:z:BW.state e dom -> i:N.sid -> Lemma (match known (F.control e z) i with
     | None -> True | Some v -> St.fits ((fst (fst z)).T.world.N.at i) v);
   silence:z:BW.state e dom -> i:N.sid -> c:N.cell Ep.local{(fst (fst z)).T.world.N.at i == Some c /\ c.N.live /\
-      c.N.side == N.Server /\ AS.apart c.N.local.Ep.conn} -> h:N.rng_history -> input:B.bytes -> cap:nat -> fuel:nat ->
+      c.N.side == N.Server /\ AS.apart c.N.local.Ep.conn} -> h:N.rng_history -> input:B.bytes -> cap:nat -> fuel:pos ->
     Lemma (D.supported (e.kernel.N.drive N.Server c.N.local h input cap fuel) AD.result);
   full_plain:z:BW.state e dom -> st:St.store{St.sound (fst (fst z)).T.world st /\
       tagged dom.BW.tag (fst (fst z)).T.world.N.public_log st /\ dom.BW.full (fst (fst z)).T.world st} ->
