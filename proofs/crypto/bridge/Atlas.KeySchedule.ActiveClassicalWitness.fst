@@ -2,10 +2,11 @@ module Atlas.KeySchedule.ActiveClassicalWitness
 
 // Non-vacuity of the configuration premises of the classical theorems.
 // `witness` builds a `S.checked` provision with `HB.configured` from concrete
-// parameters, a concrete reduction helper and a stalling client residue. The
-// only assumption left is `serves`: a server fallback for the states that the
-// concrete endpoint layers do not handle. `empty` discharges it for the empty
-// directory, so the premises are jointly satisfiable.
+// parameters, a concrete reduction helper and a stalling client residue,
+// given a server fallback satisfying `serves` for the states that the
+// concrete endpoint layers do not handle. `any` supplies the idle fallback,
+// which serves for every trusted, bounded directory (`Source.acts` admits
+// stutter steps), so the premises hold unconditionally.
 
 module N = Atlas.KeySchedule.ActiveHandshake
 module E = Atlas.KeySchedule.ActiveBufferedEndpoint
@@ -211,22 +212,31 @@ let verifier (#c:pos) (keys:U.provisioning c) (bs:list (A.binding keys)) =
 type witnessed (#c:pos) (time:SZ.t) (fuel:SZ.t) (u:unit{not TLS13.KEX.client_offers_hybrid}) (q:Sec.parameters)
   (pub:N.public_setup) (keys:U.provisioning c) (bs:list (A.binding keys)) =
   p:Pub.implementation E.local c{p.project == E.project} & s:HB.settings &
-  x:S.checked p time fuel TB.limit u{HB.configured x s q /\ x.pub == pub /\ x.keys == keys /\ x.aliases == bs}
+  x:S.checked p time fuel TB.limit u{HB.configured x s q /\ x.pub == pub /\ x.keys == keys /\ x.aliases == bs /\
+    Atlas.KeySchedule.ActiveAppReadLocal.host_bound <= x.S.tools.EP.names}
+
+// The settings that `witness_with` provisions.
+let settings_for (fuel time:SZ.t) (pub:N.public_setup) (width:nat -> nat) (other:SZ.t{SZ.v other > 0})
+  (dec:Read.decoder) (sv:N.kernel E.local) : HB.settings =
+  {HB.blank=(Init.init fuel time pub).Scheduler.client B.empty;rest=base sv;decoder=dec;width;other}
 
 // Every configuration premise of the classical theorems is met by concrete
-// parameters, given only a server fallback `sv`/`srv` satisfying `serves`.
-let witness (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
+// parameters and any record decoder realizing the specification, given only a
+// server fallback `sv`/`srv` satisfying `serves`.
+let witness_with (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
   (q:Sec.parameters) (pub:N.public_setup) (keys:U.provisioning c)
   (bs:list (A.binding keys){Init.trusted time pub (A.directory bs) /\ Pre.bounded_directory (A.directory bs) /\
     pub.certificates == N.public_directory (A.directory bs)})
-  (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) (sv:N.kernel E.local) (srv:Mon.drive E.local c) :
+  (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) (dec:Read.decoder) (sv:N.kernel E.local) (srv:Mon.drive E.local c) :
   Ghost (witnessed time fuel u q pub keys bs)
     (requires serves (spec_for pub (A.directory bs) fuel time) keys (Prefix.concrete_input TB.limit) (verifier keys bs) sv srv)
-    (ensures fun _ -> True) =
+    (ensures fun r -> (match r with | Mkdtuple3 _ s _ -> s == settings_for fuel time pub width other dec sv)) =
   let d = A.directory bs in
   let spec = spec_for pub d fuel time in
-  let f = tools pub time width other (name_bound d) q in
-  let s = {HB.blank=(Init.init fuel time pub).Scheduler.client B.empty;rest=base sv;decoder=Read.decoders ();width;other} in
+  let names = name_bound d in
+  let names = if names <= Atlas.KeySchedule.ActiveAppReadLocal.host_bound then Atlas.KeySchedule.ActiveAppReadLocal.host_bound else names in
+  let f = tools pub time width other names q in
+  let s = settings_for fuel time pub width other dec sv in
   let p = helpers keys bs fuel f s srv u in
   let input = Prefix.concrete_input TB.limit in
   let tail = Read.kernel f.protected.installs s.decoder f.mac s.width s.other s.rest in
@@ -236,6 +246,16 @@ let witness (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KE
   Sig.bounded_verifiers keys bs (Sig.verifier_limit keys bs) (Pub.monitor p keys (Audit.signed keys));
   let x = HB.provision p time fuel u q pub keys bs s f client spec (run srv) in
   (| p, s, x |)
+
+let witness (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
+  (q:Sec.parameters) (pub:N.public_setup) (keys:U.provisioning c)
+  (bs:list (A.binding keys){Init.trusted time pub (A.directory bs) /\ Pre.bounded_directory (A.directory bs) /\
+    pub.certificates == N.public_directory (A.directory bs)})
+  (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) (sv:N.kernel E.local) (srv:Mon.drive E.local c) :
+  Ghost (witnessed time fuel u q pub keys bs)
+    (requires serves (spec_for pub (A.directory bs) fuel time) keys (Prefix.concrete_input TB.limit) (verifier keys bs) sv srv)
+    (ensures fun _ -> True) =
+  witness_with time fuel u q pub keys bs width other (Read.decoders ()) sv srv
 
 // `witness` with the server premise passed as evidence, for profile exports.
 let witness_given (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
@@ -336,6 +356,22 @@ let any (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.cl
   let blank = (Init.init fuel time pub).Scheduler.client B.empty in
   idles pub (A.directory bs) fuel time keys (Prefix.concrete_input TB.limit) (verifier keys bs) blank;
   witness time fuel u q pub keys bs width other (idle_kernel blank) (idle_server #c)
+
+let idle_settings (time fuel:SZ.t) (pub:N.public_setup) (width:nat -> nat) (other:SZ.t{SZ.v other > 0})
+  (dec:Read.decoder) : HB.settings =
+  settings_for fuel time pub width other dec (idle_kernel ((Init.init fuel time pub).Scheduler.client B.empty))
+
+// `any` for a given record decoder, exposing the provisioned settings.
+let any_with (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
+  (q:Sec.parameters) (pub:N.public_setup) (keys:U.provisioning c)
+  (bs:list (A.binding keys){Init.trusted time pub (A.directory bs) /\ Pre.bounded_directory (A.directory bs) /\
+    pub.certificates == N.public_directory (A.directory bs)})
+  (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) (dec:Read.decoder) :
+  Ghost (witnessed time fuel u q pub keys bs) (requires True)
+    (ensures fun r -> (match r with | Mkdtuple3 _ s _ -> s == idle_settings time fuel pub width other dec)) =
+  let blank = (Init.init fuel time pub).Scheduler.client B.empty in
+  idles pub (A.directory bs) fuel time keys (Prefix.concrete_input TB.limit) (verifier keys bs) blank;
+  witness_with time fuel u q pub keys bs width other dec (idle_kernel blank) (idle_server #c)
 
 // The empty directory, as a special case.
 let empty (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
