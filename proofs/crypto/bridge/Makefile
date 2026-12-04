@@ -260,7 +260,8 @@ _cache/Atlas.KeySchedule.ActivePairOfferJournal.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairProductionCommit.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairInstallBoundary.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppRevealTail.fst.checked \
-_cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
+_cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked \
+_cache/Atlas.KeySchedule.ActiveUsableParameters.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 # Proof-heavy modules that need extra rlimit under load (on top of pruning).
 _cache/Atlas.KeySchedule.ActiveExplicitRecordBound.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients --z3rlimit_factor 4
