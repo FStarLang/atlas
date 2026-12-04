@@ -262,6 +262,7 @@ _cache/Atlas.KeySchedule.ActivePairInstallBoundary.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppRevealTail.fst.checked \
 _cache/Atlas.KeySchedule.ActiveClassicalAuthentication.fst.checked \
 _cache/Atlas.KeySchedule.ActiveUsableParameters.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
+_cache/Atlas.KeySchedule.ActiveEndToEnd.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients
 
 # Proof-heavy modules that need extra rlimit under load (on top of pruning).
 _cache/Atlas.KeySchedule.ActiveExplicitRecordBound.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients --z3rlimit_factor 4
@@ -319,3 +320,5 @@ verify-classical: verify $(CLASSICAL_KEX)
 	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.ClassicalBuild.fsti)
 	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.ClassicalBuild.fst)
 	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.ClassicalSecurity.fst)
+	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.TLS13EndToEnd.fsti)
+	$(CLASSICAL_FSTAR) --include profiles $(abspath profiles/Atlas.KeySchedule.TLS13EndToEnd.fst)
