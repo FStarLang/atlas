@@ -257,11 +257,12 @@ let idle_kernel (blank:E.local) : N.kernel E.local =
     D.Return (idle r ep (B.length input) cap) in
   {N.credentials=[];init_client=(fun _ -> blank);init_server=(fun _ _ -> blank);drive}
 
-// With no credentials the server contract is vacuous, so the idle fallback serves.
-let idles (#c:pos) (pub:N.public_setup) (fuel time:SZ.t) (keys:U.provisioning c)
+// A stutter meets the server contract in every state (`Source.acts` allows
+// a run of no native step), so the idle fallback serves for any directory.
+let idles (#c:pos) (pub:N.public_setup) (d:N.directory) (fuel time:SZ.t) (keys:U.provisioning c)
   (input:Prefix.cv_input TB.limit) (v:V.verifier) (blank:E.local) :
-  Lemma (serves (spec_for pub [] fuel time) keys input v (idle_kernel blank) (idle_server #c)) =
-  let spec = spec_for pub [] fuel time in let sv = idle_kernel blank in
+  Lemma (serves (spec_for pub d fuel time) keys input v (idle_kernel blank) (idle_server #c)) =
+  let spec = spec_for pub d fuel time in let sv = idle_kernel blank in
   introduce forall (ep:E.local) (h:N.rng_history) (bytes:B.bytes) (cap w:nat). Server.domain spec N.Server ep ==>
     D.supported (sv.drive N.Server ep h bytes cap w) (contracted spec N.Server ep h bytes cap w)
   with ();
@@ -323,12 +324,24 @@ let witness_positive (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not
   positive_serves (spec_for pub (A.directory bs) fuel time) keys (Prefix.concrete_input TB.limit) (verifier keys bs) gap srv;
   witness time fuel u q pub keys bs width other (positive gap) srv
 
-// The configuration premises are jointly satisfiable, with no assumption
-// beyond the cryptographic parameters `q` and the public setup.
+// The configuration premises are jointly satisfiable for every trusted,
+// bounded directory, with no assumption beyond the cryptographic parameters
+// `q` and the public setup: the idle fallback serves every unhandled state.
+let any (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
+  (q:Sec.parameters) (pub:N.public_setup) (keys:U.provisioning c)
+  (bs:list (A.binding keys){Init.trusted time pub (A.directory bs) /\ Pre.bounded_directory (A.directory bs) /\
+    pub.certificates == N.public_directory (A.directory bs)})
+  (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) :
+  GTot (witnessed time fuel u q pub keys bs) =
+  let blank = (Init.init fuel time pub).Scheduler.client B.empty in
+  idles pub (A.directory bs) fuel time keys (Prefix.concrete_input TB.limit) (verifier keys bs) blank;
+  witness time fuel u q pub keys bs width other (idle_kernel blank) (idle_server #c)
+
+// The empty directory, as a special case.
 let empty (#c:pos) (time:SZ.t) (fuel:SZ.t{SZ.v fuel > 1}) (u:unit{not TLS13.KEX.client_offers_hybrid})
   (q:Sec.parameters) (pub:N.public_setup{pub.validation_time == SZ.v time /\ pub.certificates == []})
   (keys:U.provisioning c) (width:nat -> nat) (other:SZ.t{SZ.v other > 0}) :
   GTot (witnessed time fuel u q pub keys []) =
   let blank = (Init.init fuel time pub).Scheduler.client B.empty in
-  idles pub fuel time keys (Prefix.concrete_input TB.limit) (verifier keys []) blank;
+  idles pub [] fuel time keys (Prefix.concrete_input TB.limit) (verifier keys []) blank;
   witness time fuel u q pub keys [] width other (idle_kernel blank) (idle_server #c)

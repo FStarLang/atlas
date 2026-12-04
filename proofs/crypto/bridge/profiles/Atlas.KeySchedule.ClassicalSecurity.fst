@@ -79,9 +79,13 @@ let key_schedule_security = TLS.Security.bound
 
 // Non-vacuity of the configuration premise of `authentication`, the secrecy
 // and the record theorems: concrete parameters, reduction helper and client
-// residue realize a configured provision. `configured_with` needs only a
-// server fallback meeting `ActiveClassicalWitness.serves` (supplied in full by
-// a total server driver); `configurable` discharges it for an empty directory.
+// residue realize a configured provision. `configured` discharges it for
+// every trusted, bounded directory: a server drive may stutter (no native
+// step), so the idle fallback serves every state no verified selector
+// handles. `configured_with` accepts any other fallback meeting
+// `ActiveClassicalWitness.serves`; `configurable` is the empty directory.
+let configured #c time fuel q pub keys bs width other =
+  Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.any #c time fuel () q pub keys bs width other
 let configured_with #c time fuel q pub keys bs width other sv srv serving =
   Build.profile (); Atlas.KeySchedule.ActiveClassicalWitness.witness_given #c time fuel () q pub keys bs width other sv srv serving
 // The same, from a fallback that need serve only positive-work drives.
