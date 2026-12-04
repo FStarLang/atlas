@@ -3,6 +3,40 @@
 **`keyschedule_crypto_proof` | full `verify-classical` green (native BDEFKK reveals closed).**
 
 Current status, newest first:
+- **Server totality discharged by stutter steps; configuration premise
+  closed for every directory.** The server clause of
+  `ActiveSigningSource.contract` demanded exactly one valid
+  `HandshakeTrace` step per drive, which is stronger than what the verified
+  server driver promises (`HandshakeTrace.Output.execution` allows 0..budget
+  steps; the ghost `empty` case is a run of no step), and stronger than
+  refinement needs: refinement is one-directional (every implementation move
+  is permitted by the spec), so the contract must not force progress.
+  `Src.acts` is now `stepped \/ ActiveSessionFlight.idle_quantum`: an idle
+  drive leaves the connection unchanged with no signing attempts and no
+  milestones (so it produces no signature, Finished or key). Every consumer
+  of the contract takes the idle branch (`ActiveSessionFlight.aligned`/
+  `locate`/`assemble`, `ActiveFinishedCut.native`/`exact`,
+  `ActiveServerProvisioning.steps`/`derive`, `ActiveFinishedProducer.find`,
+  `ActiveProducerRoute.prior`, `ActiveAppShareCount.bounded`,
+  `ActiveClassicalPreplay`, `ActivePreplay.other`, `ActiveAddressBook`,
+  `ActiveServerApartDrive.one`, `ActiveHelloReceipt.aligned`/`position`);
+  producers still prove the `stepped` disjunct. This weakens a premise of
+  every theorem (safety only: liveness was never claimed), so it
+  strengthens them. `ActiveClassicalWitness.any` (exported as
+  `ClassicalSecurity.configured`) now builds the configured provision for
+  **every** trusted, bounded directory with the idle fallback: no `serves`
+  premise remains. Obligation (b) below is closed.
+- **`Sec.usable` reduced to the turn budget and the HMAC PRF premises.**
+  [`ActiveUsableParameters.intro`](Atlas.KeySchedule.ActiveUsableParameters.fst)
+  derives its two non-negativity conjuncts: all advantage bounds are
+  two-sided gaps (`SSProve.Game.gap_le`), so `Label.prf`/`Mac.prf` force
+  `0 <= Core.cost`, and the DR/RH/ER premises of any one reduction program
+  (`Sec.crypto`) force the rest of `Sec.cost` non-negative.
+- **`X25519CurveGuard.scalar_blind` kept as a mathematical premise.**
+  Proving it needs the Montgomery ladder on the quadratic twist and the
+  twist order 4*p'; HACL*'s Montgomery/Edwards correspondence covers only
+  curve points. It is a checkable fact about Curve25519, not a hardness
+  assumption, and is implied by BDEFKK's prime-order group abstraction.
 - **Zero-work premise defect fixed.** The server clause of
   `ActiveSigningSource.contract` (and so `ActiveClassicalWitness.serves`)
   quantified over every drive, including `work = 0`. At a signing gate every
@@ -132,10 +166,8 @@ Current status, newest first:
   `charged_nominated_records`).
   Remaining end-to-end obligations: (a) installed duplex records in the
   native experiment (step 3 below; the record script still starts after
-  nomination), (b) inhabitation of `S.checked` for a non-empty directory: reduced by
-  `ActiveClassicalWitness.witness` to server-driver totality (`serves`),
-  which the buffered Pulse server driver must supply; unconditional for the
-  empty directory (`ActiveClassicalWitness.empty`), (c) BDEFKK parity on
+  nomination), (b) inhabitation of `S.checked` for a non-empty directory: closed
+  (`ActiveClassicalWitness.any`, stutter steps, entry at the top), (c) BDEFKK parity on
   key independence is done (native reveals, entry at the top).
 - **Sampled App0 secrecy is end to end (fb4e5929).**
   `ClassicalSecurity.sampled_secrecy` (= `ActiveAppTopSecrecy.application`)
@@ -337,6 +369,25 @@ record layer is out of scope.
 **Where we cover less.** Only one negotiated profile: classical, no
 PSK/resumption/0-RTT/HRR, X25519 plus P-256. BDEFKK cover all key-schedule
 modes and levels.
+
+**Assumptions compared.** Every premise of `ClassicalSecurity`'s
+theorems, after the configuration premise was closed (`configured`):
+
+| Ours | Content | BDEFKK counterpart |
+|---|---|---|
+| `Sec.crypto` / DR (`TLS.DPatternReduction`, `q.pre`, 5 stages) | collision-rejection hybrids for hash, xtr and xpd values (`policy`/`guard`) | `Log`/`UNQ` collision aborts (CR of hash, HMAC/HKDF collisions) |
+| `Sec.crypto` / RH (`TLS.RealHybrid`: `entry`, `sodh`, `xtr`, `xpd`, `hash_cost`) | entry collision, SODH on the DH group, xtr/xpd PRF level hybrids (`TLS.KeyIndependence`) | Theorem 1's SODH, xtr/xpd PRF and per-level collision terms |
+| `Sec.crypto` / ER (`TLS.EndpointReduction`: `endpoint_hash`, `early`, `outputs`) | hash collision, pre-image of early salt and outputs | Theorem 1's pre-image terms |
+| `Sec.usable`: `Label.prf`, `Mac.prf` | HMAC as PRF for traffic labels and the Finished MAC | key-based authentication in the companion key-exchange reduction (HMAC PRF/MAC) |
+| `Sec.usable`: `reader actions <= turns` | parameter choice (query budget) | the query counts in their bound |
+| `X25519CurveGuard.scalar_blind` | mathematical fact about Curve25519/twist | implied by the ideal prime-order group |
+| PKI: `Init.trusted`, `bounded_directory`, p256_pki | honest certificate directory | BDEFKK have no identities ("does not capture binding between keys and identities") |
+| record AEAD (`P.prf`, INT-CTXT, privacy) | record-layer assumptions | out of scope in BDEFKK |
+| pair-guessing loss `pairs 0 actions` | reduction loss | their guess of the tested session |
+
+No premise restricts attacker input or conditions on a successful run;
+the non-negativity side conditions are derived (`ActiveUsableParameters`),
+and server totality is closed (stutter steps).
 
 **Decisions taken from BDEFKK.**
 1. Honest shares always have exponents. This is the `aligned` invariant
