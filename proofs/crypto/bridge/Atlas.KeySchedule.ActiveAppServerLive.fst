@@ -48,11 +48,19 @@ let shape (d:N.directory) (v:I.image) : prop = Refusal.registered d v.I.leaf /\ 
 
 let shape_of (d:N.directory) (v:option I.image) : prop = match v with | None -> True | Some v -> shape d v
 
+private let read_core (reader:Read.reader) (ep:E.local{Read.selected ep /\ ST.server_end_to_end_invariant ep.conn})
+  (input:B.bytes) (cap:nat) :
+  Lemma (E.reads ep /\ (let q = Read.issue reader ep input cap in
+    q == E.read ep [] input cap reader.Read.width reader.Read.fuel B.empty B.empty /\ E.synchronized q.N.local' /\
+    ST.server_end_to_end_invariant q.N.local'.E.conn)) =
+  Read.native reader ep input cap [] B.empty B.empty
+
+#push-options "--z3rlimit 200"
 private let read_shape (reader:Read.reader) (ep:E.local{Read.selected ep /\ fresh ep.conn /\ ST.server_end_to_end_invariant ep.conn})
   (input:B.bytes) (cap:nat) :
   Lemma (let q = Read.issue reader ep input cap in
     q.N.outcome == N.Running ==> ((Start.awaits_hello q.N.local' /\ fresh q.N.local'.E.conn) \/ hello_tick q.N.local')) =
-  Read.native reader ep input cap [] B.empty B.empty;
+  read_core reader ep input cap;
   let E.Server (K.Read n) = ep.pc in
   let r = RS.receive input ep.physical ep.ahead HR.capacity (SZ.v reader.Read.fuel) reader.Read.width in
   if r.RS.left > 0 then (
@@ -62,6 +70,7 @@ private let read_shape (reader:Read.reader) (ep:E.local{Read.selected ep /\ fres
     | ST.StepOk,Some (TLS13.Messages.TlsHandshake (TLS13.Messages.ClientHello _)) -> ()
     | ST.StepOk,Some TLS13.Messages.TlsChangeCipherSpec -> ()
     | _,_ -> ())
+#pop-options
 
 // One ingress drive from a shaped image.
 let step_shape (reader:Read.reader) (v:I.image) (input:B.bytes) (cap:nat) :

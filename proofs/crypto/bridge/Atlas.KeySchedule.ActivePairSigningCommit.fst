@@ -23,6 +23,10 @@ module Flight = Atlas.KeySchedule.ServerFlightReplay
 let outcome (ticks:pos) (reply:Call.reply) =
   if ticks > 1 && Some? (snd reply) then N.Running else N.Failure
 
+private let outcome_of (ticks:pos) (reply:Call.reply) (o:N.status) :
+  Lemma (requires (None? (snd reply) /\ o == N.Failure) \/ (Some? (snd reply) /\ o == (if ticks = 1 then N.Failure else N.Running)))
+    (ensures o == outcome ticks reply) = ()
+
 private let clock (ticks:pos) (after:TLS13.Spec.StateMachine.connection_state{Flight.at_phase 3 after}) :
   Lemma (K.public_status (K.boundary (ticks-1) after) == (if ticks = 1 then N.Failure else N.Running)) =
   if ticks = 1 then () else ()
@@ -79,16 +83,19 @@ let signed (client server:N.sid) (b:N.limits) (k:N.kernel E.local) (st:C.state E
   Gen.produces src.cred src.signer x.conn chain nonce ticks n cap;
   let Some (pc,base) = r reply in
   assert (base.local' == l.after /\ q.outcome == K.public_status pc);
-  (match up.cv as cv returns squash (q.outcome == outcome ticks reply) with
-   | None -> assert (pc == K.Stop TLS13.Impl.Server.Driver.BufferedWorkflow.HandshakeStepFailed);
-    assert (q.outcome == N.Failure)
-   | Some cv ->
+  (if None? up.cv then (
+    assert (pc == K.Stop TLS13.Impl.Server.Driver.BufferedWorkflow.HandshakeStepFailed);
+    assert (q.outcome == N.Failure);
+    outcome_of ticks reply q.outcome;
+    observed client server b k st u blank c offered cap ticks t reply q)
+   else (
     Flight.public_gate 2 x.conn 0;
     Gen.valid_local src.cred src.signer x.conn chain nonce;
     Flight.advance_phase 2 src.cred.identity src.cred.scalar l;
     assert (pc == K.boundary (ticks-1) l.after);
     clock ticks l.after;
-    assert (q.outcome == (if ticks = 1 then N.Failure else N.Running)));
-  observed client server b k st u blank c offered cap ticks t reply q
+    assert (q.outcome == (if ticks = 1 then N.Failure else N.Running));
+    outcome_of ticks reply q.outcome;
+    observed client server b k st u blank c offered cap ticks t reply q))
 
 #pop-options

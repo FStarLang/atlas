@@ -24,6 +24,7 @@ let position (v:T.cursor) (x:E.local) =
   v.input.ahead == x.ahead /\ v.input.physical == x.physical /\
   x.pc == E.Server (if v.phase = T.Read then K.Read v.ticks else K.Tick v.ticks)
 
+#push-options "--z3rlimit 60"
 let production (src:Src.source) (ticks:pos) (x:E.local{E.synchronized x /\
     x.pc == E.Server (K.Tick ticks) /\ SF.enabled x.conn /\ x.conn.cs_model.model_config == src.cfg})
   (n cap:nat) :
@@ -49,6 +50,7 @@ let production (src:Src.source) (ticks:pos) (x:E.local{E.synchronized x /\
     assert (V.tail_cursor saved (V.Produced raw tag (ticks-1)) == Some post);
     assert (q.local'.pc == E.Server (K.Tick (ticks-1)));
     assert (position post q.local'))
+#pop-options
 
 let probe (v:T.cursor{v.phase == T.Probe}) (x:E.local{position v x /\
     IO.read_phase x.conn /\ not (Sch.local_available x.conn)})

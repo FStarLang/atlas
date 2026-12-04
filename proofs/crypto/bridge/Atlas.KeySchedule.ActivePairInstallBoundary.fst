@@ -34,6 +34,7 @@ let writer_ready (server:N.sid) (ticks:nat) (kc ks:A.answer) (z:J.boundary E.loc
       KP.pending c.local.conn /\ B.length (SI.decode kc) == 32 /\ B.length (SI.decode ks) == 32 /\
       SI.expected c.local.conn CS.TrafficRead (SI.decode kc) /\ SI.expected c.local.conn CS.TrafficWrite (SI.decode ks)
 
+#push-options "--z3rlimit 60"
 let writer_boundary (client server:N.sid) (b:N.limits) (k:N.kernel E.local) (a:N.strategy)
   (remaining:nat) (st:T.state E.local) (src:Auth.source) (fuel:pos) (ep:M.endpoint src fuel)
   (offered:nat) (cap:nat{cap <= st.world.output_left})
@@ -63,6 +64,7 @@ let writer_boundary (client server:N.sid) (b:N.limits) (k:N.kernel E.local) (a:N
         match after.world.at server with | None | Some _ -> ()) in
   FStar.Classical.forall_intro one;
   D.supported_mono (J.until mask b k a remaining u) (J.holds server u) (writer_ready server (fuel-1) kc ks)
+#pop-options
 
 let installed (writer:bool) (alg:C.aead_alg) (client server:C.secret) (ticks:nat) (x:E.local) =
   ticks > 0 /\ x.pc == E.Server (K.Tick ticks) /\ E.synchronized x /\

@@ -160,6 +160,7 @@ private let replay_ready (st:CS.connection_state{enabled st /\ Atlas.KeySchedule
   handshake_writer st;
   assert (Atlas.KeySchedule.ServerFlightReplay.phase_gate 4 st)
 
+#push-options "--z3rlimit 60"
 let actual (src:Auth.source) (s:H.step{H.valid src.cred.identity src.cred.scalar s /\ enabled s.before /\
     s.before.cs_model.model_config == src.cfg /\ Atlas.KeySchedule.ServerFlightReplay.at_phase 4 s.before /\
     not (BL.certificate_guard_failed s.before)})
@@ -191,3 +192,4 @@ let actual (src:Auth.source) (s:H.step{H.valid src.cred.identity src.cred.scalar
     local_entry src l;
     (match (entry c.verification_point st).observation with | Some _ | None -> ())
   | _ -> false_elim ()
+#pop-options

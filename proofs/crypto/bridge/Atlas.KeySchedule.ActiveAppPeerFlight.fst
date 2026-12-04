@@ -165,6 +165,7 @@ module Mixed = Atlas.KeySchedule.ActiveMixedRefresh
 module Auth = Atlas.KeySchedule.ActiveAuthBranches
 module SH = Atlas.KeySchedule.ActiveServerHelloWrite
 
+#push-options "--z3rlimit 60"
 let native_issuance (src:Auth.source) (fuel:pos) (ep:Mixed.endpoint src fuel) (av cap:nat)
   (limit:nat) (p:TLS.Crypto.primitives{Atlas.KeySchedule.Primitives.agrees limit p})
   (parse:TLS.Check.transcript) (f:X.functions{X.realizes f}) (db:DB.state{S.valid p db /\ Root.roots db})
@@ -197,6 +198,7 @@ let native_issuance (src:Auth.source) (fuel:pos) (ep:Mixed.endpoint src fuel) (a
         introduce exists (w:B.bytes_of_len 128) (k:C.x25519_shared_secret) (t:DB.state).
           d == Some w /\ f.shared (Flight.exponent w) peer == Some k /\ readback p parse f s t x pk k raw
           with v key u and ())
+#pop-options
 
 module RNG = Atlas.KeySchedule.RandomTrace
 module Route = Atlas.KeySchedule.ActivePairPrivateGenerate
