@@ -15,6 +15,7 @@ module CS = TLS13.Spec.StateMachine
 module L = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
 module ID = FStar.IndefiniteDescription
+module SF = Atlas.KeySchedule.ActiveSessionFlight
 
 type tick = C.tick CS.connection_state
 
@@ -39,7 +40,7 @@ let witnesses (h:tick) (src:AJ.source) (s:H.step) : GTot prop =
 
 let rec native (ts:list tick) : GTot prop =
   match ts with | [] -> True | h::prior -> native prior /\ (match h with
-    | C.Ran _ cell _ _ _ _ -> cell.side == N.Server ==> (exists src s. witnesses h src s)
+    | C.Ran _ cell _ _ _ _ -> cell.side == N.Server ==> SF.idle h \/ (exists src s. witnesses h src s)
     | _ -> True)
 
 let rec exact (ts:list tick) (xs:list F.entry) : GTot prop (decreases ts) =
@@ -49,9 +50,9 @@ let rec exact (ts:list tick) (xs:list F.entry) : GTot prop (decreases ts) =
     | C.Quiet _ -> exact prior xs
     | C.Ran _ cell _ _ _ _ -> match cell.side with
       | N.Client -> exact prior xs
-      | N.Server -> exists (src:AJ.source) (s:H.step) past.
+      | N.Server -> (SF.idle h /\ exact prior xs) \/ (exists (src:AJ.source) (s:H.step) past.
         H.valid src.cred.identity src.cred.scalar s /\ witnesses h src s /\
-        exact prior past /\ xs == L.append past (F.quantum src.cred src.signer s)
+        exact prior past /\ xs == L.append past (F.quantum src.cred src.signer s))
 
 private let contains (xs:list F.entry) (v:N.agreement) =
   exists (e:F.entry). L.memP e xs /\ e.observation == Some v
@@ -71,6 +72,7 @@ let rec projects (ts:list tick) (xs:list F.entry{exact ts xs}) (obs:N.agreement)
     | C.Ran _ cell _ _ _ _ -> match cell.side with
       | N.Client -> projects prior xs obs
       | N.Server ->
+        if ID.strong_excluded_middle (SF.idle h /\ exact prior xs) then projects prior xs obs else
         eliminate exists (src:AJ.source) (s:H.step) past.
           H.valid src.cred.identity src.cred.scalar s /\ witnesses h src s /\
           exact prior past /\ xs == L.append past (F.quantum src.cred src.signer s)
@@ -91,6 +93,7 @@ let rec ledger (ts:list tick{native ts})
     | C.Ran _ cell _ _ _ q -> match cell.side with
       | N.Client -> past
       | N.Server ->
+        if ID.strong_excluded_middle (SF.idle h) then past else
         let src = ID.indefinite_description_ghost AJ.source (fun src -> exists s. witnesses h src s) in
         let s = ID.indefinite_description_ghost H.step (witnesses h src) in
         let now = F.quantum src.cred src.signer s in

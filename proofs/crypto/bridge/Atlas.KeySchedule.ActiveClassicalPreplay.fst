@@ -418,6 +418,7 @@ private let rec later (#pub:N.public_setup) (#time:SZ.t) (#n:nat) (#count:pos) (
       else (
         assert (Once.installed c.local.conn);
         let t = P.tick E.project tick in
+        if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle t) then () else
         eliminate exists (src:Auth.source) (a:HT.step). FC.native_step t src a /\
           (q.outcome == N.Running ==> a.after.cs_model.model_config == a.before.cs_model.model_config)
         with (Once.frame src.cred.identity src.cred.scalar a)))
@@ -426,6 +427,7 @@ private let nonflight (src:Auth.source) (ep:E.local) (#av #cap:nat) (q:N.quantum
   Lemma (requires ((~(received ep)) \/ Once.installed ep.conn) /\ Src.acts src ep.conn (P.quantum E.project q))
     (ensures Pre.result ep q) =
   let base = P.quantum E.project q in
+  if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle_quantum ep.conn base) then () else
   eliminate exists (a:HT.step). HT.valid src.cred.identity src.cred.scalar a /\ a.before == ep.conn /\ a.after == base.local' /\
     Journal.signing_attempts (Journal.quantum src.cred src.signer a) == base.attempts /\ Marks.milestones src.cred src.signer a == base.milestones /\
     (base.outcome == N.Running ==> HT.continuing a.action /\ HT.write_complete a.action /\ a.after.cs_model.model_config == src.cfg)

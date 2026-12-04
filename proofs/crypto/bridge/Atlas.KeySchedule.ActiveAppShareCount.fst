@@ -57,6 +57,8 @@ let rec bounded (ts:list FC.tick) : Lemma (requires FC.native ts)
     | Cut.Ran _ cell _ _ _ q -> match cell.side with
       | N.Client -> ()
       | N.Server ->
+        if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle h) then
+          FStar.List.Tot.Properties.append_length (O.shares q.milestones) (O.prior_shares prior) else
         eliminate exists (src:Atlas.KeySchedule.ActiveAuthBranches.source) (s:H.step). FC.witnesses h src s
         with (one_share src.cred src.signer s;
           FStar.List.Tot.Properties.append_length (O.shares q.milestones) (O.prior_shares prior))

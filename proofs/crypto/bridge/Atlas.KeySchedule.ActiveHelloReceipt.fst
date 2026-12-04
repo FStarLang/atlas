@@ -41,8 +41,10 @@ private let rec aligned (sid:N.sid) (src:Auth.source) (ts:list FC.tick) (ss:list
   match ts with
   | [] -> false_elim ()
   | Cut.Quiet _::prior -> aligned sid src prior ss e h
-  | Cut.Ran i _ _ _ _ _::prior ->
+  | Cut.Ran i cell inp cap w q::prior ->
     if i <> sid then aligned sid src prior ss e h else
+    if FStar.IndefiniteDescription.strong_excluded_middle (Session.aligned sid src.cred src.signer prior ss)
+    then aligned sid src prior ss e h else
     match ss with | [] -> false_elim () | a::rest ->
       if L.memP e rest then aligned sid src prior rest e h
 
@@ -85,6 +87,7 @@ let rec replay (ts:list FC.tick) (h:I.handle) : GTot (option entry) =
   match ts with | [] -> empty h
   | t::prior -> advance (L.length prior) (replay prior) (emitted t) h
 
+#push-options "--z3rlimit 60"
 let rec indexed (ts:list FC.tick) (h:I.handle)
   : Lemma (match replay ts h with
     | Some e -> e.index < L.length ts /\ e.origin.handle == h /\
@@ -93,6 +96,7 @@ let rec indexed (ts:list FC.tick) (h:I.handle)
   match ts with | [] -> () | t::prior ->
     indexed prior h;
     match replay prior h,emitted t with | Some _,_ | None,Some _ | None,None -> ()
+#pop-options
 
 let first_origin (r:Cut.cut CS.connection_state) (msg:B.bytes) (tag:Cr.digest32)
   : Lemma (requires Obs.recorded r.after r.keys r.observed /\ Rep.justified r (Rep.Finished msg tag))
@@ -214,6 +218,8 @@ let rec position (sid:N.sid) (src:Auth.source) (ts:list FC.tick) (ss:list H.step
     match t with
     | Cut.Ran i _ _ _ _ _ ->
       if i <> sid then let later,h,old = position sid src past ss op in t::later,h,old else
+      if FStar.IndefiniteDescription.strong_excluded_middle (Session.aligned sid src.cred src.signer past ss)
+      then let later,h,old = position sid src past ss op in t::later,h,old else
       let node::tail = ss in
       if L.memP op tail then let later,h,old = position sid src past tail op in t::later,h,old
       else [],t,past

@@ -68,7 +68,8 @@ let rec book (k:N.kernel CS.connection_state{init k}) (ts:list FC.tick) (i:N.sid
       assert (Chain.last i ts == Some (c.side,c.intended,q.local',q.outcome = N.Running));
       (match c.side with
        | N.Client -> client c.local q
-       | N.Server -> eliminate exists (src:Src.source) (s:H.step). FC.native_step t src s /\
+       | N.Server -> if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle t) then () else
+         eliminate exists (src:Src.source) (s:H.step). FC.native_step t src s /\
            (q.outcome == N.Running ==> s.after.cs_model.model_config == s.before.cs_model.model_config)
          with (Frame.server src.cred.identity src.cred.scalar s;
            assert (Some? (Frame.address c.local) ==> Frame.address q.local' == Frame.address c.local)));

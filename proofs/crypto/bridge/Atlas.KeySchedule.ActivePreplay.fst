@@ -106,6 +106,7 @@ private let other (src:A.source) (x:E.local) (#n #cap:nat) (q:N.quantum E.local 
       Source.acts src x.conn (P.quantum E.project q))
     (ensures result x q) =
   let base = P.quantum E.project q in
+  if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle_quantum x.conn base) then () else
   eliminate exists (s:H.step). H.valid src.cred.identity src.cred.scalar s /\ s.before == x.conn /\ s.after == base.local' /\
     J.signing_attempts (J.quantum src.cred src.signer s) == base.attempts /\ MS.milestones src.cred src.signer s == base.milestones /\
     (base.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action /\ s.after.cs_model.model_config == src.cfg)

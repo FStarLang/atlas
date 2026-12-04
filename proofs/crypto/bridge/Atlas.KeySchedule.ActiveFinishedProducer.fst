@@ -66,6 +66,7 @@ let rec find (ts:list FC.tick) (xs:list F.entry{FC.exact ts xs}) (e:F.entry{L.me
     | Cut.Ran _ cell _ _ _ _ -> match cell.side with
       | Atlas.KeySchedule.ActiveHandshake.Client -> find prior xs e
       | Atlas.KeySchedule.ActiveHandshake.Server ->
+        if ID.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle h /\ FC.exact prior xs) then find prior xs e else
         let src = ID.indefinite_description_ghost A.source (fun src -> exists (s:H.step) past.
           H.valid src.cred.identity src.cred.scalar s /\ FC.witnesses h src s /\
           FC.exact prior past /\ xs == L.append past (F.quantum src.cred src.signer s)) in

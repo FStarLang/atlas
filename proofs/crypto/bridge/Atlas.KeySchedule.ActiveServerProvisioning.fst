@@ -23,7 +23,7 @@ let rec steps (ts:list F.tick) : GTot prop =
   | [] -> True
   | C.Quiet _::prior -> steps prior
   | t::prior -> steps prior /\ (match t with
-    | C.Ran _ cell _ _ _ q -> cell.side == N.Server ==>
+    | C.Ran _ cell _ _ _ q -> cell.side == N.Server ==> Atlas.KeySchedule.ActiveSessionFlight.idle t \/
       (exists (src:A.source) (s:H.step). F.native_step t src s /\
         (q.outcome == N.Running ==> s.after.cs_model.model_config == s.before.cs_model.model_config))
     | _ -> True)
@@ -49,6 +49,15 @@ let rec derive (k:N.kernel CS.connection_state{initializes k}) (ts:list F.tick)
       (match cell.side with
        | N.Client -> ()
        | N.Server ->
+         if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle t) then (
+           match Chain.last j prior with
+           | None -> eliminate exists name. Start.from k cell name with
+               (match N.lookup name k.credentials with
+                | Some cred -> eliminate forall name cred. N.lookup name k.credentials == Some cred ==>
+                    F.provisioned (k.init_server name cred) cred.N.verification_point with name cred
+                | None -> false_elim ())
+           | Some (_,_,_,_) -> assert (stable j prior))
+         else
          eliminate exists (src:A.source) (s:H.step). F.native_step t src s /\
            (q.outcome == N.Running ==> s.after.cs_model.model_config == s.before.cs_model.model_config)
          with (

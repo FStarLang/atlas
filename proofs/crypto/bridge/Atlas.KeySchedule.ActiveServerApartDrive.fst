@@ -25,6 +25,7 @@ let result (#n #cap:nat) (q:N.quantum E.local N.Server n cap) : prop =
 private let one (src:Auth.source) (ep:E.local) (#n #cap:nat) (q:N.quantum E.local N.Server n cap)
   : Lemma (requires AS.apart ep.E.conn /\ Src.acts src ep.E.conn (P.quantum E.project q)) (ensures result q) =
   let base = P.quantum E.project q in
+  if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle_quantum ep.E.conn base) then () else
   eliminate exists (a:HT.step). HT.valid src.cred.identity src.cred.scalar a /\ a.before == ep.E.conn /\ a.after == base.local' /\
     Atlas.KeySchedule.ActiveServerJournal.signing_attempts (Atlas.KeySchedule.ActiveServerJournal.quantum src.cred src.signer a) == base.attempts /\
     Atlas.KeySchedule.ActiveServerMilestone.milestones src.cred src.signer a == base.milestones /\

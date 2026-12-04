@@ -145,6 +145,7 @@ private let rec prior (h:I.handle) (ts:list FC.tick) (xs:list Ledger.entry{FC.ex
   match ts with | [] -> false_elim () | t::past ->
     match t with | Cut.Quiet _ -> prior h past xs d | Cut.Ran _ c _ _ _ _ ->
   match c.side with | N.Client -> prior h past xs d | N.Server ->
+    if FStar.IndefiniteDescription.strong_excluded_middle (Atlas.KeySchedule.ActiveSessionFlight.idle t /\ FC.exact past xs) then prior h past xs d else
     eliminate exists (src:Src.source) (s:HT.step) older.
       HT.valid src.cred.identity src.cred.scalar s /\ FC.witnesses t src s /\ FC.exact past older /\
       xs == L.append older (Ledger.quantum src.cred src.signer s) with (

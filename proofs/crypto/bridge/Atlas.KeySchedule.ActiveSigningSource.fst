@@ -52,7 +52,7 @@ let provision (k:N.kernel CS.connection_state) (cfg:TLS13.Types.hostname -> N.cr
       match (cfg name cred).config_server with | Some _ -> () | None -> false_elim ()) in
   FStar.Classical.forall_intro_2 one
 
-let acts (src:A.source) (st:CS.connection_state) (#n #cap:nat)
+let stepped (src:A.source) (st:CS.connection_state) (#n #cap:nat)
   (q:N.quantum CS.connection_state N.Server n cap) =
   exists (s:H.step). H.valid src.cred.identity src.cred.scalar s /\
     s.before == st /\ s.after == q.local' /\
@@ -60,6 +60,12 @@ let acts (src:A.source) (st:CS.connection_state) (#n #cap:nat)
     S.milestones src.cred src.signer s == q.milestones /\
     (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action /\
       s.after.cs_model.model_config == src.cfg)
+
+// One native step, or none (HandshakeTrace.Output.execution allows an empty
+// run). A stutter keeps the state and produces no attempt or milestone.
+let acts (src:A.source) (st:CS.connection_state) (#n #cap:nat)
+  (q:N.quantum CS.connection_state N.Server n cap) =
+  stepped src st q \/ Flight.idle_quantum st q
 
 let endpoint (k:N.kernel CS.connection_state) =
   forall src st hist input cap fuel. installed k src /\ st.CS.cs_model.model_config == src.A.cfg ==>
@@ -127,10 +133,15 @@ private let advance (k:N.kernel CS.connection_state) (prior:list F.tick) (i:N.si
   : Lemma (requires installed k src /\ projection i prior src /\ c.intended == Some src.cred.verification_point /\
       (None? (Chain.last i prior) ==> c.local == CS.initial src.cfg) /\ c.local.cs_model.model_config == src.cfg /\
       acts src c.local q)
-    (ensures (let h = C.Ran i c input cap fuel q in slot k i (h::prior) /\
+    (ensures (let h = C.Ran i c input cap fuel q in slot k i (h::prior) /\ (Flight.idle h \/
       (exists (v:A.source) (s:H.step). F.native_step h v s /\
-        (q.outcome == N.Running ==> s.after.cs_model.model_config == s.before.cs_model.model_config)))) =
+        (q.outcome == N.Running ==> s.after.cs_model.model_config == s.before.cs_model.model_config))))) =
   let h = C.Ran i c input cap fuel q in
+  if FStar.IndefiniteDescription.strong_excluded_middle (Flight.idle_quantum c.local q) then (
+    assert (projection i (h::prior) src);
+    introduce exists (v:A.source). installed k v /\ c.intended == Some v.cred.verification_point /\
+      ((q.outcome = N.Running) ==> q.local'.cs_model.model_config == v.cfg) /\ projection i (h::prior) v with src and ())
+  else
   eliminate exists (s:H.step). H.valid src.cred.identity src.cred.scalar s /\ s.before == c.local /\ s.after == q.local' /\
     J.signing_attempts (J.quantum src.cred src.signer s) == q.attempts /\ S.milestones src.cred src.signer s == q.milestones /\
     (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action /\ s.after.cs_model.model_config == src.cfg)

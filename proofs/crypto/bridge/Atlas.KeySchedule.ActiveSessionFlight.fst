@@ -14,14 +14,28 @@ module SH = TLS13.Wire.Generated.ServerHello
 module L = FStar.List.Tot
 module LP = FStar.List.Tot.Properties
 
+// A server drive that took no native step: the state, attempts and
+// milestones are unchanged. The implementation may stutter
+// (HandshakeTrace.Output.empty); a stutter produces nothing an attacker or a
+// peer can observe.
+let idle_quantum (#s:Type0) (#r:N.role) (#av #cap:nat) (st:s) (q:N.quantum s r av cap) : prop =
+  q.local' == st /\ q.attempts == [] /\ q.milestones == []
+
+let idle (#s:Type0) (t:Cut.tick s) : prop =
+  match t with
+  | Cut.Ran _ cell _ _ _ q -> cell.side == N.Server /\ idle_quantum cell.local q
+  | Cut.Quiet _ -> False
+
 // Both lists are newest first. Consume exactly one native action for each
-// drive of this session, even if it produced no attempt, and no other action.
+// drive of this session that is not idle, even if it produced no attempt,
+// and no other action.
 let rec aligned (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realizes c.identity c.scalar f})
   (ts:list (Cut.tick CS.connection_state)) (ss:list H.step) : GTot prop (decreases ts) =
   match ts with
   | [] -> ss == []
-  | Cut.Ran i cell _ _ _ q::prior ->
+  | Cut.Ran i cell inp cap w q::prior ->
     if i <> sid then aligned sid c f prior ss else
+    (idle (Cut.Ran i cell inp cap w q) /\ cell.intended == Some c.verification_point /\ aligned sid c f prior ss) \/
     (match ss with | [] -> False | s::tail ->
       cell.side == N.Server /\ cell.intended == Some c.verification_point /\
       cell.local == s.before /\ q.local' == s.after /\ H.valid c.identity c.scalar s /\
@@ -41,7 +55,7 @@ let rec locate (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realiz
   match ts with
   | [] -> false_elim ()
   | Cut.Quiet _::prior -> locate sid c f prior ss a
-  | Cut.Ran i cell _ _ _ q::prior ->
+  | Cut.Ran i cell input cap fuel q::prior ->
     let key = (sid,c.verification_point,a) in
     (match cell.side,cell.intended with
      | N.Server,Some p ->
@@ -49,6 +63,9 @@ let rec locate (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.realiz
        tagged sid i c.verification_point p a q.attempts
      | _,_ -> ());
     if i <> sid then locate sid c f prior ss a else
+    if FStar.IndefiniteDescription.strong_excluded_middle (idle (Cut.Ran i cell input cap fuel q) /\
+      cell.intended == Some c.verification_point /\ aligned sid c f prior ss)
+    then locate sid c f prior ss a else
     match ss with
     | [] -> false_elim ()
     | s::tl ->
@@ -114,7 +131,7 @@ let rec local_steps (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.r
     local_steps sid c f initial prior /\
     (i == sid ==> latest sid initial prior == (cell.local,true) /\
       cell.side == N.Server /\ cell.intended == Some c.verification_point /\
-      (exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == cell.local /\
+      (idle_quantum cell.local q \/ exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == cell.local /\
         s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
         (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action)))
 
@@ -130,6 +147,7 @@ let rec assemble (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.real
   | Cut.Ran i cell _ _ _ q::prior ->
     let ss = assemble sid c f initial prior in
     if i <> sid then ss else
+    if FStar.IndefiniteDescription.strong_excluded_middle (idle_quantum cell.local q) then ss else
     let s = FStar.IndefiniteDescription.indefinite_description_ghost H.step
       (fun s -> H.valid c.identity c.scalar s /\ s.before == cell.local /\
         s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
@@ -162,7 +180,7 @@ let rec projects (sid:N.sid) (c:N.credential{J.profile c}) (f:S.functions{S.real
     projects sid c f initial prior /\
     (i == sid ==> (None? (Chain.last sid prior) ==>
       cell.side == N.Server /\ cell.intended == Some c.verification_point /\ cell.local == initial) /\
-      (exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == cell.local /\
+      (idle_quantum cell.local q \/ exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == cell.local /\
         s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
         (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action)))
 
@@ -181,7 +199,7 @@ let rec from_initializer (k:N.kernel CS.connection_state) (sid:N.sid)
         (match t with
          | Cut.Ran i v _ _ _ q -> i == sid ==>
            v.side == N.Server /\ v.intended == Some c.verification_point /\
-           (exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == v.local /\
+           (idle_quantum v.local q \/ exists (s:H.step). H.valid c.identity c.scalar s /\ s.before == v.local /\
              s.after == q.local' /\ J.signing_attempts (J.quantum c f s) == q.attempts /\
              (q.outcome == N.Running ==> H.continuing s.action /\ H.write_complete s.action))
          | _ -> True)))
