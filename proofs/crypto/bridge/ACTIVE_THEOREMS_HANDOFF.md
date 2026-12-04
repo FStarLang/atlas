@@ -283,6 +283,32 @@ notes](ACTIVE_HANDSHAKE.md) give the detailed statements, prior-work
 comparison, assumptions, and individual lemmas. No new attacker-model
 decision is needed to resume.
 
+## Top-level statement
+
+[`profiles/Atlas.KeySchedule.TLS13EndToEnd.fsti`](profiles/Atlas.KeySchedule.TLS13EndToEnd.fsti)
+is the auditable end-to-end statement (checked by `verify-classical`; proofs in
+[`ActiveEndToEnd`](Atlas.KeySchedule.ActiveEndToEnd.fst)). It fixes a
+`deployment` (time, fuel, public setup, key provisioning, a trusted bounded
+directory published as the certificates, read widths and a record decoder
+realizing the specification) and quantifies over every attacker family `f`
+and coin law. The endpoint is built from the deployment
+(`ActiveClassicalWitness.any_with`); no configuration, serving or
+`names`-bound premise remains. `assumptions` spells out every premise with its
+BDEFKK counterpart: turn budget; HMAC PRF (`Label.prf`, `Mac.prf`);
+non-negativity of the advantage terms; DR/RH/ER at the handshake reductions;
+the same primitives at the per-index App0 reductions; `scalar_blind`; and
+P-256 PKI. Theorems:
+
+1. `authentication`: `P[real.bad] <= S.cost_with_pair` (signature forgery per
+   credential, transcript-hash collisions, pair-guessing loss times the
+   key-schedule cost, nonce collisions) for each attacker.
+2. `security`: `P[Authentication] <= auth_budget` and
+   `|P[App0Real] - P[App0Random]| <= app_budget` in the shared-setup
+   experiments; `setup_point` shows the setup is the point mass on
+   `(pub, endpoint)`.
+3. `records`: nominated record channel vs ideal records, up to `app_budget`,
+   two traffic-key PRF hops, and the AEAD INT-CTXT/privacy terms.
+
 ## What the final theorems must say
 
 The target restricts the **negotiated profile**, not the network: classical
