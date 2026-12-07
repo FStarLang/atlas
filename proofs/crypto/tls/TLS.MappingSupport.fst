@@ -113,7 +113,7 @@ let combine (p:C.primitives) (dh:Core.dh) (original_limit canonical_limit index 
       | None -> ()
       | Some e ->
         let h = H.dh_handle x y in
-        let honest = Some? (original.exponents y) in
+        let honest = Some? (original.exponents y) && dh.trusted (dh.group x) in
         let value = dh.shared e y in
         DH.dh_root h;
         S.store index original DH;
@@ -237,7 +237,7 @@ let generate (p:C.primitives) (dh:Core.dh) (index group:nat) (m:Map.table) (orig
     let per_exponent (exponent:nat) : Lemma
       (D.supported (MS.generate_pair dh group exponent m original canonical) post)
       = let share = dh.public_share group exponent in
-        if dh.group share = group then (
+        if dh.origin share = group then (
           S.same_stores index original (J.write_exponent original share exponent);
           MI.same_stores p index canonical (J.write_exponent canonical share exponent);
           S.monotone index (index+1) (J.write_exponent original share exponent);

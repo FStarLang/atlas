@@ -107,20 +107,20 @@ let get (p:C.primitives) (left_policy right_policy:B.policy) (dh:Core.dh)
 
 let generate_after (dh:Core.dh) (group exponent:nat) : O.code B.request B.response nat =
   let share = dh.public_share group exponent in
-  if dh.group share <> group then O.Fail
+  if dh.origin share <> group then O.Fail
   else O.Call (B.WriteExponent share exponent) (fun _ -> O.Ret share)
 
 let generate_result (dh:Core.dh) (group exponent:nat) (s:B.state)
   : D.dist (E.result (nat & B.state)) =
   let share = dh.public_share group exponent in
-  if dh.group share <> group then D.Abort
+  if dh.origin share <> group then D.Abort
   else D.Return (E.Normal (share,J.write_exponent s share exponent))
 
 let generate_after_run (p:C.primitives) (policy:B.policy) (dh:Core.dh)
   (group exponent:nat) (s:B.state)
   : Lemma
       (E.run (generate_after dh group exponent) (B.step p policy) s == generate_result dh group exponent s)
-  = if dh.group (dh.public_share group exponent) <> group then ()
+  = if dh.origin (dh.public_share group exponent) <> group then ()
     else (
       B.write_exponent_step p policy (dh.public_share group exponent) exponent s;
       assert (B.step p policy (B.WriteExponent (dh.public_share group exponent) exponent) s ==
@@ -187,7 +187,7 @@ let mapped_generate_expect (p:C.primitives) (policy:B.policy) (dh:Core.dh)
 let generate_pair (dh:Core.dh) (group exponent:nat) (m:Map.table) (original canonical:B.state)
   : D.dist (E.result (nat & B.state) & E.result (nat & (Map.table & B.state))) =
   let share = dh.public_share group exponent in
-  if dh.group share <> group then D.Abort
+  if dh.origin share <> group then D.Abort
   else D.Return
     (E.Normal (share,J.write_exponent original share exponent),
      E.Normal (share,(m,J.write_exponent canonical share exponent)))
@@ -235,7 +235,7 @@ let generate (p:C.primitives) (left_policy right_policy:B.policy) (dh:Core.dh)
     let per_exponent (exponent:nat) : Lemma
       (D.supported (generate_pair dh group exponent m original canonical)
         (fun pair -> Simulation.related related (fst pair) (snd pair)))
-      = if dh.group (dh.public_share group exponent) <> group then ()
+      = if dh.origin (dh.public_share group exponent) <> group then ()
         else J.write_exponent_relation m original canonical (dh.public_share group exponent) exponent in
     FStar.Classical.forall_intro per_exponent;
     D.supported_all d (fun exponent ->

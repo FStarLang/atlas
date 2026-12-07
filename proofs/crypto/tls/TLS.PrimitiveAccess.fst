@@ -201,7 +201,7 @@ let generate_access_generic (allowed:B.request -> bool) (dh:Core.dh) (group:nat)
   = Access.sample #B.request #nat #B.response (dh.sample_exponent group) allowed;
     Access.bind #B.request #nat #nat #B.response (O.sample (dh.sample_exponent group))
       (fun exponent ->
-        if dh.group (dh.public_share group exponent) <> group then O.Fail
+        if dh.origin (dh.public_share group exponent) <> group then O.Fail
         else O.Call (B.WriteExponent (dh.public_share group exponent) exponent) (fun _ -> O.Ret (dh.public_share group exponent)))
       allowed
 
@@ -222,24 +222,24 @@ let combine_access_generic (allowed:B.request -> bool) (dh:Core.dh) (x y:nat)
            | None -> O.Fail #B.request #B.response #H.handle
            | Some e ->
              O.Call (B.ReadExponent y) (fun other ->
-               O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+               O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                  {K.algorithm=None; K.value=dh.shared e y})))
           allowed)
         = match exponent with
           | None -> ()
           | Some e ->
             Access.call #B.request #H.handle #B.response (B.ReadExponent y)
-              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                 {K.algorithm=None; K.value=dh.shared e y}))
               allowed
               (fun other -> Access.invoke #B.request #B.response
-                (B.Set DH None (H.dh_handle x y) (Some? other) {K.algorithm=None; K.value=dh.shared e y})
+                (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x)) {K.algorithm=None; K.value=dh.shared e y})
                 allowed) in
       Access.call #B.request #H.handle #B.response (B.ReadExponent x)
         (fun exponent -> match exponent with
          | None -> O.Fail
          | Some e -> O.Call (B.ReadExponent y) (fun other ->
-             O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+             O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                {K.algorithm=None; K.value=dh.shared e y})))
         allowed per_exponent
     )

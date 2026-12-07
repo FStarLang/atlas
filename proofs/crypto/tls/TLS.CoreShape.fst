@@ -194,12 +194,12 @@ let generate (p:C.primitives) (policy:B.policy) (limit:nat)
     Hoare.bind_rule #B.request #nat #nat #B.state #B.response
       (O.sample (dh.sample_exponent group))
       (fun exponent ->
-        if dh.group (dh.public_share group exponent) <> group then O.Fail
+        if dh.origin (dh.public_share group exponent) <> group then O.Fail
         else O.Call (B.WriteExponent (dh.public_share group exponent) exponent)
           (fun _ -> O.Ret (dh.public_share group exponent)))
       (B.step p policy) (fun _ next -> S.invariant limit next) (fun _ next -> S.invariant limit next)
       (fun exponent next ->
-        if dh.group (dh.public_share group exponent) <> group then ()
+        if dh.origin (dh.public_share group exponent) <> group then ()
         else (
           S.write_exponent p policy limit (dh.public_share group exponent) exponent next;
           Hoare.call_rule #B.request #nat #B.state #B.response
@@ -222,7 +222,7 @@ let combine (p:C.primitives) (policy:B.policy) (limit:nat)
           | None -> O.Fail
           | Some e ->
             O.Call (B.ReadExponent y) (fun other ->
-              O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+              O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                 {K.algorithm=None; K.value=dh.shared e y})))
         (B.step p policy) (fun _ next -> S.invariant limit next) (handle_post limit None)
         (fun exponent s1 ->
@@ -231,10 +231,10 @@ let combine (p:C.primitives) (policy:B.policy) (limit:nat)
           | Some e ->
             S.read_exponent p policy limit y s1;
             Hoare.call_rule #B.request #H.handle #B.state #B.response (B.ReadExponent y)
-              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                 {K.algorithm=None; K.value=dh.shared e y}))
               (B.step p policy) (fun _ next -> S.invariant limit next) (handle_post limit None)
-              (fun other s2 -> set p policy limit DH None (H.dh_handle x y) (Some? other)
+              (fun other s2 -> set p policy limit DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                 {K.algorithm=None; K.value=dh.shared e y} s2) s1) s
     )
 

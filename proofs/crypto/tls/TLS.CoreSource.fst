@@ -120,7 +120,7 @@ let combine (p:C.primitives) (policy:B.policy) (dh:Core.dh) (x y:nat) (s:B.state
     else (
       let second = fun exponent ->
         O.Call #B.request #B.response #H.handle (B.ReadExponent y) (fun other ->
-          O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+          O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
             {K.algorithm=None; K.value=dh.shared exponent y})) in
       let first = fun exponent -> match exponent with | None -> O.Fail | Some e -> second e in
       let first_law (exponent:option nat) (next:B.state) : Lemma
@@ -129,10 +129,10 @@ let combine (p:C.primitives) (policy:B.policy) (dh:Core.dh) (x y:nat) (s:B.state
           | None -> ()
           | Some e ->
             Prefix.call #B.request #H.handle #B.state #B.response (B.ReadExponent y)
-              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other)
+              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                 {K.algorithm=None; K.value=dh.shared e y}))
               (B.step p policy) (query DH (H.dh_handle x y))
-              (fun other state -> set p policy DH None (H.dh_handle x y) (Some? other)
+              (fun other state -> set p policy DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
                 {K.algorithm=None; K.value=dh.shared e y} state) next in
       Prefix.call #B.request #H.handle #B.state #B.response
         (B.ReadExponent x) first (B.step p policy) (query DH (H.dh_handle x y)) first_law s

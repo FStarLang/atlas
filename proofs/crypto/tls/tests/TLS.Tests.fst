@@ -367,6 +367,8 @@ let extract_public_dh_read_uses_other_slot (p:Crypto.primitives) (policy:Compone
 
 let dh_trace_parameters : Core.dh = {
   group=(fun _ -> 0);
+  origin=(fun _ -> 0);
+  trusted=(fun _ -> true);
   sample_exponent=(fun _ -> D.Return 7);
   public_share=(fun _ _ -> 3);
   shared=(fun _ _ -> [true])
