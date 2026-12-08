@@ -141,3 +141,29 @@ let early_callback (x:X.functions) (p256:Client.p256_public_function)
           (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net)
           startup == None)
   = ()
+
+(* ---- Both builds: the callbacks of [Client.offer_callback]. ---- *)
+
+let offer_no_hello_callback (x:X.functions) (p256:Client.p256_public_function)
+  (r:Public.execution)
+  (serialize:Serialize.client_serializer) (scheme:TLS13.Types.signature_scheme)
+  (net:Transport.network) (startup:Sample.outcome)
+  : Lemma
+      (requires not startup.successful \/ not (Client.metadata_ready r.client_config) \/ r.client_fuel < 2)
+      (ensures
+        Client.offer_callback x p256 r.client_config
+          (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net)
+          startup == None)
+  = ()
+
+let offer_early_callback (x:X.functions) (p256:Client.p256_public_function)
+  (r:Public.execution)
+  (serialize:Serialize.client_serializer) (scheme:TLS13.Types.signature_scheme)
+  (net:Transport.network) (startup:Sample.outcome)
+  : Lemma
+      (requires None? r.server_last \/ r.server_fuel <= 1)
+      (ensures
+        Client.offer_callback x p256 r.client_config
+          (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net)
+          startup == None)
+  = ()

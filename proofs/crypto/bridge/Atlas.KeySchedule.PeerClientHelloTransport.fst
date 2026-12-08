@@ -222,3 +222,131 @@ let actual (x:X.functions{X.realizes x})
        assert (sampled == startup)
      | _, _ -> false_elim ());
     {kind; startup=Some startup}
+
+(* ---- Both builds: the ClientHello of [Client.offer_start] (carrying the
+   hybrid share in the hybrid build). ---- *)
+
+let offer_received (x:X.functions{X.realizes x})
+  (p256:Client.p256_public_function{Client.realizes_p256 p256})
+  (identity secret:B.bytes) (r:Public.execution)
+  (serialize:Serialize.client_serializer{Serialize.client_offer_agrees r.client_config serialize})
+  (config:CS.server_config)
+  (scheme:TLS13.Types.signature_scheme{
+    scheme == C.credential_signature_scheme config.server_credential_identity})
+  (net:Transport.network) (draws:RT.trace)
+  (kind:Public.outcome{
+    match kind with
+    | Public.ClientHelloAccepted ds | Public.ReceiveStopped ds _ -> ds == draws
+    | _ -> False})
+  (client_start client_started send:CH.step) (client_tail:list CH.step)
+  (server_start probe receive:HT.step) (server_tail:list HT.step)
+  : Ghost (Draws.outcome & Hello.public_inputs & C.x25519_public)
+      (requires Public.valid identity secret r /\ Public.causal r /\
+        r.server_config.config_server == Some config /\
+        Public.receipt identity secret r kind /\
+        r.client_steps == client_start::client_started::send::client_tail /\
+        r.server_steps == server_start::probe::receive::server_tail /\
+        write_policy net send /\ read_policy net send receive)
+      (ensures (fun (startup,input,key) ->
+        startup.draws == draws /\ startup.successful /\
+        Client.metadata_ready r.client_config /\
+        (input,key) == Client.offer_start x p256 r.client_config startup.draws /\
+        ((Transport.run serialize input key net).accepted <==> Public.ClientHelloAccepted? kind) /\
+        (Transport.run serialize input key net).output.sent ==
+          E.from_bytes (CH.step_sent B.empty send.action) /\
+        (Transport.run serialize input key net).input.received == E.from_bytes (Receive.received receive) /\
+        (Public.ClientHelloAccepted? kind ==>
+          (Selection.ready scheme input key <==> Q.server_parameters_ready receive.after)) /\
+        Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net input key ==
+          (if Public.ReceiveStopped? kind || r.server_fuel <= 2 then None
+           else Some (Selection.ready scheme input key))))
+  =
+  let before = CS.initial r.client_config in
+  assert (Startup.selected before send.before draws);
+  client_valid before r.client_after r.history r.final_history
+    client_start client_started send client_tail;
+  assert_norm (SZ.v DS.driver_network_out_capacity == 20000);
+  Frames.client_capacity 20000 client_start (client_started::send::client_tail);
+  Frames.client_capacity 20000 client_started (send::client_tail);
+  Frames.client_capacity 20000 send client_tail;
+  Draws.selected_widths before send.before draws;
+  Startup.selected_frame before send.before draws;
+  Initial.initial r.client_config;
+  Initial.selected_pending before send.before draws 20000;
+  Production.actual send 20000;
+  let start = Some?.v send.before.cs_model.model_handshake.hs_start in
+  Client.offer_actual x p256 before send.before draws start;
+  let input,key = Client.offer_start x p256 r.client_config draws in
+  let _,_,_,_ = Client.offer_seeds draws in
+  assert (Serialize.client_offer_canonical r.client_config input);
+  assert (Serialize.client_realizes serialize input key);
+  let packet = Clear.packet (M.ClientHello (Hello.message input key)) in
+  assert (serialize input key == E.from_bytes packet);
+  W.lemma_serialize_tls_message_handshake (M.ClientHello (CM.client_hello_of_start start));
+  assert (Production.packet start == packet);
+  E.bytes_inverse packet;
+  prepend_empty packet;
+  append_empty packet;
+  Transport.started_initial r.server_config;
+  (match send.action with
+   | CH.Local result network application ->
+     Production.written send.before send.after start result network application;
+     Transport.actual_write (serialize input key) net network
+       result.ready_local_resp.network_out_len result.ready_local_written;
+     prepend_empty (CPI.output_prefix network result.ready_local_written)
+   | _ -> false_elim ());
+  assert ((Transport.sent (serialize input key) net).sent ==
+    E.from_bytes (CH.step_sent B.empty send.action));
+  initial_reads server_start probe receive server_tail;
+  Prefix.prefix_transitive (Receive.received receive) (CH.step_sent B.empty send.action) packet;
+  Transport.actual_receive serialize input key net r.server_config identity secret receive;
+  if Public.ClientHelloAccepted? kind then (
+    Receive.actual (Hello.message input key) identity secret receive B.empty;
+    Selection.received r.server_config scheme input key packet
+  );
+  Draws.observed draws,input,key
+
+let offer_actual (x:X.functions{X.realizes x})
+  (p256:Client.p256_public_function{Client.realizes_p256 p256})
+  (identity secret:B.bytes) (r:Public.execution)
+  (serialize:Serialize.client_serializer{Serialize.client_offer_agrees r.client_config serialize})
+  (config:CS.server_config)
+  (scheme:TLS13.Types.signature_scheme{
+    scheme == C.credential_signature_scheme config.server_credential_identity})
+  (net:Transport.network)
+  : Ghost initial_outcome
+      (requires Public.valid identity secret r /\ Public.causal r /\
+        r.server_config.config_server == Some config /\ policy net r)
+      (ensures (fun result ->
+        Public.receipt identity secret r result.kind /\
+        Some? result.startup == PeerStartup.reached r /\
+        (match result.startup with
+         | None -> result.kind == Public.NoClientHello /\ r.final_history == r.history
+         | Some startup ->
+           PeerStartup.receipt r startup /\
+           refresh_decision r result.kind
+             (Client.offer_callback x p256 r.client_config
+               (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net)
+               startup))))
+  =
+  let kind = Public.classify identity secret r in
+  match kind with
+  | Public.NoClientHello ->
+    let startup = PeerStartup.no_hello identity secret r in
+    (match startup with
+     | None -> ()
+     | Some sampled -> PeerStartup.offer_no_hello_callback x p256 r serialize scheme net sampled);
+    {kind; startup}
+  | Public.EarlyServer draws ->
+    let startup = PeerStartup.selected identity secret r draws kind in
+    PeerStartup.offer_early_callback x p256 r serialize scheme net startup;
+    {kind; startup=Some startup}
+  | Public.ReceiveStopped draws _ | Public.ClientHelloAccepted draws ->
+    let startup = PeerStartup.selected identity secret r draws kind in
+    (match r.client_steps, r.server_steps with
+     | client_start::client_started::send::client_tail, server_start::probe::receive::server_tail ->
+       let sampled,input,key = offer_received x p256 identity secret r serialize config scheme net draws kind
+         client_start client_started send client_tail server_start probe receive server_tail in
+       assert (sampled == startup)
+     | _, _ -> false_elim ());
+    {kind; startup=Some startup}
