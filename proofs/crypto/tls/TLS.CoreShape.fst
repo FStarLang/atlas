@@ -222,7 +222,7 @@ let combine (p:C.primitives) (policy:B.policy) (limit:nat)
           | None -> O.Fail
           | Some e ->
             O.Call (B.ReadExponent y) (fun other ->
-              O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+              O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
                 {K.algorithm=None; K.value=dh.shared e y})))
         (B.step p policy) (fun _ next -> S.invariant limit next) (handle_post limit None)
         (fun exponent s1 ->
@@ -231,10 +231,10 @@ let combine (p:C.primitives) (policy:B.policy) (limit:nat)
           | Some e ->
             S.read_exponent p policy limit y s1;
             Hoare.call_rule #B.request #H.handle #B.state #B.response (B.ReadExponent y)
-              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
                 {K.algorithm=None; K.value=dh.shared e y}))
               (B.step p policy) (fun _ next -> S.invariant limit next) (handle_post limit None)
-              (fun other s2 -> set p policy limit DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+              (fun other s2 -> set p policy limit DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
                 {K.algorithm=None; K.value=dh.shared e y} s2) s1) s
     )
 

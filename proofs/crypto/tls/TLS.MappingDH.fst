@@ -53,7 +53,7 @@ let after_x (dh:Core.dh) (x y:nat) (exponent:option nat)
   | None -> O.Fail
   | Some e ->
     O.Call (B.ReadExponent y) (fun other ->
-      O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x)) {K.algorithm=None; K.value=dh.shared e y}))
+      O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y) {K.algorithm=None; K.value=dh.shared e y}))
 
 let core_result (p:C.primitives) (policy:B.policy) (dh:Core.dh) (limit x y:nat) (s:B.state)
   : Lemma
@@ -62,7 +62,7 @@ let core_result (p:C.primitives) (policy:B.policy) (dh:Core.dh) (limit x y:nat) 
         else match s.exponents x with
         | None -> D.Abort
         | Some e -> B.step p policy
-            (B.Set DH None (H.dh_handle x y) (Some? (s.exponents y) && dh.trusted (dh.group x)) {K.algorithm=None; K.value=dh.shared e y}) s))
+            (B.Set DH None (H.dh_handle x y) (Some? (s.exponents y) && dh.trusted x y) {K.algorithm=None; K.value=dh.shared e y}) s))
   = assert (MS.core_step p policy dh limit (Core.Combine x y) s ==
       E.run (if dh.group x <> dh.group y then O.Fail else O.Call (B.ReadExponent x) (after_x dh x y))
         (B.step p policy) s)
@@ -73,10 +73,10 @@ let core_result (p:C.primitives) (policy:B.policy) (dh:Core.dh) (limit x y:nat) 
       | None -> ()
       | Some e ->
         E.call_normal #B.request #H.handle #B.state #B.response (B.ReadExponent y)
-          (fun (other:option nat) -> O.invoke #B.request #B.response (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+          (fun (other:option nat) -> O.invoke #B.request #B.response (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
             {K.algorithm=None; K.value=dh.shared e y}))
           (B.step p policy) s s (s.exponents y);
-        E.run_invoke (B.Set DH None (H.dh_handle x y) (Some? (s.exponents y) && dh.trusted (dh.group x))
+        E.run_invoke (B.Set DH None (H.dh_handle x y) (Some? (s.exponents y) && dh.trusted x y)
           {K.algorithm=None; K.value=dh.shared e y}) (B.step p policy) s
     )
 
@@ -164,10 +164,10 @@ let success (p:C.primitives) (dh:Core.dh) (original_limit canonical_limit metada
       (ensures G.joint_valid
         (MS.core_step p Core.real_policy dh original_limit (Core.Combine x y) original)
         (MS.mapped_step p Map.canonical_policy dh original_limit canonical_limit (Core.Combine x y) (m,canonical))
-        (set_joint (H.dh_handle x y) (Some? (original.exponents y) && dh.trusted (dh.group x)) (dh.shared e y) m original canonical)
+        (set_joint (H.dh_handle x y) (Some? (original.exponents y) && dh.trusted x y) (dh.shared e y) m original canonical)
         (Simulation.related MS.related))
   = let h = H.dh_handle x y in
-    let honest = Some? (original.exponents y) && dh.trusted (dh.group x) in
+    let honest = Some? (original.exponents y) && dh.trusted x y in
     let value = dh.shared e y in
     dh_root h;
     S.store metadata_limit original DH;
@@ -207,7 +207,7 @@ let joint (dh:Core.dh) (x y:nat) (m:Map.table) (original canonical:B.state)
   if dh.group x <> dh.group y then D.Abort
   else match original.exponents x with
   | None -> D.Abort
-  | Some e -> set_joint (H.dh_handle x y) (Some? (original.exponents y) && dh.trusted (dh.group x)) (dh.shared e y) m original canonical
+  | Some e -> set_joint (H.dh_handle x y) (Some? (original.exponents y) && dh.trusted x y) (dh.shared e y) m original canonical
 
 let call (p:C.primitives) (dh:Core.dh) (original_limit canonical_limit metadata_limit x y:nat)
   (m:Map.table) (original canonical:B.state)

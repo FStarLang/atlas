@@ -222,24 +222,24 @@ let combine_access_generic (allowed:B.request -> bool) (dh:Core.dh) (x y:nat)
            | None -> O.Fail #B.request #B.response #H.handle
            | Some e ->
              O.Call (B.ReadExponent y) (fun other ->
-               O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+               O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
                  {K.algorithm=None; K.value=dh.shared e y})))
           allowed)
         = match exponent with
           | None -> ()
           | Some e ->
             Access.call #B.request #H.handle #B.response (B.ReadExponent y)
-              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+              (fun other -> O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
                 {K.algorithm=None; K.value=dh.shared e y}))
               allowed
               (fun other -> Access.invoke #B.request #B.response
-                (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x)) {K.algorithm=None; K.value=dh.shared e y})
+                (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y) {K.algorithm=None; K.value=dh.shared e y})
                 allowed) in
       Access.call #B.request #H.handle #B.response (B.ReadExponent x)
         (fun exponent -> match exponent with
          | None -> O.Fail
          | Some e -> O.Call (B.ReadExponent y) (fun other ->
-             O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+             O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
                {K.algorithm=None; K.value=dh.shared e y})))
         allowed per_exponent
     )

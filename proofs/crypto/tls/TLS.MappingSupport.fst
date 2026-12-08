@@ -113,7 +113,7 @@ let combine (p:C.primitives) (dh:Core.dh) (original_limit canonical_limit index 
       | None -> ()
       | Some e ->
         let h = H.dh_handle x y in
-        let honest = Some? (original.exponents y) && dh.trusted (dh.group x) in
+        let honest = Some? (original.exponents y) && dh.trusted x y in
         let value = dh.shared e y in
         DH.dh_root h;
         S.store index original DH;

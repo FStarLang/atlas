@@ -28,12 +28,13 @@ let label (n:name) (resuming:bool) : option bytes =
 (* [group] says which shares may be combined; [origin] is the group a share's
    [Generate] request must have named.  For Diffie-Hellman they coincide; a
    KEM responder's group names the initiator share it encapsulates to.
-   [trusted] says whether a group's combined secrets may count as honest: an
-   analysis that does not rely on a group's hardness marks it untrusted. *)
+   [trusted x y] says whether combining two generated shares may count as
+   honest: an analysis that does not rely on a group's hardness marks it
+   untrusted, and a KEM trusts only an initiator paired with a responder. *)
 noeq type dh = {
   group:nat -> nat;
   origin:nat -> nat;
-  trusted:nat -> bool;
+  trusted:nat -> nat -> bool;
   sample_exponent:nat -> D.dist nat;
   public_share:nat -> nat -> nat;
   shared:nat -> nat -> secret
@@ -120,7 +121,7 @@ let combine (dh:dh) (x y:nat) : O.code B.request B.response H.handle =
     | None -> O.Fail
     | Some e ->
       O.Call (B.ReadExponent y) (fun other ->
-        O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted (dh.group x))
+        O.invoke (B.Set DH None (H.dh_handle x y) (Some? other && dh.trusted x y)
           {K.algorithm=None; K.value=dh.shared e y})))
 
 let implementation (dh:dh) (randomize_dh:bool) (max_level:nat) (q:request)
