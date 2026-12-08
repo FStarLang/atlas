@@ -16,15 +16,17 @@ module TLS.DualPRFCheckGames
    A dPRF reduction must answer these tests without knowing K*; the check
    queries let it.
 
-   Relation to plain multi-key dPRF (standard reduction, NOT YET FORMALIZED;
-   tracked follow-up): a plain dPRF distinguisher simulates the check game by
-   answering CSame i j with i = j (losing at most the probability of a key
-   collision among n keys, <= n^2 / 2^key_width) and answering CCheck i k by
-   evaluating the candidate key k and the oracle for key i on a fresh point
-   and comparing (in the ideal world the comparison succeeds with probability
-   <= 1 / 2^key_width per check).  Hence
-     eps_check <= eps_dprf + (q_check + n^2) / 2^key_width
-   with q_check the number of check queries and n the number of keys. *)
+   Relation to plain multi-key dPRF: FORMALIZED in
+   TLS.DualPRFCheckReduction.check_from_plain.  For a check-game adversary A
+   making at most n queries (QB.bounded A n), two explicit plain-dPRF
+   reductions r1 A and r2 A give
+     dual_prf_secure (r1 A) e1 /\ dual_prf_secure (r2 A) e2
+       ==> dual_prf_check_secure A (e1 + e2 + n*n*2^-key_width + n*2^-256)
+   (r1 answers CCheck with false and CSame i j with i = j; r2 detects a
+   CCheck match by evaluating key i and the candidate key on a fresh point
+   under HKDF-Extract(SHA256, salt = [])).  No premise on HMAC is needed.
+   TLS.HybridSODHMainPlain restates the end-to-end theorems with these
+   plain dPRF premises. *)
 
 open FStar.Real
 open TLS.Types
