@@ -56,3 +56,11 @@ let honest_agreement f k pq client server =
   match k.respond server share with
   | Some response -> client_combine f k pq client share response
   | None -> ()
+
+let pair_trusted f k pq sk client server =
+  encode_roundtrip client;
+  response_roundtrip client server
+
+let same_role_untrusted pq x y = ()
+
+let mismatched_constant f k pq seed peer = ()
