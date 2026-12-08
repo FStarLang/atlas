@@ -9,13 +9,10 @@ module TLS.HybridSODH
 
      Checked_false(h) ~_{eps_mid} Checked_true(h)                (premise)
 
-   The premise is where the IND-CCA and dual-PRF reductions belong. Intended
-   decomposition (NOT proven; see the report / comments in
-   TLS.HybridSODHRecord):
-     eps_mid <= 2 * eps_cca + 2 * eps_dprf + collision and key-recovery terms,
-   which requires relational (coupled) simulations of KG.cca_step and
-   DPG.prf_step against B.step, plus the additional hypotheses
-   R.classical_injective and "mixed values independent of KEM secrets".
+   The premise is discharged in TLS.HybridSODHMain.checked_hop_proof from
+   average-case decapsulation failure, initiator min-entropy, two IND-CCA
+   hops and two dual-PRF-with-check hops (TLS.DualPRFCheckGames);
+   TLS.HybridSODHMain.hybrid_tls_secure gives the composed bound.
 
    The conclusion has exactly the shape required by
    TLS.SODHSecurity.tls_sodh_hop (instantiate the adversary with
