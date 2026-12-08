@@ -119,7 +119,7 @@ let seeded (p:TLS.Crypto.primitives) (f:X.functions) (s:DB.state) (k:nat) (ex:na
 // Core's resident value for a client share is the client's own exponent,
 // and Core's DH value on the pair is the client's own X25519 result.
 let own_value (f:X.functions{X.realizes f}) (ts:list FC.tick) (db:DB.state) (t:FC.tick) (sk:C.x25519_private) (peer:nat) :
-  Lemma (requires owned f ts db /\ rows f db /\ Slot.populated f db /\ L.memP t ts /\ cseed t == Some sk)
+  Lemma (requires owned f ts db /\ rows f db /\ Slot.populated f db /\ L.memP t ts /\ cseed t == Some sk /\ DH.width peer == 32)
     (ensures db.exponents (Slot.key f sk) == Some (DH.encode sk) /\
       (match S.key db (H.dh_handle (Slot.key f sk) peer) with
        | Some row -> row.K.value == DH.shared f (DH.encode sk) peer | None -> True)) =
@@ -169,10 +169,10 @@ let rows_spared (p:TLS.Crypto.primitives) (f:X.functions) (xs:list nat) (s u:DB.
 let written_populated (f:X.functions) (s:DB.state) (sk:C.x25519_private) :
   Lemma (requires Slot.populated f s) (ensures Slot.populated f (Slot.advance f s (Some sk))) =
   let u = Slot.advance f s (Some sk) in
-  introduce forall a. Some? (u.exponents a) ==> Slot.slot f u a with (
+  introduce forall a. Some? (u.exponents a) /\ DH.width a = 32 ==> Slot.slot f u a with (
     if a = Slot.key f sk then
       introduce exists (w:C.x25519_private). u.exponents a == Some (DH.encode w) /\ Slot.key f w == a with sk and ()
-    else if Some? (s.exponents a) then
+    else if Some? (s.exponents a) && DH.width a = 32 then
       eliminate exists (w:C.x25519_private). s.exponents a == Some (DH.encode w) /\ Slot.key f w == a with
       introduce exists (w:C.x25519_private). u.exponents a == Some (DH.encode w) /\ Slot.key f w == a with w and ())
 
@@ -194,7 +194,7 @@ let rec issued_by (ts:list FC.tick) (sk:C.x25519_private) :
 
 // Core's DH value for any peer and an issued client scalar.
 let seed_value (f:X.functions{X.realizes f}) (ts:list FC.tick) (db:DB.state) (sk:C.x25519_private) (peer:nat) :
-  Lemma (requires owned f ts db /\ rows f db /\ Slot.populated f db /\ L.mem sk (seeds ts))
+  Lemma (requires owned f ts db /\ rows f db /\ Slot.populated f db /\ L.mem sk (seeds ts) /\ DH.width peer == 32)
     (ensures db.exponents (Slot.key f sk) == Some (DH.encode sk) /\
       (match S.key db (H.dh_handle (Slot.key f sk) peer) with
        | Some row -> row.K.value == DH.shared f (DH.encode sk) peer | None -> True)) =

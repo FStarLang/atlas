@@ -132,6 +132,7 @@ let keys_match (p:P.primitives) (x:X.functions{X.realizes x})
   let _,own,_ = Metadata.seeds sample.draws in
   X.accepts x own peer;
   DH.honest_shared x own peer;
+  DH.x25519_entry x own (x.public peer);
   reveal_opaque (`%keys) keys;
   Some?.v (x.shared own (x.public peer))
 

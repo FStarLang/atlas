@@ -84,6 +84,7 @@ let core_value (f:XF.functions{XF.realizes f}) (st:T.state Ep.local) (db:DB.stat
     (ensures db.DB.exponents (DH.encode own) == Some (DH.encode sk) /\
       MC.value f db (DH.encode own) (DH.encode peer) (DH.encode sk) == DH.shared f (DH.encode sk) (DH.encode peer)) =
   assert (Slot.key f sk == DH.encode own);
+  DH.roundtrip peer;
   ST.seed_value f (Proj.trace Ep.project st.T.past) db sk (DH.encode peer)
 
 let shared_value (f:XF.functions{XF.realizes f}) (sk:Cr.x25519_private) (peer:Cr.x25519_public) (sh:B.bytes) :

@@ -18,7 +18,7 @@ module Native = TLS13.Crypto.Spec
 open TLS.Components
 
 let allowed (f:X.functions) (q:B.request) = match q with
-  | B.WriteExponent x e -> e = DH.encode (DH.decode e) && x = Slot.key f (DH.decode e)
+  | B.WriteExponent x e -> (e = DH.encode (DH.decode e) && x = Slot.key f (DH.decode e)) || DH.width x <> 32
   | B.Unique _ _ _ _ -> false
   | _ -> true
 
@@ -41,7 +41,15 @@ let accesses (f:X.functions) (q:Core.request) :
         DH.public_realizes f v; DH.roundtrip v in
       FStar.Classical.forall_intro one;
       D.supported_all (Ent.sample 32) (fun v -> Acc.uses (k (DH.encode v)) ok);
-      D.supported_map (Ent.sample 32) DH.encode (fun e -> Acc.uses (k e) ok));
+      D.supported_map (Ent.sample 32) DH.encode (fun e -> Acc.uses (k e) ok))
+    else (
+      // Any other group writes only at a share of that origin, never 32 wide.
+      let other (e:nat) : Lemma (Acc.uses (k e) ok) =
+        let share = dh.public_share g e in
+        assert (dh.origin share == DH.origin share);
+        if DH.origin share = g then assert (DH.width share <> 32) in
+      FStar.Classical.forall_intro other;
+      D.supported_all (dh.sample_exponent g) (fun e -> Acc.uses (k e) ok));
     sample_access (dh.sample_exponent g) k ok
   | Core.Combine x y -> PA.combine_access_generic ok dh x y
   | Core.Register _ _ _ _ | Core.GetOutput _ -> ()
@@ -84,12 +92,18 @@ private let component (p:TLS.Crypto.primitives) (f:X.functions) (origin:B.state)
     D.supported_all d (fun v -> post (k v)); D.supported_map d k post
   | B.Eval _ | B.QueryLog _ _ | B.ReadExponent _ -> ()
   | B.WriteExponent x e ->
+    if DH.width x <> 32 then (
+      let next = {s with exponents=(fun other -> if other = x then Some e else s.exponents other)} in
+      B.write_exponent_step p Core.real_policy x e s;
+      introduce forall i. Some? (next.exponents i) /\ DH.width i = 32 ==> Slot.slot f next i with (
+        if i <> x then assert (next.exponents i == s.exponents i)))
+    else (
     let v = DH.decode e in let next = Slot.advance f s (Some v) in
     Slot.writes f p Core.real_policy s v;
-    introduce forall i. Some? (next.exponents i) ==> Slot.slot f next i with (
+    introduce forall i. Some? (next.exponents i) /\ DH.width i = 32 ==> Slot.slot f next i with (
       if i = x then introduce exists (w:Native.x25519_private). next.exponents i == Some (DH.encode w) /\ Slot.key f w == i
         with v and ());
-    B.write_exponent_step p Core.real_policy x e s
+    B.write_exponent_step p Core.real_policy x e s)
 
 let checked (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.functions) (origin:B.state)
   (q:Core.request) (s:B.state{preserves f origin s}) :
@@ -156,6 +170,9 @@ let retained (#a:Type0) (p:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (
   let step = A.checked_handler p parse (DH.completion f) in
   let law (x:nat) (st:B.state{Slot.slot f st x /\ preserves f s st}) :
     Lemma (Hoare.wp (report k x) step (holds f) st) =
+    eliminate exists (w:Native.x25519_private). st.exponents x == Some (DH.encode w) /\ Slot.key f w == x
+      with DH.roundtrip (f.public w);
+    assert (DH.width x = 32);
     Hoare.invariant (k x) step (preserves f st) (checked p parse f st) st;
     Hoare.consequence (k x) step (fun _ next -> preserves f st next)
       (fun v next -> Hoare.wp (O.Ret (x,v)) step (holds f) next) st;

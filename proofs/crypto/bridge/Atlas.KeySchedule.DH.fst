@@ -24,3 +24,9 @@ let public_collision_consistent f original replacement peer =
   roundtrip (f.public replacement);
   X.agrees f original peer;
   X.agrees f replacement peer
+
+let x25519_entry f a b =
+  roundtrip a;
+  roundtrip b
+
+let x25519_peer f pq seed b = roundtrip b

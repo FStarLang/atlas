@@ -4,15 +4,19 @@ open FStar.Real
 module C = TLS13.Crypto.Spec
 module D = SSProve.Distribution
 module Entropy = Atlas.KeySchedule.Entropy
+module K = Atlas.KeySchedule.HybridKEX
 
+// Key-agreement realizations. [kem] realizes X25519MLKEM768.
 noeq type functions = {
   public:C.x25519_private -> C.x25519_public;
-  shared:C.x25519_private -> C.x25519_public -> option C.x25519_shared_secret
+  shared:C.x25519_private -> C.x25519_public -> option C.x25519_shared_secret;
+  kem:K.functions
 }
 
 let realizes (f:functions) : prop =
   (forall sk. f.public sk == C.x25519_public_from_private sk) /\
-  (forall sk pk. f.shared sk pk == C.x25519_shared sk pk)
+  (forall sk pk. f.shared sk pk == C.x25519_shared sk pk) /\
+  K.realizes f.kem
 
 val concrete : unit -> GTot (f:functions{realizes f})
 

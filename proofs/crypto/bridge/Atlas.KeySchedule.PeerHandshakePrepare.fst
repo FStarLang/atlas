@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.PeerHandshakePrepare
 
+#set-options "--z3rlimit_factor 4"
+
 module B = TLS13.Bytes
 module C = TLS13.Crypto.Spec
 module CS = TLS13.Spec.StateMachine

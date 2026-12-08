@@ -93,6 +93,9 @@ private let preserved (#a:Type0) (pr:TLS.Crypto.primitives) (parse:TLS.Check.tra
   (s:DB.state{Slot.populated f s}) (pk:nat{Slot.slot f s pk}) (k:O.code TLS.Core.request TLS.Core.response a) :
   Lemma (D.supported (E.run k (Step.step pr f parse) s) (Ho.outcome #a (fun _ next -> Slot.slot f next pk))) =
   Slots.suffix pr parse f s k;
+  eliminate exists (w:TLS13.Crypto.Spec.x25519_private). s.exponents pk == Some (DH.encode w) /\ Slot.key f w == pk
+    with DH.roundtrip (f.public w);
+  assert (DH.width pk = 32);
   let each (_:a) (next:DB.state) : Lemma (Slots.preserves f s next ==> Slot.slot f next pk) =
     if Slots.preserves f s next then assert (Some? (s.exponents pk)) in
   FStar.Classical.forall_intro_2 each;
@@ -108,7 +111,7 @@ let retained (#a:Type0) (ticks:pos) (ep:Game.endpoint ticks) (f:X.functions) (p:
     (Ho.outcome #a (fun _ later -> Slot.slot f later (DH.encode offer.CS.start_client_key_share_public)))) =
   let r,x,aux = Start.unpack o in let next = F.state f db x in
   observed ticks ep f p av cap db o;
-  introduce forall y. Some? (next.exponents y) ==> Slot.slot f next y with (
+  introduce forall y. Some? (next.exponents y) /\ DH.width y = 32 ==> Slot.slot f next y with (
       match x with | None -> () | Some sk -> if y = DH.encode (f.public sk) then
         introduce exists (v:TLS13.Crypto.Spec.x25519_private). next.exponents y == Some (DH.encode v) /\ Slot.key f v == y with sk and ());
   preserved pr parse f st (DH.encode offer.CS.start_client_key_share_public) (k receipt)

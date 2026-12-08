@@ -118,17 +118,19 @@ module Wire = Atlas.KeySchedule.X25519Wire
 
 let wire_key (wire:C.x25519_public) = DH.encode (Wire.canonical wire)
 
+// Only X25519-width keys carry this provenance: Core may also hold hybrid
+// KEM exponents, at shares of other widths.
 let populated (f:X.functions) (s:Store.state) =
-  forall a. Some? (s.exponents a) ==> slot f s a
+  forall a. Some? (s.exponents a) /\ DH.width a = 32 ==> slot f s a
 
 private let keep_slots (f:X.functions) (s:Store.state{populated f s}) (v:option C.x25519_private)
   : Lemma (populated f (advance f s v)) =
-  introduce forall a. Some? ((advance f s v).exponents a) ==> slot f (advance f s v) a with (
+  introduce forall a. Some? ((advance f s v).exponents a) /\ DH.width a = 32 ==> slot f (advance f s v) a with (
     match v with | None -> () | Some sk ->
       if a = key f sk then
         introduce exists (w:C.x25519_private). (advance f s v).exponents a == Some (DH.encode w) /\ key f w == a
         with sk and ()
-      else if Some? (s.exponents a) then frame f s a v)
+      else if Some? (s.exponents a) && DH.width a = 32 then frame f s a v)
 
 let rec slots (f:X.functions) (s:Store.state{populated f s}) (ts:list FC.tick)
   : Lemma (populated f (replay f s ts)) (decreases ts) =
@@ -143,6 +145,8 @@ let honest_wire (p:Crypto.primitives) (pol:Store.policy) (f:X.functions{X.realiz
         Store.step p pol (Store.Set TLS.Types.DH None (TLS.Handles.dh_handle x y) true
           {TLS.Store.algorithm=None;TLS.Store.value=Atlas.KeySchedule.Encoding.encode (Some?.v (f.shared own peer))}) s)) =
   let y = wire_key peer in
+  DH.roundtrip (Wire.canonical peer); DH.roundtrip (f.public own);
+  assert (slot f s (key f own));
   eliminate exists (b:C.x25519_private). s.exponents y == Some (DH.encode b) /\ key f b == y with (
     DH.roundtrip (Wire.canonical peer); DH.roundtrip (f.public b); Wire.shared own peer;
     honest p pol f s own b)

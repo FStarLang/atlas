@@ -54,7 +54,7 @@ let completed_at (pr:TLS.Crypto.primitives) (parse:TLS.Check.transcript) (f:X.fu
      else S.key after h == S.key s h)) =
   let x = DH.encode own in let y = DH.encode peer in let h = H.dh_handle x y in
   let v = DH.shared f e y in let dh = DH.completion f in let op = Core.Combine x y in
-  DH.roundtrip own; DH.roundtrip peer;
+  DH.roundtrip own; DH.roundtrip peer; DH.x25519_peer f false e peer; DH.x25519_entry f own peer;
   let honest = Some? (s.exponents y) in let store = s.stores TLS.Types.DH in
   let row:Log.entry TLS.Types.DH = {source=h;target=h;value=v;honest=honest} in
   assert (dh.shared e y == v);

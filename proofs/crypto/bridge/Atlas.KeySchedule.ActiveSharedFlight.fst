@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActiveSharedFlight
 
+#set-options "--z3rlimit_factor 4"
+
 module N = Atlas.KeySchedule.ActiveHandshake
 module Ag = Atlas.KeySchedule.ActiveAgreement
 module T = Atlas.KeySchedule.ActiveAppCoreTest
@@ -238,7 +240,7 @@ let generated (limit:nat) (pr:TLS.Crypto.primitives{Atlas.KeySchedule.Primitives
         let msg = server.messages in let x = DH.encode msg.client_public in
         if y = DH.encode msg.server_public && Some? (before.exponents x) &&
           Bytes.length (Ag.hellos msg) <= limit && Bytes.length (Ag.finished msg tag) <= limit then (
-          Prior.fresh (E.Normal (y,db)) x;
+          Prior.fresh (E.Normal (y,db)) x; DH.roundtrip msg.client_public;
           installed point client server tag limit pr parse f db) in
       FStar.Classical.forall_intro_4 witness) in
   FStar.Classical.forall_intro_2 one;

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActiveDH
 
+#set-options "--z3rlimit_factor 4"
+
 module C = TLS13.Crypto.Spec
 module B = TLS13.Bytes
 module X = Atlas.KeySchedule.X25519

@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActiveAppOriginWriter
 
+#set-options "--z3rlimit_factor 4"
+
 open FStar.Real
 module N = Atlas.KeySchedule.ActiveHandshake
 module W = Atlas.KeySchedule.ActiveAppOriginWalk

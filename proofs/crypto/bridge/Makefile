@@ -242,6 +242,7 @@ _cache/Atlas.KeySchedule.ActiveAppServerComplete.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerFull.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerCovered.fst.checked \
 _cache/Atlas.KeySchedule.ActiveAppServerLive.fst.checked \
+_cache/Atlas.KeySchedule.ActiveSharedStartup.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairPendingKeys.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairInstalledInduction.fst.checked \
 _cache/Atlas.KeySchedule.ActivePairJointEntry.fst.checked \

@@ -7,6 +7,7 @@ module D = SSProve.Distribution
 module E = Atlas.KeySchedule.Encoding
 module F = Atlas.KeySchedule.Finite
 module Entropy = Atlas.KeySchedule.Entropy
+module K = Atlas.KeySchedule.HybridKEX
 
 #set-options "--fuel 2 --ifuel 1 --z3rlimit 10"
 
@@ -17,7 +18,8 @@ let concrete () =
     (fun sk pk -> C.x25519_shared (E.to_bytes sk) (E.to_bytes pk)) None in
   let f = {
     public=(fun sk -> public (E.from_bytes sk));
-    shared=(fun sk pk -> shared (E.from_bytes sk) (E.from_bytes pk))
+    shared=(fun sk pk -> shared (E.from_bytes sk) (E.from_bytes pk));
+    kem=K.concrete ()
   } in
   let public_law (sk:C.x25519_private) : Lemma
       (f.public sk == C.x25519_public_from_private sk) =
