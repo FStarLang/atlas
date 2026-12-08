@@ -266,7 +266,21 @@ _cache/Atlas.KeySchedule.ActiveEndToEnd.fst.checked: private MODULE_FLAGS := --e
 
 # Proof-heavy modules that need extra rlimit under load (on top of pruning).
 _cache/Atlas.KeySchedule.ActiveExplicitRecordBound.fst.checked: private MODULE_FLAGS := --ext context_pruning_no_ambients --z3rlimit_factor 4
+_cache/Atlas.KeySchedule.PairedHandshakeNative.fst.checked: private MODULE_FLAGS += --z3rlimit_factor 8
 SLOW_MODULES := \
+  Atlas.KeySchedule.ActiveAppBudgetBound \
+  Atlas.KeySchedule.ActiveAppClientRegistration \
+  Atlas.KeySchedule.ActiveAppOriginFinished \
+  Atlas.KeySchedule.ActivePairStartupCut \
+  Atlas.KeySchedule.ActiveRefreshReplay \
+  Atlas.KeySchedule.HandshakePublicOutput \
+  Atlas.KeySchedule.ActiveAppSuffixLoss \
+  Atlas.KeySchedule.ActiveClientHelloStable \
+  Atlas.KeySchedule.ActiveServerFinishedWrite \
+  Atlas.KeySchedule.ActivePairHello \
+  Atlas.KeySchedule.PeerClientHelloTransport \
+  Atlas.KeySchedule.ReadReplay \
+  Atlas.KeySchedule.ServerReceive \
   Atlas.KeySchedule.ActiveAppClientDispatch \
   Atlas.KeySchedule.ActiveAppClientKeyTurn \
   Atlas.KeySchedule.ActiveAppClientOfferTurn \
@@ -289,7 +303,8 @@ SLOW_MODULES := \
   Atlas.KeySchedule.ActiveOfferReachability \
   Atlas.KeySchedule.ActiveOfferRefreshCommit \
   Atlas.KeySchedule.ActivePairIssuedComparison \
-  Atlas.KeySchedule.ActivePairStartupFlightScore
+  Atlas.KeySchedule.ActivePairStartupFlightScore \
+  Atlas.KeySchedule.ActiveAppWriterReplay
 $(addprefix _cache/,$(addsuffix .fst.checked,$(SLOW_MODULES))): private MODULE_FLAGS += --z3rlimit_factor 4
 
 _cache/%.checked:

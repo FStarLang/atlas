@@ -80,7 +80,7 @@ let core (dh:C.dh) (limit:nat) (q:C.request) :
   | C.Generate group ->
     let d = dh.sample_exponent group in
     let k e : O.code B.request B.response nat =
-      let share = dh.public_share group e in if dh.group share <> group then O.Fail
+      let share = dh.public_share group e in if dh.origin share <> group then O.Fail
       else O.Call (B.WriteExponent share e) (fun _ -> O.Ret share) in
     sampled #B.request #_ #B.response d 0; Q.bind (O.sample d) k 0 4
   | C.Combine x y -> if dh.group x = dh.group y then ()

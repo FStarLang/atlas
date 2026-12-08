@@ -144,7 +144,7 @@ let implementation_bounded (dh:Core.dh) (rnd:bool) (level:nat) (q:Core.request) 
   | Core.Generate group ->
     sample_bounded #B.request #nat #B.response (dh.sample_exponent group);
     Q.bind #B.request #nat #nat #B.response (O.sample #B.request #B.response (dh.sample_exponent group)) (fun (exponent:nat) ->
-      if dh.group (dh.public_share group exponent) <> group then O.Fail
+      if dh.origin (dh.public_share group exponent) <> group then O.Fail
       else O.Call (B.WriteExponent (dh.public_share group exponent) exponent) (fun _ -> O.Ret (dh.public_share group exponent))) 0 1;
     Q.monotone (Core.generate dh group) 1 4
   | Core.Extract n left right ->

@@ -48,8 +48,19 @@ let rec score (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_
 // Unlike the distribution, Fail in the credential game retains the old state.
 private let mix (w x y:real) = w *. x +. (1.0R -. w) *. y
 private let corrected (v m t:real) = v +. (1.0R -. m) *. t
+// Stepwise: Z3 can stall on this nonlinear identity as a single query.
+private let distr (w a b:real) : Lemma (w *. (a +. b) == w *. a +. w *. b) = ()
+private let assoc (w a b:real) : Lemma (w *. (a *. b) == (w *. a) *. b) = ()
+private let rdistr (a b t:real) : Lemma ((a +. b) *. t == a *. t +. b *. t) = ()
+private let ring (w u x y a b t:real) : Lemma
+  (w *. (x +. a *. t) +. u *. (y +. b *. t) == (w *. x +. u *. y) +. (w *. a +. u *. b) *. t) =
+  distr w x (a *. t); distr u y (b *. t); assoc w a t; assoc u b t; rdistr (w *. a) (u *. b) t
+private let lin (w l r:real) : Lemma
+  (w *. (1.0R -. l) +. (1.0R -. w) *. (1.0R -. r) == 1.0R -. (w *. l +. (1.0R -. w) *. r)) =
+  distr w 1.0R (0.0R -. l); distr (1.0R -. w) 1.0R (0.0R -. r)
 private let mix_correction (w x y l r t:real) : Lemma
-  (mix w (corrected x l t) (corrected y r t) == corrected (mix w x y) (mix w l r) t) = ()
+  (mix w (corrected x l t) (corrected y r t) == corrected (mix w x y) (mix w l r) t) =
+  ring w (1.0R -. w) x y (1.0R -. l) (1.0R -. r) t; lin w l r
 
 let rec score_with_abort (#a:Type0) (#n:nat) (#c:pos) (setup:U.provisioning c) (input:A.cv_input n)
   (v:V.verifier) (st:U.state n c) (test:U.state n c -> Tot real) (d:D.dist a) (k:a -> I.program n c)

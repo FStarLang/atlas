@@ -28,6 +28,8 @@ let shared (f:X.functions) (seed peer:nat) : W.word 256 =
 
 let completion (f:X.functions) : Core.dh = {
   group=(fun public -> if L.length (F.decode public) = 32 then group_id else 0);
+  origin=(fun public -> if L.length (F.decode public) = 32 then group_id else 0);
+  trusted=(fun _ _ -> true);
   sample_exponent=(fun group ->
     if group = group_id then D.map encode (Entropy.sample 32) else D.Abort);
   public_share=(fun group seed ->
@@ -41,7 +43,8 @@ val roundtrip (bytes:B.bytes_of_len 32)
 val public_realizes (f:X.functions) (seed:C.x25519_private)
   : Lemma
       ((completion f).public_share group_id (encode seed) == encode (f.public seed) /\
-        (completion f).group ((completion f).public_share group_id (encode seed)) == group_id)
+        (completion f).group ((completion f).public_share group_id (encode seed)) == group_id /\
+        (completion f).origin ((completion f).public_share group_id (encode seed)) == group_id)
 
 val honest_shared (f:X.functions{X.realizes f}) (client server:C.x25519_private)
   : Lemma

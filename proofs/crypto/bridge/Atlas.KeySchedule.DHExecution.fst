@@ -135,6 +135,7 @@ let combine_pair p policy f client server s =
     DH.roundtrip (f.public server)
   );
   assert (DH.shared f seed y == DH.shared f (DH.encode client) y);
+  assert ((DH.completion f).trusted x y == true);
   let q = B.Set TLS.Types.DH None (H.dh_handle x y) true
     {K.algorithm=None; K.value=DH.shared f (DH.encode client) y} in
   E.run_invoke q (B.step p policy) next
