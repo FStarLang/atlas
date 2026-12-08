@@ -219,3 +219,107 @@ let hexact (src:Auth.source) (fuel:pos) (ep:M.endpoint src fuel) (av cap:nat) (c
       Share.kex_share f.X.kem ssk client in
   FStar.Classical.forall_intro one;
   D.expect_ext (rng hist 128) (F.draw_value p f pq parse s (O.Ret G.failed) client k test) score
+
+(* ---------------------------------------------------------------------- *)
+(* The installed server state after a hybrid flight.                        *)
+
+module Install = Atlas.KeySchedule.ActiveFinishedInstall
+module InstallKeys = Atlas.KeySchedule.ServerKeyInstallation
+module Corr = TLS13.Spec.StateMachine.Correspondence
+module Id = TLS13.Spec.StateMachine.KeyIdentifiers
+module Keys = TLS13.Keys
+module Enc = Atlas.KeySchedule.Encoding
+
+(* The Core address of the hybrid ServerHello: the hybrid twin of
+   [ActiveReportHandle.address]. *)
+let haddress (hs:CS.handshake_state) : GTot (option Install.handle) =
+  match hs.CS.hs_client_hello, hs.CS.hs_server_hello, Corr.transcript_checkpoint_bytes Id.TH_SH hs with
+  | Some ch, Some sh, Some bytes ->
+    (match CS.client_hello_hybrid_key_share ch, CS.server_hello_hybrid_share sh with
+     | Some x, Some y -> Some (Install.address (DH.encode_bytes x) (DH.response_encode x y) (Enc.from_bytes bytes))
+     | _ -> None)
+  | _ -> None
+
+private let expected (hs:CS.handshake_state) (base:C.secret) (raw:B.bytes) :
+  Lemma (requires hs.CS.hs_keys.CS.ks_handshake_secret == Some base /\ hs.CS.hs_transcript == raw)
+    (ensures CS.expected_traffic_secret_for_role CS.ServerEndpoint hs CS.TrafficHandshake CS.TrafficWrite ==
+       Some (Keys.server_handshake_traffic_secret base (C.sha256 raw)) /\
+     CS.expected_traffic_secret_for_role CS.ServerEndpoint hs CS.TrafficHandshake CS.TrafficRead ==
+       Some (Keys.client_handshake_traffic_secret base (C.sha256 raw))) = ()
+
+#push-options "--z3rlimit 40"
+let hinstalled (src:Auth.source) (fuel:pos) (ep:M.endpoint src fuel) (av cap:nat)
+  (f:X.functions{X.realizes f}) (csk:K.client_private) (d:R.draw) :
+  Lemma (requires BH.uses_hybrid_flight ep.E.conn /\ HSF.honest_hello f ep.E.conn csk)
+    (ensures (let q = M.issue src fuel ep av cap d in
+       let client = f.X.kem.K.client_public csk in
+       let hs = q.N.local'.E.conn.cs_model.model_handshake in
+       match hkey hs with
+       | None -> haddress hs == None
+       | Some (pk,raw) ->
+         Some? d /\
+         (let ssk = Share.seed (Some?.v d) in
+          match f.X.kem.K.respond ssk client, KX.kex_server_shared C.KexX25519MLKEM768 ssk client with
+          | Some server, Some ss ->
+            pk == DH.response_encode client server /\
+            haddress hs == Some (Install.address (DH.encode_bytes client) pk (Enc.from_bytes raw)) /\
+            Corr.transcript_checkpoint_bytes Id.TH_SH hs == Some raw /\
+            hs.CS.hs_transcript == raw /\
+            CS.negotiated_aead_alg hs == CS.aead_alg_of_cipher_suite (Hello.header_of ep.E.conn).Hello.suite /\
+            InstallKeys.pending q.N.local'.E.conn /\
+            (q.N.outcome == N.Running ==> fuel > 1 /\ q.N.local'.E.pc == E.Server (Clock.Tick (fuel-1))) /\
+            (let base = Keys.handshake_secret (Keys.early_secret B.empty) ss in
+             CS.expected_traffic_secret_for_role CS.ServerEndpoint hs CS.TrafficHandshake CS.TrafficWrite ==
+               Some (Keys.server_handshake_traffic_secret base (C.sha256 raw)) /\
+             CS.expected_traffic_secret_for_role CS.ServerEndpoint hs CS.TrafficHandshake CS.TrafficRead ==
+               Some (Keys.client_handshake_traffic_secret base (C.sha256 raw)))
+          | _ -> False))) =
+  let st = ep.E.conn in let q = M.issue src fuel ep av cap d in
+  let client = f.X.kem.K.client_public csk in
+  TLS13.ConnectionState.ServerHelloSelectionLink.lemma_consistent_server_hello_none_pre_send st;
+  match Stop.reason st d with
+  | Some _ -> assert (q.N.local'.E.conn == st)
+  | None ->
+    let Some v = d in
+    let rnd = CL.raw_slice v 0 32 in let ssk = Share.seed v in
+    assert (ssk == CL.raw_slice v 64 128);
+    HSF.honest_accepted f csk ssk;
+    Share.kex_share f.X.kem ssk client;
+    Share.kex_shared f.X.kem ssk client;
+    let Some server = f.X.kem.K.respond ssk client in
+    let Some ss = KX.kex_server_shared C.KexX25519MLKEM768 ssk client in
+    let pc,base = Flight.quantum st v fuel av cap in
+    assert (P.quantum E.project q == base);
+    let result,t,raw = Flight.flight st v cap in
+    let sel = BH.hybrid_selection_of st rnd ssk server in
+    let selected = CM.selected_server_parameters_state st sel in
+    let dd = CM.derived_shared_secret_state selected ss in
+    assert (dd.cs_model.model_handshake.hs_server_hello == None);
+    if hroom st then (
+      header_derived st dd;
+      let hdr = Hello.header_of st in
+      let sh = Send.hybrid_server_hello_witness dd rnd server in
+      SerH.lemma_poc_canonical_sh_hybrid rnd server hdr.Hello.session_id hdr.Hello.suite;
+      assert (CS.server_hello_hybrid_share sh == Some server);
+      assert (t == CM.sent_server_hello_state dd sh raw);
+      assert (t.cs_model.model_control == CS.ControlHandshaking CS.HsServerHelloSent);
+      Atlas.KeySchedule.ActivePairCheckpoint.before st;
+      InstallKeys.uninstalled_at_client_hello st;
+      assert (InstallKeys.uninstalled selected);
+      assert (InstallKeys.uninstalled dd);
+      assert (InstallKeys.uninstalled t);
+      assert (dd.cs_model.model_handshake.hs_keys.CS.ks_shared_secret == Some (ss <: C.kex_shared_secret_any));
+      Atlas.KeySchedule.Reachable.base_secrets t ss;
+      assert (InstallKeys.pending t);
+      assert (q.N.local'.E.conn == t);
+      let out = hproduce hdr rnd server in
+      assert (t.cs_model.model_handshake.hs_transcript == out.Hello.transcript);
+      expected t.cs_model.model_handshake (Keys.handshake_secret (Keys.early_secret B.empty) ss) out.Hello.transcript;
+      assert (Corr.transcript_checkpoint_bytes Id.TH_SH t.cs_model.model_handshake == Some out.Hello.transcript);
+      assert (raw == out.Hello.wire);
+      status_ok out cap fuel t pc)
+    else (
+      assert (result == BH.ServerFlightSendNotReady);
+      assert (q.N.local'.E.conn == dd);
+      assert (q.N.outcome == N.Failure))
+#pop-options

@@ -50,6 +50,20 @@ let server_mode (sh:SH.serverHello) : option Check.handshake_mode =
 let mode (bytes:B.bytes) : GTot (option Check.handshake_mode) =
   match hellos bytes with | None -> None | Some (_,sh) -> server_mode sh
 
+// The X25519MLKEM768 pair of a hybrid exchange, at its Core addresses: the
+// client's 1216-byte share, and the response (client share ++ 1120-byte
+// server share), as [DH.encode_bytes] and [DH.response_encode] encode them.
+let hybrid_shares (ch:CH.clientHello) (sh:SH.serverHello)
+  : GTot (option (h:Handles.handle{Handles.name_of h == Types.DH})) =
+  match CS.client_hello_hybrid_key_share ch, CS.server_hello_hybrid_share sh with
+  | Some client, Some server ->
+    Some (Handles.dh_handle (F.encode (E.from_bytes client))
+      (F.encode (L.append (E.from_bytes client) (E.from_bytes server))))
+  | _, _ -> None
+
+// A classical (X25519) ServerHello binds the X25519 pair; a hybrid one
+// (no classical share, see [CS.lemma_server_hello_hybrid_share_exclusive])
+// binds the hybrid pair.
 let shares (bytes:B.bytes) : GTot (option (h:Handles.handle{Handles.name_of h == Types.DH})) =
   match hellos bytes with
   | None -> None
@@ -59,6 +73,7 @@ let shares (bytes:B.bytes) : GTot (option (h:Handles.handle{Handles.name_of h ==
       if group = C.KexX25519 then
         Some (Handles.dh_handle (F.encode (E.from_bytes client)) (F.encode (E.from_bytes server)))
       else None
+    | None, _ -> hybrid_shares ch sh
     | _, _ -> None
 
 let agrees (limit:nat) (parse:Check.transcript) : prop =

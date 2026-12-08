@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.ActiveAppReplayApart
 
+#set-options "--z3rlimit_factor 4"
+
 // The replay walk with apart (P-256/hybrid) server sessions intercepted.
 // The domain strengthens `ReplayWalk.replay` with the world-level source
 // invariant (`ActiveAppServerSourced`). An apart session is found from the

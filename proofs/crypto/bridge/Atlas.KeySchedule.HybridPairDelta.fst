@@ -198,3 +198,17 @@ let up_to_bad (#a:Type0) (d:D.dist a) (u v:a -> Tot real) (bad:a -> Tot bool)
     D.supported_all d (fun x -> ndiff x <=. D.indicator bad x);
     D.expect_mono d diff (D.indicator bad);
     D.expect_mono d ndiff (D.indicator bad)
+
+(* Averaging the per-key coupling over the client's hybrid exponent: a
+   per-key gap of at most [bad_given f csk] costs at most δ on average. *)
+let average (f:X.functions{X.realizes f}) (delta:real) (u v:K.client_private -> Tot real)
+  : Lemma (requires CA.delta_average (HI.kem f) delta /\
+      (forall csk. v csk <=. u csk +. bad_given f csk))
+    (ensures D.expect (Entropy.sample 96) v <=. D.expect (Entropy.sample 96) u +. delta)
+  = let d = Entropy.sample 96 in
+    let w (csk:K.client_private) : real = u csk +. bad_given f csk in
+    D.supported_all d (fun x -> v x <=. w x);
+    D.expect_mono d v w;
+    D.expect_add d u (bad_given f);
+    D.expect_ext d (fun x -> u x +. bad_given f x) w;
+    pair_bad_probability f delta
