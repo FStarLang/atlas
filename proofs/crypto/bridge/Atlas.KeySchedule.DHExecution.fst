@@ -1,5 +1,7 @@
 module Atlas.KeySchedule.DHExecution
 
+#set-options "--z3rlimit_factor 4"
+
 module C = TLS13.Crypto.Spec
 module P = TLS.Crypto
 module Core = TLS.Core

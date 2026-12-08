@@ -46,8 +46,8 @@ let accesses (f:X.functions) (q:Core.request) :
       // Any other group writes only at a share of that origin, never 32 wide.
       let other (e:nat) : Lemma (Acc.uses (k e) ok) =
         let share = dh.public_share g e in
-        assert (dh.origin share == DH.origin share);
-        if DH.origin share = g then assert (DH.width share <> 32) in
+        assert (dh.origin share == DH.origin f share);
+        if DH.origin f share = g then assert (DH.width share <> 32) in
       FStar.Classical.forall_intro other;
       D.supported_all (dh.sample_exponent g) (fun e -> Acc.uses (k e) ok));
     sample_access (dh.sample_exponent g) k ok
