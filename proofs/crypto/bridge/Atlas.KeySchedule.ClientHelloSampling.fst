@@ -11,6 +11,9 @@ module Startup = Atlas.KeySchedule.ClientStartup
 module Sampling = Atlas.KeySchedule.ClientStartupSampling
 module Hello = Atlas.KeySchedule.ClientHello
 module X = Atlas.KeySchedule.X25519
+module K = Atlas.KeySchedule.HybridKEX
+module H = TLS13.Crypto.Hybrid.Spec
+module Offer = Atlas.KeySchedule.ClientStartupOffer
 module L = FStar.List.Tot
 module Seq = FStar.Seq
 
@@ -213,3 +216,189 @@ let receive_actual (x:X.functions{X.realizes x}) (p256:p256_public_function{real
   let random,own,auxiliary = seeds startup.draws in
   Seq.lemma_eq_elim start.start_server_name before.cs_model.model_config.config_server_name;
   Seq.lemma_eq_elim start.start_client_p256_public (C.p256_public_from_private auxiliary)
+
+(* ---- The startup offer in both builds ----
+
+   [offer_seeds], [offer_start], [offer_callback] and [offer_receive_actual]
+   generalize [seeds], [sampled_start], [receive_callback] and
+   [receive_actual] to the hybrid build: the fourth (96-byte) draw is the
+   X25519MLKEM768 initiator seed, and the ClientHello carries its public
+   share.  In the classical build they coincide with the originals
+   ([offer_seeds_classical], [offer_callback_classical]). *)
+
+#push-options "--fuel 6"
+let offer_seeds (draws:Sampling.samples Sampling.widths{CLH.successful_draws draws})
+  : Tot (result:(B.bytes_of_len 32 & C.x25519_private & C.p256_private & option (B.bytes_of_len 96)){
+      let random,own,p256,hybrid = result in
+      Some? hybrid == KEX.client_offers_hybrid /\
+      draws == CLH.startup_draws (Some random) (Some own) (Some p256) hybrid})
+  =
+  let (r,o,a,hy) = Offer.decompose draws in
+  Offer.samples_draws r o a hy;
+  if KEX.client_offers_hybrid then (
+    assert_norm (L.append [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}]
+      [{RT.width=96; RT.value=hy}] ==
+      [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}; {RT.width=96; RT.value=hy}]);
+    assert (Some? r /\ Some? o /\ Some? a /\ Some? hy);
+    assert_norm (L.append [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}]
+      [{RT.width=96; RT.value=hy}] ==
+      [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}; {RT.width=96; RT.value=hy}]);
+    Some?.v r, Some?.v o, Some?.v a, hy
+  ) else (
+    assert_norm (L.append [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}] [] ==
+      [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}]);
+    assert (Some? r /\ Some? o /\ Some? a);
+    Some?.v r, Some?.v o, Some?.v a, None
+  )
+
+let startup_draws_injective (r o a r' o' a':option (B.bytes_of_len 32)) (h h':option (B.bytes_of_len 96))
+  : Lemma
+      (requires CLH.startup_draws r o a h == CLH.startup_draws r' o' a' h' /\
+        (KEX.client_offers_hybrid \/ (h == None /\ h' == None)))
+      (ensures r == r' /\ o == o' /\ a == a' /\ h == h')
+  =
+  if KEX.client_offers_hybrid then (
+    assert_norm (CLH.startup_draws r o a h ==
+      L.append [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}] [{RT.width=96; RT.value=h}]);
+    assert_norm (CLH.startup_draws r' o' a' h' ==
+      L.append [{RT.width=32; RT.value=r'}; {RT.width=32; RT.value=o'}; {RT.width=32; RT.value=a'}] [{RT.width=96; RT.value=h'}])
+  ) else (
+    assert_norm (CLH.startup_draws r o a h ==
+      L.append [{RT.width=32; RT.value=r}; {RT.width=32; RT.value=o}; {RT.width=32; RT.value=a}] []);
+    assert_norm (CLH.startup_draws r' o' a' h' ==
+      L.append [{RT.width=32; RT.value=r'}; {RT.width=32; RT.value=o'}; {RT.width=32; RT.value=a'}] [])
+  )
+#pop-options
+
+let offer_seeds_match (before after:CS.connection_state)
+  (draws:Sampling.samples Sampling.widths{CLH.successful_draws draws})
+  (start:CS.handshake_start)
+  : Lemma
+      (requires Startup.selected before after draws /\ after.cs_model.model_handshake.hs_start == Some start)
+      (ensures (
+        let random,own,auxiliary,hybrid = offer_seeds draws in
+        start.start_client_random == random /\
+        start.start_client_key_share_private == Some own /\
+        start.start_client_p256_private == Some auxiliary /\
+        start.start_client_hybrid_private == hybrid))
+  =
+  reveal_opaque (`%Startup.selected) Startup.selected;
+  assert (draws == CLH.start_draws start);
+  let random,own,auxiliary,hybrid = offer_seeds draws in
+  startup_draws_injective (Some random) (Some own) (Some auxiliary)
+    (Some start.start_client_random) start.start_client_key_share_private start.start_client_p256_private
+    hybrid start.start_client_hybrid_private
+
+let offer_seeds_classical (draws:Sampling.samples Sampling.widths{
+    not KEX.client_offers_hybrid /\ CLH.successful_draws draws})
+  : Lemma (let random,own,p256,hybrid = offer_seeds draws in
+      seeds draws == (random,own,p256) /\ hybrid == None)
+  =
+  let random,own,p256,hybrid = offer_seeds draws in
+  let random',own',p256' = seeds draws in
+  assert_norm (CLH.startup_draws (Some random') (Some own') (Some p256') None ==
+    L.append [{RT.width=32; RT.value=Some random'}; {RT.width=32; RT.value=Some own'};
+      {RT.width=32; RT.value=Some p256'}] []);
+  assert_norm (L.append [{RT.width=32; RT.value=Some random'}; {RT.width=32; RT.value=Some own'};
+      {RT.width=32; RT.value=Some p256'}] [] ==
+    [{RT.width=32; RT.value=Some random'}; {RT.width=32; RT.value=Some own'};
+      {RT.width=32; RT.value=Some p256'}]);
+  startup_draws_injective (Some random) (Some own) (Some p256)
+    (Some random') (Some own') (Some p256') hybrid None
+
+let hybrid_share (x:X.functions) (hybrid:option (B.bytes_of_len 96)) : B.bytes_of_len 1216 =
+  match hybrid with
+  | Some sk -> x.kem.K.client_public sk
+  | None -> CS.start_hybrid_absent
+
+let offer_inputs (config:CS.connection_config{metadata_ready config})
+  (random:B.bytes_of_len 32) (p256:C.p256_public) (hybrid:B.bytes_of_len 1216) : Hello.public_inputs = {
+  Hello.random = random;
+  Hello.server_name = config.config_server_name;
+  Hello.p256_public = p256;
+  Hello.hybrid_offered = KEX.client_offers_hybrid;
+  Hello.hybrid_public = hybrid;
+  Hello.cipher_suites = config.config_cipher_suites;
+  Hello.signature_schemes = config.config_signature_schemes
+}
+
+let offer_start (x:X.functions) (p256:p256_public_function)
+  (config:CS.connection_config{metadata_ready config})
+  (draws:Sampling.samples Sampling.widths{CLH.successful_draws draws})
+  : Hello.public_inputs & C.x25519_public =
+  let random,own,auxiliary,hybrid = offer_seeds draws in
+  offer_inputs config random (p256 auxiliary) (hybrid_share x hybrid), x.public own
+
+let offer_start_classical (x:X.functions) (p256:p256_public_function)
+  (config:CS.connection_config{metadata_ready config})
+  (draws:Sampling.samples Sampling.widths{not KEX.client_offers_hybrid /\ CLH.successful_draws draws})
+  : Lemma (offer_start x p256 config draws == sampled_start x p256 config draws)
+  = offer_seeds_classical draws
+
+(* The ClientHello inputs of a started handshake: in the classical build the
+   (unused) hybrid share is erased. *)
+let start_inputs (start:CS.handshake_start{CM.valid_start start}) : Hello.public_inputs =
+  if Some? start.start_client_hybrid_private then Hello.of_start start
+  else {Hello.of_start start with hybrid_public=CS.start_hybrid_absent}
+
+let start_message (start:CS.handshake_start{CM.valid_start start})
+  : Lemma (Hello.message (start_inputs start) start.start_client_key_share_public ==
+      CM.client_hello_of_start start)
+  =
+  if Some? start.start_client_hybrid_private then Hello.actual start
+  else erase_hybrid start
+
+let offer_callback (x:X.functions) (p256:p256_public_function)
+  (config:CS.connection_config)
+  (next:receive) (startup:Sampling.outcome) : option bool =
+  if startup.successful && metadata_ready config then
+    let input,key = offer_start x p256 config startup.draws in
+    next input key
+  else None
+
+let offer_callback_classical (x:X.functions) (p256:p256_public_function)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (next:receive) (startup:Sampling.outcome)
+  : Lemma (offer_callback x p256 config next startup == receive_callback x p256 config next startup)
+  =
+  if startup.successful && metadata_ready config then
+    offer_start_classical x p256 config startup.draws
+
+let offer_actual (x:X.functions{X.realizes x}) (p256:p256_public_function{realizes_p256 p256})
+  (before after:CS.connection_state) (draws:Sampling.samples Sampling.widths)
+  (start:CS.handshake_start{CM.valid_start start})
+  : Lemma
+      (requires Startup.selected before after draws /\
+        after.cs_model.model_handshake.hs_start == Some start)
+      (ensures metadata_ready before.cs_model.model_config /\ CLH.successful_draws draws /\
+        (let input,key = offer_start x p256 before.cs_model.model_config draws in
+         input == start_inputs start /\
+         key == start.start_client_key_share_public /\
+         Hello.message input key == CM.client_hello_of_start start))
+  =
+  reveal_opaque (`%Startup.selected) Startup.selected;
+  assert (CM.can_start_handshake before start /\ draws == CLH.start_draws start /\
+    Some? start.start_client_hybrid_private == KEX.client_offers_hybrid);
+  offer_seeds_match before after draws start;
+  let random,own,auxiliary,hybrid = offer_seeds draws in
+  let config = before.cs_model.model_config in
+  Seq.lemma_eq_elim start.start_server_name config.config_server_name;
+  Seq.lemma_eq_elim start.start_client_p256_public (C.p256_public_from_private auxiliary);
+  Seq.lemma_eq_elim start.start_client_key_share_public (C.x25519_public_from_private own);
+  assert (metadata_ready config);
+  (match hybrid with
+   | Some sk -> Seq.lemma_eq_elim start.start_client_hybrid_public (H.x25519mlkem768_client_public sk)
+   | None -> ());
+  start_message start;
+  assert (offer_inputs config random (p256 auxiliary) (hybrid_share x hybrid) == start_inputs start)
+
+let offer_receive_actual (x:X.functions{X.realizes x}) (p256:p256_public_function{realizes_p256 p256})
+  (before after:CS.connection_state) (startup:Sampling.outcome) (next:receive)
+  (start:CS.handshake_start{CM.valid_start start})
+  : Lemma
+      (requires Startup.selected before after startup.draws /\
+        after.cs_model.model_handshake.hs_start == Some start)
+      (ensures metadata_ready before.cs_model.model_config /\
+        offer_callback x p256 before.cs_model.model_config next startup ==
+          next (start_inputs start) start.start_client_key_share_public)
+  = offer_actual x p256 before after startup.draws start

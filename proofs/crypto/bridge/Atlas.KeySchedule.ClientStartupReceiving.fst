@@ -233,3 +233,67 @@ let replay (config:Initial.config) (p:P.primitives{Primitives.agrees 16762 p}) (
     plan.authenticate plan.output plan.write (plan.write_index+1) sent next.before next.packet next.fragment
     next.seen next.suites (secret material.client_handshake) (secret material.server_handshake)
     send.after x start hello own peer shared after history final_history tail last
+
+(* ---- Both builds: [entry] and [keys] over [Metadata.offer_seeds]. ---- *)
+
+let offer_entry (config:CS.connection_config{config.config_role == CS.ClientEndpoint})
+  (sample:Sampling.outcome{sample.successful})
+  (sent:TLS.Types.bytes) (remaining:nat) (send drained:HT.step) (tail:list HT.step)
+  (after:CS.connection_state) (history final_history:RT.trace) (last:DS.driver_workflow_status)
+  (flight:Flight.server_flight)
+  : Ghost CS.handshake_start
+      (requires Send.source config sample.draws (Send.Sent sent remaining) (send::drained::tail) /\
+        Send.configuration config (Send.Sent sent remaining) (send::drained::tail) /\
+        Send.receipt (Send.Sent sent remaining) after history final_history (send::drained::tail) last)
+      (ensures (fun start ->
+        send.after.cs_model.model_handshake.hs_start == Some start /\
+        (let _,own,_,hybrid = Metadata.offer_seeds sample.draws in
+         start.start_client_key_share_private == Some own /\
+         start.start_client_hybrid_private == hybrid) /\
+        start.start_cipher_suites == config.config_cipher_suites /\
+        send.after.cs_wire_log.raw_received == B.empty /\
+        send.after.cs_model.model_handshake.hs_transcript == E.to_bytes (Transcript.payload sent) /\
+        Authentication.matches flight send.after))
+  =
+  Startup.selected_frame (CS.initial config) send.before sample.draws;
+  let start = Some?.v send.before.cs_model.model_handshake.hs_start in
+  Metadata.offer_seeds_match (CS.initial config) send.before sample.draws start;
+  assert (Round.matches (Replay.initial (Transcript.payload sent)) send.after);
+  assert (E.to_bytes [] == B.append send.after.cs_wire_log.raw_received (E.to_bytes []));
+  cancel_received send.after.cs_wire_log.raw_received (E.to_bytes []);
+  E.bytes_inverse send.after.cs_model.model_handshake.hs_transcript;
+  Authentication.fresh flight send.after;
+  start
+
+(* The classical-server keys (X25519 share selected) in both builds. *)
+[@@"opaque_to_smt"]
+let offer_keys (p:P.primitives) (x:X.functions)
+  (sample:Sampling.outcome{sample.successful})
+  (peer:C.x25519_private) (transcript:TLS.Types.bytes) : Material.material =
+  let _,own,_,_ = Metadata.offer_seeds sample.draws in
+  Material.no_psk p (DH.shared x (DH.encode own) (DH.encode (x.public peer))) transcript []
+
+let offer_keys_classical (p:P.primitives) (x:X.functions)
+  (sample:Sampling.outcome{sample.successful /\ not KEX.client_offers_hybrid})
+  (peer:C.x25519_private) (transcript:TLS.Types.bytes)
+  : Lemma (offer_keys p x sample peer transcript == keys p x sample peer transcript)
+  =
+  Metadata.offer_seeds_classical sample.draws;
+  reveal_opaque (`%keys) keys;
+  reveal_opaque (`%offer_keys) offer_keys
+
+let offer_keys_match (p:P.primitives) (x:X.functions{X.realizes x})
+  (sample:Sampling.outcome{sample.successful})
+  (peer:C.x25519_private) (transcript:TLS.Types.bytes)
+  : Ghost C.secret
+      (requires True)
+      (ensures (fun shared ->
+        (let _,own,_,_ = Metadata.offer_seeds sample.draws in x.shared own (x.public peer) == Some shared) /\
+        offer_keys p x sample peer transcript == Material.no_psk p (E.encode shared) transcript []))
+  =
+  let _,own,_,_ = Metadata.offer_seeds sample.draws in
+  X.accepts x own peer;
+  DH.honest_shared x own peer;
+  DH.x25519_entry x own (x.public peer);
+  reveal_opaque (`%offer_keys) offer_keys;
+  Some?.v (x.shared own (x.public peer))

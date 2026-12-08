@@ -9,6 +9,7 @@ module R = Atlas.KeySchedule.RandomTrace
 module S = Atlas.KeySchedule.ClientStartupSampling
 module RT = TLS13.Crypto.RandomTrace
 module L = FStar.List.Tot
+module KEX = TLS13.KEX
 
 unfold let nonce = B.bytes_of_len 32
 let hit (xs:list nonce) (v:option nonce) = match v with | None -> false | Some n -> L.mem n xs
@@ -173,4 +174,112 @@ let native (before:CS.connection_state{Q.client_start_ready before /\ not TLS13.
   table before x p fuel av cap rng policy h (prior ts);
   W.point_mass_bounds 256;
   charge (D.probability #(result av cap) (Start.run policy (RT.public_history h) x p before fuel av cap)
+      (matches #av #cap (prior ts))) (of_int (L.length (prior ts))) (of_int (L.length ts)) (W.point_mass 256)
+
+(* ---- Both builds: the startup draws of [ClientStartupOffer]. ---- *)
+
+module Offer = Atlas.KeySchedule.ClientStartupOffer
+module StartOffer = Atlas.KeySchedule.ActiveClientStartOffer
+
+let offer_startup (rng:R.source) (policy:R.failure_policy{R.per_call rng policy}) (h:RT.trace)
+  (xs:list nonce) (score:S.outcome -> Tot bool)
+  : Lemma (requires forall r own aux hy. score (S.observed (Offer.samples r own aux hy)) ==> hit xs r)
+    (ensures D.probability (S.run rng h) score <=. of_int (L.length xs) *. W.point_mass 256) =
+  let test = D.indicator score in
+  let leaf = Offer.leaf rng h test in
+  let a3 (r own:option nonce) = S.after_classical_draw (S.after_classical_draw h r) own in
+  let inner (r own:option nonce) = D.expect (rng (a3 r own) 32) (leaf r own) in
+  let middle (r:option nonce) = D.expect (rng (S.after_classical_draw h r) 32) (inner r) in
+  let one (r:option nonce) : Lemma (middle r <=. D.indicator (hit xs) r) =
+    let c = D.indicator (hit xs) r in
+    let three (own aux:option nonce) : Lemma (leaf r own aux <=. c /\ c <=. 1.0R) =
+      if KEX.client_offers_hybrid then
+        upper (rng (S.after_classical_draw (a3 r own) aux) 96)
+          (fun hy -> test (S.observed (Offer.samples r own aux hy))) c
+      else () in
+    let two (own:option nonce) : Lemma (inner r own <=. c /\ c <=. 1.0R) =
+      FStar.Classical.forall_intro (three own);
+      upper (rng (a3 r own) 32) (leaf r own) c in
+    FStar.Classical.forall_intro two;
+    upper (rng (S.after_classical_draw h r) 32) (inner r) c in
+  FStar.Classical.forall_intro one;
+  D.supported_all (rng h 32) (fun r -> middle r <=. D.indicator (hit xs) r);
+  D.expect_mono (rng h 32) middle (D.indicator (hit xs));
+  Offer.expectation rng h test;
+  assert (Offer.level3 rng h leaf ==
+    D.expect (rng h 32) (fun r ->
+      D.expect (rng (S.after_classical_draw h r) 32) (fun o ->
+        D.expect (rng (S.after_classical_draw (S.after_classical_draw h r) o) 32) (fun a -> leaf r o a))))
+    by (FStar.Tactics.norm [delta_only [`%Offer.level3]]; FStar.Tactics.trefl ());
+  let same (r:option nonce) : Lemma (
+      D.expect (rng (S.after_classical_draw h r) 32) (fun o ->
+        D.expect (rng (S.after_classical_draw (S.after_classical_draw h r) o) 32) (fun a -> leaf r o a)) ==
+      middle r) =
+    let two (o:option nonce) : Lemma (
+        D.expect (rng (S.after_classical_draw (S.after_classical_draw h r) o) 32) (fun a -> leaf r o a) ==
+        inner r o) =
+      D.expect_ext (rng (a3 r o) 32) (fun a -> leaf r o a) (leaf r o) in
+    FStar.Classical.forall_intro two;
+    D.expect_ext (rng (S.after_classical_draw h r) 32)
+      (fun o -> D.expect (rng (S.after_classical_draw (S.after_classical_draw h r) o) 32) (fun a -> leaf r o a))
+      (inner r) in
+  FStar.Classical.forall_intro same;
+  D.expect_ext (rng h 32) (fun r ->
+    D.expect (rng (S.after_classical_draw h r) 32) (fun o ->
+      D.expect (rng (S.after_classical_draw (S.after_classical_draw h r) o) 32) (fun a -> leaf r o a))) middle;
+  assert (D.probability (S.run rng h) score == D.expect #(option nonce) (rng h 32) middle);
+  first rng policy h xs
+
+#push-options "--fuel 6"
+private let samples_random (r own aux:option nonce) (hy:option (B.bytes_of_len 96))
+  : Lemma (let r',_,_,_ = StartOffer.unpack (S.observed (Offer.samples r own aux hy)) in r' == r)
+  =
+  let r',own',aux',hy' = StartOffer.unpack (S.observed (Offer.samples r own aux hy)) in
+  Offer.samples_draws r own aux hy;
+  Offer.samples_draws r' own' aux' hy';
+  assert (StartOffer.samples r' own' aux' hy' == Offer.samples r' own' aux' hy')
+#pop-options
+
+private let offer_law (before:CS.connection_state{Q.client_start_ready before})
+  (x:X.functions) (p:Hello.p256_public_function) (fuel:pos) (av cap:nat)
+  (policy:R.failure_policy) (h:N.rng_history) (event:result av cap -> Tot bool)
+  : Lemma (D.probability #(result av cap) (StartOffer.run policy h x p before fuel av cap) event ==
+      D.probability #S.outcome (Start.sample policy h) (fun o -> event (StartOffer.emit x p before fuel av cap o))) =
+  let d = StartOffer.run policy h x p before fuel av cap in
+  assert (d == D.map #S.outcome #(result av cap) (StartOffer.emit x p before fuel av cap) (Start.sample policy h));
+  D.expect_map_as #S.outcome #(result av cap) (Start.sample policy h) (StartOffer.emit x p before fuel av cap)
+    (D.indicator #(result av cap) event) (D.indicator #S.outcome (fun o -> event (StartOffer.emit x p before fuel av cap o)))
+
+private let offer_table (before:CS.connection_state{Q.client_start_ready before /\
+    before.cs_model.model_handshake.hs_start == None})
+  (x:X.functions) (p:Hello.p256_public_function) (fuel:pos) (av cap:nat)
+  (rng:R.source) (policy:R.failure_policy{R.per_call rng policy}) (h:RT.trace) (xs:list nonce)
+  : Lemma (let d = StartOffer.run policy (RT.public_history h) x p before fuel av cap in
+    D.probability #(result av cap) d (matches #av #cap xs) <=.
+      of_int (L.length xs) *. W.point_mass 256) =
+  let score (o:S.outcome) = matches #av #cap xs (StartOffer.emit x p before fuel av cap o) in
+  let one (r own aux:option nonce) (hy:option (B.bytes_of_len 96))
+    : Lemma (score (S.observed (Offer.samples r own aux hy)) ==> hit xs r) =
+    samples_random r own aux hy;
+    let r',own',aux',hy' = StartOffer.unpack (S.observed (Offer.samples r own aux hy)) in
+    match r',own',aux',StartOffer.filler hy' with | Some _,Some _,Some _,Some _ | _,_,_,_ -> () in
+  FStar.Classical.forall_intro (fun r -> FStar.Classical.forall_intro_3 (one r));
+  offer_startup rng policy h xs score;
+  Start.sampling rng policy h;
+  let sample = Start.sample policy (RT.public_history h) in
+  assert (D.probability (S.run rng h) score == D.probability sample score);
+  offer_law before x p fuel av cap policy (RT.public_history h) (matches #av #cap xs);
+  D.expect_ext #S.outcome sample
+    (D.indicator #S.outcome (fun o -> matches #av #cap xs (StartOffer.emit x p before fuel av cap o))) (D.indicator #S.outcome score)
+
+let offer_native (before:CS.connection_state{Q.client_start_ready before /\
+    before.cs_model.model_handshake.hs_start == None})
+  (x:X.functions) (p:Hello.p256_public_function) (fuel:pos) (av cap:nat)
+  (rng:R.source) (policy:R.failure_policy{R.per_call rng policy}) (h:RT.trace) (ts:list FC.tick)
+  : Lemma (let d = StartOffer.run policy (RT.public_history h) x p before fuel av cap in
+    D.probability #(result av cap) d (matches #av #cap (prior ts)) <=.
+      of_int (L.length ts) *. W.point_mass 256) =
+  offer_table before x p fuel av cap rng policy h (prior ts);
+  W.point_mass_bounds 256;
+  charge (D.probability #(result av cap) (StartOffer.run policy (RT.public_history h) x p before fuel av cap)
       (matches #av #cap (prior ts))) (of_int (L.length (prior ts))) (of_int (L.length ts)) (W.point_mass 256)

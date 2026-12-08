@@ -75,3 +75,35 @@ let stable (k:N.kernel E.local{P.implements k E.project C.contract}) (initial:E.
     D.supported (k.drive N.Client x hist input cap work) (fun q -> q.outcome == N.Running ==> once initial q.local')
   with (one x hist input cap work);
   assert (Names.stable k N.Client (once initial)) by (FStar.Tactics.norm [delta_only [`%Names.stable]; iota; zeta]; FStar.Tactics.smt ())
+
+(* ---- The client startup of either build. ---- *)
+
+module StartOffer = Atlas.KeySchedule.ActiveClientStartOffer
+
+let offer_startup (ticks:pos) (ep:E.local{R.offer_ready ticks ep}) (policy:RNG.failure_policy)
+  (hist:N.rng_history) (f:X.functions) (p:H.p256_public_function) (n cap:nat) :
+  Lemma (D.supported (E.offer_client_start ep policy hist f p n cap) (fun q -> q.outcome == N.Running ==> started q.local')) =
+  let d = Start.sample policy hist in
+  let post (q:N.quantum E.local N.Client n cap) = q.outcome == N.Running ==> started q.local' in
+  let before out = post (E.retain ep #n #cap out) in
+  let one (o:Samp.outcome) : Lemma (before (StartOffer.emit f p ep.conn ticks n cap o)) =
+    let r,sk,aux,hy = StartOffer.unpack o in
+    match r,sk,aux,StartOffer.filler hy with | Some _,Some _,Some _,Some _ | _,_,_,_ -> () in
+  FStar.Classical.forall_intro one;
+  D.supported_all d (fun o -> before (StartOffer.emit f p ep.conn ticks n cap o));
+  D.supported_map (Start.sample policy hist) (StartOffer.emit f p ep.conn ticks n cap) before;
+  let raw = StartOffer.run policy hist f p ep.conn ticks n cap in
+  assert (D.supported raw before);
+  assert (E.offer_client_start ep policy hist f p n cap == D.map (E.retain ep #n #cap) raw);
+  D.supported_map raw (E.retain ep #n #cap) post
+
+let offer_exact (k:N.kernel E.local) (ticks:pos) (ep:E.local{R.offer_ready ticks ep}) (policy:RNG.failure_policy)
+  (f:X.functions) (p:H.p256_public_function) :
+  Lemma (requires forall hist input cap (work:pos). k.drive N.Client ep hist input cap work ==
+      E.offer_client_start ep policy hist f p (B.length input) cap)
+    (ensures initial_drive k ep) =
+  introduce forall hist input cap (work:pos). D.supported (k.drive N.Client ep hist input cap work)
+    (fun q -> q.outcome == N.Running ==> once ep q.local')
+  with (offer_startup ticks ep policy hist f p (B.length input) cap;
+    D.supported_mono (E.offer_client_start ep policy hist f p (B.length input) cap)
+      (fun q -> q.outcome == N.Running ==> started q.local') (fun q -> q.outcome == N.Running ==> once ep q.local'))

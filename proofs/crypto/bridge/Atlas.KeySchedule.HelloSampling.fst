@@ -107,3 +107,70 @@ let actual (x:X.functions{X.realizes x})
   ClientSampling.sampled_start_realizes x p256 before.cs_model.model_config draws;
   let client,key = ClientSampling.sampled_start x p256 before.cs_model.model_config draws in
   server_actual x client key server material
+
+(* ---- Both builds: the client offer of [ClientSampling.offer_start] ----
+   (the server reply is still the X25519 [Refresh] material). *)
+
+let offer_project (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config)
+  (startup:Sampling.outcome) (refresh:Refresh.outcome) : option public_view =
+  if not startup.successful || not (ClientSampling.metadata_ready config) ||
+      Some? refresh.decision then None
+  else
+    let material = Refresh.successful_material refresh in
+    let client,key = ClientSampling.offer_start x p256 config startup.draws in
+    Some (public_inputs client key material, key, server_share x material)
+
+let offer_flight_callback (#a:Type0) (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config)
+  (next:public_view -> option a) (startup:Sampling.outcome) (refresh:Refresh.outcome)
+  : option a =
+  match offer_project x p256 config startup refresh with
+  | None -> None
+  | Some view -> next view
+
+let offer_project_classical (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (startup:Sampling.outcome) (refresh:Refresh.outcome)
+  : Lemma (offer_project x p256 config startup refresh == project x p256 config startup refresh)
+  =
+  if not startup.successful || not (ClientSampling.metadata_ready config) ||
+      Some? refresh.decision then ()
+  else ClientSampling.offer_start_classical x p256 config startup.draws
+
+let offer_flight_callback_classical (#a:Type0) (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config{not KEX.client_offers_hybrid})
+  (next:public_view -> option a) (startup:Sampling.outcome) (refresh:Refresh.outcome)
+  : Lemma (offer_flight_callback x p256 config next startup refresh ==
+      flight_callback x p256 config next startup refresh)
+  = offer_project_classical x p256 config startup refresh
+
+let offer_project_success (x:X.functions) (p256:ClientSampling.p256_public_function)
+  (config:CS.connection_config{ClientSampling.metadata_ready config})
+  (draws:Sampling.samples Sampling.widths{CLH.successful_draws draws})
+  (material:B.bytes_of_len 128{CL.raw_slice material 0 32 <> SHB.serverHello_body_cst})
+  : Lemma (
+      let client,key = ClientSampling.offer_start x p256 config draws in
+      offer_project x p256 config (Sampling.observed draws) (Refresh.observed true (Some material)) ==
+        Some (public_inputs client key material, key, server_share x material))
+  = ()
+
+let offer_actual (x:X.functions{X.realizes x})
+  (p256:ClientSampling.p256_public_function{ClientSampling.realizes_p256 p256})
+  (before initialized server:CS.connection_state) (draws:Sampling.samples Sampling.widths)
+  (start:CS.handshake_start{CM.valid_start start})
+  (material:B.bytes_of_len 128{CL.raw_slice material 0 32 <> SHB.serverHello_body_cst})
+  : Lemma
+      (requires Startup.selected before initialized draws /\
+        initialized.cs_model.model_handshake.hs_start == Some start /\
+        server.cs_model.model_handshake.hs_client_hello == Some (CM.client_hello_of_start start))
+      (ensures ClientSampling.metadata_ready before.cs_model.model_config /\ CLH.successful_draws draws /\
+        (let client,key = ClientSampling.offer_start x p256 before.cs_model.model_config draws in
+         client == ClientSampling.start_inputs start /\
+         Hellos.raw (public_inputs client key material) key (server_share x material) ==
+           B.append (W.serialize_handshake (M.ClientHello (CM.client_hello_of_start start)))
+             (W.serialize_handshake (M.ServerHello (Production.message server material)))))
+  =
+  ClientSampling.offer_actual x p256 before initialized draws start;
+  let client,key = ClientSampling.offer_start x p256 before.cs_model.model_config draws in
+  server_actual x client key server material

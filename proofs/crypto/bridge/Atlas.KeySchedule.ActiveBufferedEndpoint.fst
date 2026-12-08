@@ -567,3 +567,44 @@ let server_classical_refresh (src:Auth.source)
     | _ -> False)}) =
   let Server (SK.Tick n) = x.pc in
   retain_server x (Selection.issue src x.conn sample n available cap)
+
+(* ---- The client startup of either build ([ActiveClientStartOffer]). ---- *)
+
+module StartOffer = Atlas.KeySchedule.ActiveClientStartOffer
+module StartupOffer = Atlas.KeySchedule.ActiveClientStartStepOffer
+
+let offer_client_start (x:local{(match x.pc with | Client (CK.Tick _) -> True | _ -> False) /\ synchronized x /\
+    Reach.connection_state_consistent x.conn /\ Queries.client_start_ready x.conn})
+  (policy:RNG.failure_policy) (pub:N.rng_history) (f:X.functions) (p:Hello.p256_public_function) (available cap:nat)
+  : d:N.law (N.quantum local N.Client available cap){match x.pc with
+      | Client (CK.Tick fuel) -> d == D.map #(CK.cursor & N.quantum CS.connection_state N.Client available cap)
+          #(N.quantum local N.Client available cap) (retain x #available #cap) (StartOffer.run policy pub f p x.conn fuel available cap)
+      | _ -> False} =
+  let Client (CK.Tick fuel) = x.pc in
+  let d = StartOffer.run policy pub f p x.conn fuel available cap in
+  map (retain x) d
+
+let offer_client_start_classical (x:local{(match x.pc with | Client (CK.Tick _) -> True | _ -> False) /\ synchronized x /\
+    Reach.connection_state_consistent x.conn /\ Queries.client_start_ready x.conn /\ not TLS13.KEX.client_offers_hybrid})
+  (policy:RNG.failure_policy) (pub:N.rng_history) (f:X.functions) (p:Hello.p256_public_function) (available cap:nat)
+  : Lemma (offer_client_start x policy pub f p available cap == client_start x policy pub f p available cap) =
+  let Client (CK.Tick fuel) = x.pc in
+  StartOffer.run_classical policy pub f p x.conn fuel available cap
+
+let offer_start_law (x:local{(match x.pc with | Client (CK.Tick _) -> True | _ -> False) /\ synchronized x /\
+    Reach.connection_state_consistent x.conn /\ Queries.client_start_ready x.conn})
+  (policy:RNG.failure_policy) (h:RT.trace) (f:X.functions{X.realizes f}) (p:Hello.p256_public_function{Hello.realizes_p256 p})
+  (network:B.bytes) (available cap:nat)
+  : Lemma (D.supported (offer_client_start x policy (RT.public_history h) f p available cap) (startup_action x h)) =
+  let Client (CK.Tick fuel) = x.pc in
+  let d = StartOffer.run policy (RT.public_history h) f p x.conn fuel available cap in
+  assert (offer_client_start x policy (RT.public_history h) f p available cap == D.map (retain x) d);
+  StartupOffer.sampled policy f p x.conn h network fuel available cap;
+  let one (out:CK.cursor & N.quantum CS.connection_state N.Client available cap)
+    : Lemma (StartupOffer.witnessed x.conn h fuel out ==> startup_action x h (retain x out)) =
+    if StartupOffer.witnessed x.conn h fuel out then (
+      assert (Startup.witnessed x.conn h fuel out) by (FStar.Tactics.norm [delta_only [`%Startup.witnessed; `%StartupOffer.witnessed]]; FStar.Tactics.smt ());
+      retain_start fuel x h #available #cap out) in
+  FStar.Classical.forall_intro one;
+  D.supported_mono d (StartupOffer.witnessed x.conn h fuel) (fun out -> startup_action x h (retain x out));
+  D.supported_map d (retain x) (startup_action x h)

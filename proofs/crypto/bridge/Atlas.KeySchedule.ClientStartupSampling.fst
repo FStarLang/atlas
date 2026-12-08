@@ -391,3 +391,113 @@ let with_samples_expectation (#a:Type0) (observe:outcome -> Tot a)
   =
   batch_program_expectation widths (fun draws -> observe (observed draws)) rng history test;
   D.expect_map (batch widths rng history) observed (fun startup -> test (observe startup))
+
+(* --- The X25519MLKEM768 offer: four startup draws [32;32;32;96]. ---
+   The classical statements above are the [not KEX.client_offers_hybrid]
+   case; [offer_expectation] covers both builds. *)
+
+let hybrid_samples (random own auxiliary:option (B.bytes_of_len 32))
+  (hybrid:option (B.bytes_of_len 96){KEX.client_offers_hybrid})
+  : draws:samples widths{draws == [{RT.width=32; RT.value=random};
+      {RT.width=32; RT.value=own}; {RT.width=32; RT.value=auxiliary}; {RT.width=96; RT.value=hybrid}]} =
+  let fourth = prepend 96 hybrid [] [] in
+  assert (fourth == [{RT.width=96; RT.value=hybrid}]);
+  let third = prepend 32 auxiliary [96] fourth in
+  let second = prepend 32 own [32;96] third in
+  let draws = prepend 32 random [32;32;96] second in
+  assert (widths == [32;32;32;96])
+    by (FStar.Tactics.norm [delta_only [`%widths; `%L.append]; iota; zeta]; FStar.Tactics.smt ());
+  assert (draws == [{RT.width=32; RT.value=random}; {RT.width=32; RT.value=own};
+    {RT.width=32; RT.value=auxiliary}; {RT.width=96; RT.value=hybrid}]);
+  draws
+
+private let hybrid_innermost (rng:Random.source) (h3:RT.trace)
+  (random own auxiliary:option (B.bytes_of_len 32)) (test:outcome -> Tot real)
+  (k:samples [96] -> Tot real)
+  : Lemma (requires KEX.client_offers_hybrid /\ widths == [32;32;32;96] /\
+      (forall (rest:samples [96]). k rest == test (observed (prepend 32 random [32;32;96]
+          (prepend 32 own [32;96] (prepend 32 auxiliary [96] rest))))))
+    (ensures
+      D.expect (batch [96] rng (after_classical_draw h3 auxiliary)) k ==
+      D.expect (rng (after_classical_draw h3 auxiliary) 96) (fun hybrid ->
+        test (observed (hybrid_samples random own auxiliary hybrid))))
+  =
+  let h4 = after_classical_draw h3 auxiliary in
+  batch_expectation 96 [] rng h4 k;
+  let one (hybrid:option (B.bytes_of_len 96))
+    : Lemma (D.expect (batch [] rng (L.append h4 [{RT.width=96; RT.value=hybrid}]))
+        (fun rest -> k (prepend 96 hybrid [] rest)) ==
+      test (observed (hybrid_samples random own auxiliary hybrid))) =
+    assert (prepend 96 hybrid [] [] == [{RT.width=96; RT.value=hybrid}]) in
+  FStar.Classical.forall_intro one;
+  D.expect_ext (rng h4 96)
+    (fun hybrid -> D.expect (batch [] rng (L.append h4 [{RT.width=96; RT.value=hybrid}]))
+      (fun rest -> k (prepend 96 hybrid [] rest)))
+    (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid)))
+
+let hybrid_expectation (rng:Random.source) (history:RT.trace) (test:outcome -> Tot real)
+  : Lemma
+      (requires KEX.client_offers_hybrid)
+      (ensures
+        D.expect (run rng history) test ==
+        D.expect (rng history 32) (fun random ->
+          D.expect (rng (after_classical_draw history random) 32) (fun own ->
+            D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+              D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+                (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid)))))))
+  =
+  assert (widths == [32;32;32;96])
+    by (FStar.Tactics.norm [delta_only [`%widths; `%L.append]; iota; zeta]; FStar.Tactics.smt ());
+  assert (run rng history == D.map observed (batch widths rng history)) by (FStar.Tactics.trefl ());
+  D.expect_map (batch widths rng history) observed test;
+  D.expect_ext (batch widths rng history)
+    (fun (draws:samples widths) -> test (observed draws))
+    (fun (draws:samples [32;32;32;96]) -> test (observed draws));
+  batch_expectation 32 [32;32;96] rng history (fun draws -> test (observed draws));
+  let outer (random:option (B.bytes_of_len 32))
+    : Lemma (
+        D.expect (batch [32;32;96] rng (after_classical_draw history random))
+          (fun rest -> test (observed (prepend 32 random [32;32;96] rest))) ==
+        D.expect (rng (after_classical_draw history random) 32) (fun own ->
+          D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+            D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+              (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid)))))) =
+    let after_one (rest:samples [32;32;96]) = test (observed (prepend 32 random [32;32;96] rest)) in
+    batch_expectation 32 [32;96] rng (after_classical_draw history random) after_one;
+    let inner (own:option (B.bytes_of_len 32))
+      : Lemma (
+          D.expect (batch [32;96] rng (after_classical_draw (after_classical_draw history random) own))
+            (fun rest -> after_one (prepend 32 own [32;96] rest)) ==
+          D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+            D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+              (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid))))) =
+      batch_expectation 32 [96] rng (after_classical_draw (after_classical_draw history random) own) (fun rest -> after_one (prepend 32 own [32;96] rest));
+      let mid (auxiliary:option (B.bytes_of_len 32))
+        : Lemma (D.expect (batch [96] rng (L.append (after_classical_draw (after_classical_draw history random) own) [{RT.width=32; RT.value=auxiliary}]))
+            (fun rest -> after_one (prepend 32 own [32;96] (prepend 32 auxiliary [96] rest))) ==
+          D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+            (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid)))) =
+        hybrid_innermost rng (after_classical_draw (after_classical_draw history random) own) random own auxiliary test
+          (fun rest -> after_one (prepend 32 own [32;96] (prepend 32 auxiliary [96] rest))) in
+      FStar.Classical.forall_intro mid;
+      D.expect_ext (rng (after_classical_draw (after_classical_draw history random) own) 32)
+        (fun auxiliary -> D.expect (batch [96] rng (L.append (after_classical_draw (after_classical_draw history random) own) [{RT.width=32; RT.value=auxiliary}]))
+          (fun rest -> after_one (prepend 32 own [32;96] (prepend 32 auxiliary [96] rest))))
+        (fun auxiliary -> D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+          (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid)))) in
+    FStar.Classical.forall_intro inner;
+    D.expect_ext (rng (after_classical_draw history random) 32)
+      (fun own -> D.expect (batch [32;96] rng (L.append (after_classical_draw history random) [{RT.width=32; RT.value=own}]))
+        (fun rest -> after_one (prepend 32 own [32;96] rest)))
+      (fun own -> D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+        D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+          (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid))))) in
+  FStar.Classical.forall_intro outer;
+  D.expect_ext (rng history 32)
+    (fun random -> D.expect (batch [32;32;96] rng (L.append history [{RT.width=32; RT.value=random}]))
+      (fun rest -> test (observed (prepend 32 random [32;32;96] rest))))
+    (fun random ->
+      D.expect (rng (after_classical_draw history random) 32) (fun own ->
+        D.expect (rng (after_classical_draw (after_classical_draw history random) own) 32) (fun auxiliary ->
+          D.expect (rng (after_classical_draw (after_classical_draw (after_classical_draw history random) own) auxiliary) 96)
+            (fun hybrid -> test (observed (hybrid_samples random own auxiliary hybrid))))))
