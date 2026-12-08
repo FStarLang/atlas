@@ -93,7 +93,7 @@ let compatible_builder (parse:TLS.Check.transcript) (build:HG.hbuilder) (ready r
        (Enc.from_bytes raw) (Enc.from_bytes raw))
 
 (* The leaf for a draw, at a material choice [mat ssk server raw]. *)
-let hleaf_at (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse:TLS.Check.transcript)
+let hleaf_at (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse:TLS.Check.transcript) (s0:BC.state)
   (csk:K.client_private) (build:HG.hbuilder) (ready room:bool) (cap:nat) (fuel:pos)
   (k:resume) (miss:A.code) (test:S.result (bool & BC.state) -> Tot real)
   (mat:K.server_private -> K.server_share -> TB.bytes -> GTot Mat.material)
@@ -101,7 +101,7 @@ let hleaf_at (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse:TLS.Chec
   let client = f.X.kem.K.client_public csk in
   let step = F.step p f pq parse in
   match d with
-  | None -> D.expect (S.run miss step (HDX.written_initiator f csk BC.initial)) test
+  | None -> D.expect (S.run miss step (HDX.written_initiator f csk s0)) test
   | Some v ->
     let ssk : K.server_private = Seq.slice v 64 128 in
     match KX.kex_server_share C.KexX25519MLKEM768 ssk client with
@@ -109,14 +109,14 @@ let hleaf_at (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse:TLS.Chec
     | Some server ->
       let out = HG.hfinish build ready room cap fuel (Seq.slice v 0 32) (DH.response_encode client server) in
       match out.G.issued with
-      | None -> D.expect (S.run miss step (HDX.pair_written f csk ssk server)) test
+      | None -> D.expect (S.run miss step (HDX.pair_written_at s0 f csk ssk server)) test
       | Some (_,raw) ->
         let u = HDX.client_pub f csk in let y = HDX.response f csk server in
         let t = Enc.from_bytes raw in let nodes = N.make_nodes u y t t in
         let m = mat ssk server raw in
         let kc,ks = K0.answers nodes m in
         D.expect (S.run (k out kc ks) step
-          (Plan.finish p (HDX.pair_combined f csk ssk server) (N.handshake_witnesses nodes m))) test
+          (Plan.finish p (HDX.pair_combined_at s0 f csk ssk server) (N.handshake_witnesses nodes m))) test
 
 (* Core's material: the schedule on the installed (client) secret. *)
 let core_material (p:TLS.Crypto.primitives) (f:X.functions) (csk:K.client_private)
@@ -131,11 +131,11 @@ let real_material (p:TLS.Crypto.primitives) (f:X.functions) (csk:K.client_privat
   | Some w -> MA.atlas_any w raw raw
   | None -> core_material p f csk ssk server raw
 
-let hcore p f pq parse csk build ready room cap fuel k miss test =
-  hleaf_at p f pq parse csk build ready room cap fuel k miss test (core_material p f csk)
+let hcore p f pq parse s0 csk build ready room cap fuel k miss test =
+  hleaf_at p f pq parse s0 csk build ready room cap fuel k miss test (core_material p f csk)
 
-let hreal p f pq parse csk build ready room cap fuel k miss test =
-  hleaf_at p f pq parse csk build ready room cap fuel k miss test (real_material p f csk)
+let hreal p f pq parse s0 csk build ready room cap fuel k miss test =
+  hleaf_at p f pq parse s0 csk build ready room cap fuel k miss test (real_material p f csk)
 
 (* The δ event on the draw. *)
 let dbad (f:X.functions) (csk:K.client_private) (d:option (TB.bytes_of_len 128)) : bool =
@@ -144,14 +144,14 @@ let dbad (f:X.functions) (csk:K.client_private) (d:option (TB.bytes_of_len 128))
 module J = TLS.MappingCorrespondence
 module MDH = Atlas.KeySchedule.MultiDH
 
-private let one_draw (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript)
+private let one_draw (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript) (s0:BC.state)
   (csk:K.client_private) (build:HG.hbuilder) (ready room:bool) (cap:nat) (fuel:pos)
   (k:resume) (miss:A.code) (test:S.result (bool & BC.state) -> Tot real) (d:option (TB.bytes_of_len 128)) :
-  Lemma (requires compatible_builder parse build ready room (f.X.kem.K.client_public csk))
+  Lemma (requires HDX.clean s0 /\ compatible_builder parse build ready room (f.X.kem.K.client_public csk))
     (ensures (let client = f.X.kem.K.client_public csk in
-      FR.draw_value p f pq parse (HDX.written_initiator f csk BC.initial) miss client
+      FR.draw_value p f pq parse (HDX.written_initiator f csk s0) miss client
         (hsent build ready room cap fuel client k miss) test d ==
-      hcore p f pq parse csk build ready room cap fuel k miss test d)) =
+      hcore p f pq parse s0 csk build ready room cap fuel k miss test d)) =
   let client = f.X.kem.K.client_public csk in
   match d with
   | None -> ()
@@ -162,34 +162,34 @@ private let one_draw (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq
     | None -> ()
     | Some server ->
       let y = DH.response_encode client server in
-      assert (J.write_exponent (HDX.written_initiator f csk BC.initial) y (DH.encode_bytes ssk) ==
-        HDX.pair_written f csk ssk server);
+      assert (J.write_exponent (HDX.written_initiator f csk s0) y (DH.encode_bytes ssk) ==
+        HDX.pair_written_at s0 f csk ssk server);
       MDH.response_roundtrip client server;
       let out = HG.hfinish build ready room cap fuel r y in
       match out.G.issued with
       | None -> ()
       | Some (_,raw) ->
         assert (raw == (build r server).Hello.transcript);
-        HK.route_real p f pq parse csk ssk server (Enc.from_bytes raw) out k test
+        HK.route_real p f pq parse s0 csk ssk server (Enc.from_bytes raw) out k test
 
-let hexact (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript)
+let hexact (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript) (s0:BC.state)
   (csk:K.client_private) (build:HG.hbuilder) (ready room:bool) (cap:nat) (fuel:pos)
   (rng:RNG.source) (policy:RNG.failure_policy{RNG.per_call rng policy}) (hist:RT.trace)
   (k:resume) (miss:A.code) (test:S.result (bool & BC.state) -> Tot real) :
-  Lemma (requires compatible_builder parse build ready room (f.X.kem.K.client_public csk))
+  Lemma (requires HDX.clean s0 /\ compatible_builder parse build ready room (f.X.kem.K.client_public csk))
     (ensures (let client = f.X.kem.K.client_public csk in
       let prog = hturn (policy (RT.public_history hist) 128) build ready room cap fuel client k miss in
-      D.expect (S.run prog (F.step p f pq parse) (HDX.written_initiator f csk BC.initial)) test ==
-        Ghost.expect (rng hist 128) (hcore p f pq parse csk build ready room cap fuel k miss test))) =
+      D.expect (S.run prog (F.step p f pq parse) (HDX.written_initiator f csk s0)) test ==
+        Ghost.expect (rng hist 128) (hcore p f pq parse s0 csk build ready room cap fuel k miss test))) =
   let client = f.X.kem.K.client_public csk in
-  let s = HDX.written_initiator f csk BC.initial in
+  let s = HDX.written_initiator f csk s0 in
   let cont = hsent build ready room cap fuel client k miss in
   Share.honest_initiator f csk;
   FR.exact p f pq parse s rng policy hist miss client cont test;
   let obs = FR.draw_value p f pq parse s miss client cont test in
-  let target = hcore p f pq parse csk build ready room cap fuel k miss test in
+  let target = hcore p f pq parse s0 csk build ready room cap fuel k miss test in
   let each (d:option (TB.bytes_of_len 128)) : Lemma (target d == obs d) =
-    one_draw p f pq parse csk build ready room cap fuel k miss test d in
+    one_draw p f pq parse s0 csk build ready room cap fuel k miss test d in
   FStar.Classical.forall_intro each;
   D.supported_all (rng hist 128) (fun d -> target d == obs d);
   Ghost.agrees (rng hist 128) target obs
@@ -198,12 +198,12 @@ let hexact (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool) (pa
 (* The δ coupling.                                                          *)
 
 let hcoupled (p:TLS.Crypto.primitives{Prim.agrees Bound.max_transcript_len p})
-  (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript)
+  (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript) (s0:BC.state)
   (csk:K.client_private) (build:HG.hbuilder) (ready room:bool) (cap:nat) (fuel:pos)
   (k:resume) (miss:A.code) (test:S.result (bool & BC.state) -> Tot real) (d:option (TB.bytes_of_len 128)) :
-  Lemma (requires compatible_builder parse build ready room (f.X.kem.K.client_public csk) /\ not (dbad f csk d))
-    (ensures hcore p f pq parse csk build ready room cap fuel k miss test d ==
-      hreal p f pq parse csk build ready room cap fuel k miss test d) =
+  Lemma (requires HDX.clean s0 /\ compatible_builder parse build ready room (f.X.kem.K.client_public csk) /\ not (dbad f csk d))
+    (ensures hcore p f pq parse s0 csk build ready room cap fuel k miss test d ==
+      hreal p f pq parse s0 csk build ready room cap fuel k miss test d) =
   let client = f.X.kem.K.client_public csk in
   match d with
   | None -> ()
@@ -243,16 +243,16 @@ let rec ghost_up_to_bad (#a:Type0) (d:D.dist a) (u v:a -> GTot real) (bad:a -> T
 
 let unit (#a:Type0) (test:a -> Tot real) : prop = forall x. 0.0R <=. test x /\ test x <=. 1.0R
 
-private let leaf_unit (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse:TLS.Check.transcript)
+private let leaf_unit (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse:TLS.Check.transcript) (s0:BC.state)
   (csk:K.client_private) (build:HG.hbuilder) (ready room:bool) (cap:nat) (fuel:pos)
   (k:resume) (miss:A.code) (test:S.result (bool & BC.state) -> Tot real)
   (mat:K.server_private -> K.server_share -> TB.bytes -> GTot Mat.material) (d:option (TB.bytes_of_len 128)) :
   Lemma (requires unit test)
-    (ensures (let x = hleaf_at p f pq parse csk build ready room cap fuel k miss test mat d in 0.0R <=. x /\ x <=. 1.0R)) =
+    (ensures (let x = hleaf_at p f pq parse s0 csk build ready room cap fuel k miss test mat d in 0.0R <=. x /\ x <=. 1.0R)) =
   let client = f.X.kem.K.client_public csk in
   let step = F.step p f pq parse in
   match d with
-  | None -> D.expect_bounds (S.run miss step (HDX.written_initiator f csk BC.initial)) test
+  | None -> D.expect_bounds (S.run miss step (HDX.written_initiator f csk s0)) test
   | Some v ->
     let ssk : K.server_private = Seq.slice v 64 128 in
     match KX.kex_server_share C.KexX25519MLKEM768 ssk client with
@@ -260,19 +260,22 @@ private let leaf_unit (p:TLS.Crypto.primitives) (f:X.functions) (pq:bool) (parse
     | Some server ->
       let out = HG.hfinish build ready room cap fuel (Seq.slice v 0 32) (DH.response_encode client server) in
       match out.G.issued with
-      | None -> D.expect_bounds (S.run miss step (HDX.pair_written f csk ssk server)) test
+      | None -> D.expect_bounds (S.run miss step (HDX.pair_written_at s0 f csk ssk server)) test
       | Some (_,raw) ->
         let u = HDX.client_pub f csk in let y = HDX.response f csk server in
         let t = Enc.from_bytes raw in let nodes = N.make_nodes u y t t in
         let m = mat ssk server raw in
         let kc,ks = K0.answers nodes m in
         D.expect_bounds (S.run (k out kc ks) step
-          (Plan.finish p (HDX.pair_combined f csk ssk server) (N.handshake_witnesses nodes m))) test
+          (Plan.finish p (HDX.pair_combined_at s0 f csk ssk server) (N.handshake_witnesses nodes m))) test
 
 private let const_expect (n:nat) (c:real) : Lemma (D.expect (U.sample n) (fun _ -> c) == c) =
   U.normalized n;
   D.expect_scale (U.sample n) c (fun _ -> 1.0R);
   D.expect_ext (U.sample n) (fun _ -> c *. 1.0R) (fun _ -> c)
+
+private let shrink (wv c:real) : Lemma (requires 0.0R <=. wv /\ wv <=. 1.0R /\ 0.0R <=. c)
+  (ensures wv *. 0.0R +. (1.0R -. wv) *. c <=. c) = ()
 
 (* The probability of the δ event under the server's draw. *)
 let dbad_probability (f:X.functions) (csk:K.client_private)
@@ -299,27 +302,31 @@ let dbad_probability (f:X.functions) (csk:K.client_private)
     const_expect 32 c in
   FStar.Classical.forall_intro inner;
   D.expect_ext (U.sample 32) (fun r -> D.expect (U.sample 32) (fun seed -> D.expect (U.sample 64) (test r seed))) (fun _ -> c);
-  const_expect 32 c
+  const_expect 32 c;
+  let wv = D.weight_value w in
+  assert (D.expect (U.sample 32) (fun r -> D.expect (U.sample 32) (fun seed -> D.expect (U.sample 64) (test r seed))) == c);
+  assert (D.probability (rng hist 128) (dbad f csk) == wv *. 0.0R +. (1.0R -. wv) *. c);
+  shrink wv c
 
 (* The δ coupling: for scores in [0,1], the real leaf's expectation is
    within [bad_given f csk] of the Core leaf's, in both directions. *)
 let hdelta (p:TLS.Crypto.primitives{Prim.agrees Bound.max_transcript_len p})
-  (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript)
+  (f:X.functions{X.realizes f}) (pq:bool) (parse:TLS.Check.transcript) (s0:BC.state)
   (csk:K.client_private) (build:HG.hbuilder) (ready room:bool) (cap:nat) (fuel:pos)
   (rng:RNG.source) (policy:RNG.failure_policy{RNG.per_call rng policy}) (hist:RT.trace)
   (k:resume) (miss:A.code) (test:S.result (bool & BC.state) -> Tot real) :
-  Lemma (requires unit test /\ compatible_builder parse build ready room (f.X.kem.K.client_public csk))
+  Lemma (requires HDX.clean s0 /\ unit test /\ compatible_builder parse build ready room (f.X.kem.K.client_public csk))
     (ensures (
-      let core = Ghost.expect (rng hist 128) (hcore p f pq parse csk build ready room cap fuel k miss test) in
-      let real = Ghost.expect (rng hist 128) (hreal p f pq parse csk build ready room cap fuel k miss test) in
+      let core = Ghost.expect (rng hist 128) (hcore p f pq parse s0 csk build ready room cap fuel k miss test) in
+      let real = Ghost.expect (rng hist 128) (hreal p f pq parse s0 csk build ready room cap fuel k miss test) in
       real <=. core +. Delta.bad_given f csk /\ core <=. real +. Delta.bad_given f csk)) =
-  let u = hcore p f pq parse csk build ready room cap fuel k miss test in
-  let v = hreal p f pq parse csk build ready room cap fuel k miss test in
+  let u = hcore p f pq parse s0 csk build ready room cap fuel k miss test in
+  let v = hreal p f pq parse s0 csk build ready room cap fuel k miss test in
   let facts (d:option (TB.bytes_of_len 128)) : Lemma
     (0.0R <=. u d /\ u d <=. 1.0R /\ 0.0R <=. v d /\ v d <=. 1.0R /\ (not (dbad f csk d) ==> u d == v d)) =
-    leaf_unit p f pq parse csk build ready room cap fuel k miss test (core_material p f csk) d;
-    leaf_unit p f pq parse csk build ready room cap fuel k miss test (real_material p f csk) d;
-    if not (dbad f csk d) then hcoupled p f pq parse csk build ready room cap fuel k miss test d in
+    leaf_unit p f pq parse s0 csk build ready room cap fuel k miss test (core_material p f csk) d;
+    leaf_unit p f pq parse s0 csk build ready room cap fuel k miss test (real_material p f csk) d;
+    if not (dbad f csk d) then hcoupled p f pq parse s0 csk build ready room cap fuel k miss test d in
   FStar.Classical.forall_intro facts;
   ghost_up_to_bad (rng hist 128) u v (dbad f csk);
   ghost_up_to_bad (rng hist 128) v u (dbad f csk);

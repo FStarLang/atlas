@@ -249,44 +249,54 @@ module TMDH = TLS.MappingDH
 let response (f:X.functions) (csk:K.client_private) (server:K.server_share) : nat =
   DH.response_encode (f.X.kem.K.client_public csk) server
 
-(* Both exponents written: the client's at its share, the server's at the response. *)
-let pair_written (f:X.functions) (csk:K.client_private) (ssk:K.server_private)
-  (server:K.server_share) : BC.state =
-  J.write_exponent (written_initiator f csk BC.initial) (response f csk server) (DH.encode_bytes ssk)
+(* A base state is clean when its stores are the initial ones: only
+   exponents may have been written (e.g. the client's X25519 exponent by
+   the shipped client's Generate 29 before its Generate 28). *)
+let clean (s:BC.state) : prop = forall n. s.BC.stores n == BC.initial.BC.stores n
 
-let pair_combined (f:X.functions) (csk:K.client_private) (ssk:K.server_private)
+let initial_clean () : Lemma (clean BC.initial) = ()
+
+let write_clean (s:BC.state) (share exponent:nat)
+  : Lemma (requires clean s) (ensures clean (J.write_exponent s share exponent)) = ()
+
+(* Both exponents written over a clean base: the client's at its share, the server's at the response. *)
+let pair_written_at (s0:BC.state) (f:X.functions) (csk:K.client_private) (ssk:K.server_private)
+  (server:K.server_share) : BC.state =
+  J.write_exponent (written_initiator f csk s0) (response f csk server) (DH.encode_bytes ssk)
+
+let pair_combined_at (s0:BC.state) (f:X.functions) (csk:K.client_private) (ssk:K.server_private)
   (server:K.server_share) : BC.state =
   let x = client_pub f csk in
   let y = response f csk server in
   let h = H.dh_handle x y in
   let value = DH.client_secret f f.X.kem csk server in
-  let next = pair_written f csk ssk server in
+  let next = pair_written_at s0 f csk ssk server in
   BC.replace next TLS.Types.DH
     (KS.install (next.BC.stores TLS.Types.DH) h h true value
       (Log.put {Log.source=h; Log.target=h; Log.honest=true; Log.value=value}
         (next.BC.stores TLS.Types.DH).log))
 
-let combine_initialized (p:P.primitives) (f:X.functions{X.realizes f}) (pq:bool)
+let combine_initialized_at (s0:BC.state) (p:P.primitives) (f:X.functions{X.realizes f}) (pq:bool)
   (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
   : Lemma
-      (requires KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server)
+      (requires clean s0 /\ KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server)
       (ensures (
         let x = client_pub f csk in
         let y = response f csk server in
         let h = H.dh_handle x y in
         let value = DH.client_secret f f.X.kem csk server in
         E.run (Core.combine (Start.record f pq) x y) (BC.step p Core.real_policy)
-          (pair_written f csk ssk server) ==
-          D.Return (E.Normal (h,pair_combined f csk ssk server)) /\
-        ((pair_combined f csk ssk server).BC.stores TLS.Types.DH).KS.keys h ==
+          (pair_written_at s0 f csk ssk server) ==
+          D.Return (E.Normal (h,pair_combined_at s0 f csk ssk server)) /\
+        ((pair_combined_at s0 f csk ssk server).BC.stores TLS.Types.DH).KS.keys h ==
           Some {KS.value=value; KS.honest=true} /\
-        Log.lookup h ((pair_combined f csk ssk server).BC.stores TLS.Types.DH).KS.log.Log.entries ==
+        Log.lookup h ((pair_combined_at s0 f csk ssk server).BC.stores TLS.Types.DH).KS.log.Log.entries ==
           Some {Log.source=h; Log.target=h; Log.honest=true; Log.value=value}))
   = let x = client_pub f csk in
     let y = response f csk server in
     let h = H.dh_handle x y in
     let value = DH.client_secret f f.X.kem csk server in
-    let next = pair_written f csk ssk server in
+    let next = pair_written_at s0 f csk ssk server in
     let store = next.BC.stores TLS.Types.DH in
     let entry = {Log.source=h; Log.target=h; Log.honest=true; Log.value=value} in
     Share.honest_initiator f csk;
@@ -308,3 +318,27 @@ let combine_initialized (p:P.primitives) (f:X.functions{X.realizes f}) (pq:bool)
     BC.set_step p Core.real_policy TLS.Types.DH None h true {KS.algorithm=None; KS.value=value} next;
     KS.install_same store h true value (Log.put entry store.KS.log);
     Log.lookup_put entry store.KS.log
+
+let pair_written (f:X.functions) (csk:K.client_private) (ssk:K.server_private)
+  (server:K.server_share) : BC.state = pair_written_at BC.initial f csk ssk server
+
+let pair_combined (f:X.functions) (csk:K.client_private) (ssk:K.server_private)
+  (server:K.server_share) : BC.state = pair_combined_at BC.initial f csk ssk server
+
+let combine_initialized (p:P.primitives) (f:X.functions{X.realizes f}) (pq:bool)
+  (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
+  : Lemma
+      (requires KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server)
+      (ensures (
+        let x = client_pub f csk in
+        let y = response f csk server in
+        let h = H.dh_handle x y in
+        let value = DH.client_secret f f.X.kem csk server in
+        E.run (Core.combine (Start.record f pq) x y) (BC.step p Core.real_policy)
+          (pair_written f csk ssk server) ==
+          D.Return (E.Normal (h,pair_combined f csk ssk server)) /\
+        ((pair_combined f csk ssk server).BC.stores TLS.Types.DH).KS.keys h ==
+          Some {KS.value=value; KS.honest=true} /\
+        Log.lookup h ((pair_combined f csk ssk server).BC.stores TLS.Types.DH).KS.log.Log.entries ==
+          Some {Log.source=h; Log.target=h; Log.honest=true; Log.value=value}))
+  = combine_initialized_at BC.initial p f pq csk ssk server

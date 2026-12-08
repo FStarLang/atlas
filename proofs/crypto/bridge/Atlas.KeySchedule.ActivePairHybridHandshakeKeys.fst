@@ -78,19 +78,19 @@ let roots_from_keys (s:B.state) (x y:nat) (shared:TLS.Secrets.secret)
   assert (H.name_of (H.dh_handle x y) == TLS.Types.DH)
 
 (* The pair state roots a fresh no-PSK schedule at the Combine handle. *)
-let initialized (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool)
+let initialized (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool) (s0:B.state)
   (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
   : Lemma
-      (requires KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server)
-      (ensures NA.initial_any (HDX.pair_combined f csk ssk server)
+      (requires HDX.clean s0 /\ KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server)
+      (ensures NA.initial_any (HDX.pair_combined_at s0 f csk ssk server)
         (HDX.client_pub f csk) (HDX.response f csk server) (DH.client_secret f f.X.kem csk server))
-  = let next = HDX.pair_combined f csk ssk server in
-    HDX.combine_initialized p f pq csk ssk server;
+  = let next = HDX.pair_combined_at s0 f csk ssk server in
+    HDX.combine_initialized_at s0 p f pq csk ssk server;
     let frame (n:TLS.Types.name) : Lemma
       (n <> TLS.Types.DH ==> next.B.stores n == B.initial.B.stores n) =
       assert (n <> TLS.Types.DH ==>
-        (HDX.pair_combined f csk ssk server).B.stores n == B.initial.B.stores n)
-        by (FStar.Tactics.norm [delta_only [`%HDX.pair_combined; `%HDX.pair_written;
+        (HDX.pair_combined_at s0 f csk ssk server).B.stores n == B.initial.B.stores n)
+        by (FStar.Tactics.norm [delta_only [`%HDX.pair_combined_at; `%HDX.pair_written_at;
               `%HDX.written_initiator; `%J.write_exponent; `%B.replace];
               iota; zeta]; FStar.Tactics.smt ()) in
     FStar.Classical.forall_intro frame;
@@ -115,12 +115,12 @@ let initialized (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool
 
 (* Running the handshake schedule and reading both handshake traffic keys. *)
 let installed (#r:Type0) (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool)
-  (parse:TLS.Check.transcript) (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
+  (parse:TLS.Check.transcript) (s0:B.state) (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
   (t:TLS.Types.bytes) (out:r) (k:resume r) (test:S.result (bool & B.state) -> Tot real) :
-  Lemma (requires KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server /\
+  Lemma (requires HDX.clean s0 /\ KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server /\
       N.compatible parse (HDX.client_pub f csk) (HDX.response f csk server) t t)
     (ensures (let u = HDX.client_pub f csk in let v = HDX.response f csk server in
-      let s = HDX.pair_combined f csk ssk server in
+      let s = HDX.pair_combined_at s0 f csk ssk server in
       let m = Mat.no_psk p (DH.client_secret f f.X.kem csk server) t t in
       let rn = N.make_nodes u v t t in let middle = Plan.finish p s (N.handshake_witnesses rn m) in
       D.expect (S.run (keys u v t out k) (F.step p f pq parse) s) test ==
@@ -128,11 +128,11 @@ let installed (#r:Type0) (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f})
         (Exec.answer (Plan.address rn.server_handshake) {KS.value=m.server_handshake;honest=true}))
         (F.step p f pq parse) middle) test)) =
   let u = HDX.client_pub f csk in let v = HDX.response f csk server in
-  let s = HDX.pair_combined f csk ssk server in
+  let s = HDX.pair_combined_at s0 f csk ssk server in
   let ss = DH.client_secret f f.X.kem csk server in let m = Mat.no_psk p ss t t in
   let rn = N.make_nodes u v t t in let old = N.make_nodes u v t [] in let es = N.handshake_witnesses rn m in
   let dh = Start.record f pq in
-  initialized p f pq csk ssk server; NA.materialized_any p s u v ss t t rn; N.authorized parse u v t t rn;
+  initialized p f pq s0 csk ssk server; NA.materialized_any p s u v ss t t rn; N.authorized parse u v t t rn;
   N.commands_match rn m;
   Exec.shapes u v t t old rn m;
   FStar.List.Tot.Properties.append_mem_forall es (N.application_witnesses rn m);
@@ -152,25 +152,25 @@ let route (#r:Type0) (client server:nat) (t:TLS.Types.bytes) (out:r) (k:resume r
   O.Call (Core.Combine client server) (combined client server t out k)
 
 let route_real (#r:Type0) (p:TLS.Crypto.primitives) (f:X.functions{X.realizes f}) (pq:bool)
-  (parse:TLS.Check.transcript) (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
+  (parse:TLS.Check.transcript) (s0:B.state) (csk:K.client_private) (ssk:K.server_private) (server:K.server_share)
   (t:TLS.Types.bytes) (out:r) (k:resume r) (test:S.result (bool & B.state) -> Tot real) :
-  Lemma (requires KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server /\
+  Lemma (requires HDX.clean s0 /\ KX.kex_server_share C.KexX25519MLKEM768 ssk (f.X.kem.K.client_public csk) == Some server /\
       N.compatible parse (HDX.client_pub f csk) (HDX.response f csk server) t t)
     (ensures (let u = HDX.client_pub f csk in let v = HDX.response f csk server in
-      let pre = HDX.pair_written f csk ssk server in
+      let pre = HDX.pair_written_at s0 f csk ssk server in
       let m = Mat.no_psk p (DH.client_secret f f.X.kem csk server) t t in
       let rn = N.make_nodes u v t t in
       D.expect (S.run (route u v t out k) (F.step p f pq parse) pre) test ==
       D.expect (S.run (k out (Exec.answer (Plan.address rn.client_handshake) {KS.value=m.client_handshake;honest=true})
         (Exec.answer (Plan.address rn.server_handshake) {KS.value=m.server_handshake;honest=true}))
-        (F.step p f pq parse) (Plan.finish p (HDX.pair_combined f csk ssk server) (N.handshake_witnesses rn m))) test)) =
+        (F.step p f pq parse) (Plan.finish p (HDX.pair_combined_at s0 f csk ssk server) (N.handshake_witnesses rn m))) test)) =
   let u = HDX.client_pub f csk in let v = HDX.response f csk server in
-  let pre = HDX.pair_written f csk ssk server in let op = Core.Combine u v in
-  HDX.combine_initialized p f pq csk ssk server;
+  let pre = HDX.pair_written_at s0 f csk ssk server in let op = Core.Combine u v in
+  HDX.combine_initialized_at s0 p f pq csk ssk server;
   S.run_invoke op (Plan.handler p (Start.record f pq)) pre;
   S.call_normal #Core.request #bool #B.state #Core.response op (combined u v t out k)
-    (F.step p f pq parse) pre (HDX.pair_combined f csk ssk server) (TLS.Handles.dh_handle u v);
-  installed p f pq parse csk ssk server t out k test
+    (F.step p f pq parse) pre (HDX.pair_combined_at s0 f csk ssk server) (TLS.Handles.dh_handle u v);
+  installed p f pq parse s0 csk ssk server t out k test
 
 (* The material matches the client's real key schedule on its 64-byte
    secret, and, on correct coins,
