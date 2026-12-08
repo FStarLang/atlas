@@ -118,3 +118,65 @@ let accepted (client_config:CS.connection_config{client_config.config_role == CS
        complete_write network result.ready_local_written result.ready_local_resp.network_out_len (B.length bytes)
      | _ -> false_elim ())
   | _, _ -> false_elim ()
+
+
+(* Generic offer: the server-side profile facts of [accepted] that hold for
+   every client offer (cf. [ServerHelloOffer.offer_profile]). *)
+let offer_accepted (client_config:CS.connection_config{client_config.config_role == CS.ClientEndpoint})
+  (server_config:CS.connection_config{server_config.config_role == CS.ServerEndpoint})
+  (identity secret:B.bytes) (draws:RT.trace) (send:CH.step) (receive:HT.step)
+  (capacity:nat{1766 <= capacity})
+  : Lemma
+      (requires Startup.selected (CS.initial client_config) send.before draws /\
+        CH.valid send /\ CH.output_capacity capacity [send] /\
+        (match send.action with
+         | CH.Local result _ _ -> result.ready_local_resp.status == CT.StepOk
+         | _ -> False) /\
+        receive.before == CM.started_server_state (CS.initial server_config) /\
+        HT.valid identity secret receive /\
+        (match receive.action with
+         | HT.Network _ _ _ _ result -> BS.DriveYield? result.completed_drive_outcome
+         | _ -> False) /\
+        History.bytes_exact_prefix (Receive.received receive)
+          (CH.step_sent send.before.cs_wire_log.raw_sent send.action))
+      (ensures
+        receive.after.cs_model.model_config.config_role == CS.ServerEndpoint /\
+        receive.after.cs_model.model_control == CS.ControlHandshaking CS.HsClientHelloReceived /\
+        CM.stored_client_hello_kex_group receive.after == C.KexX25519)
+  =
+  Initial.initial client_config;
+  Initial.selected_pending (CS.initial client_config) send.before draws capacity;
+  Startup.selected_frame (CS.initial client_config) send.before draws;
+  Production.actual send capacity;
+  let start = Some?.v send.before.cs_model.model_handshake.hs_start in
+  let hello = CM.client_hello_of_start start in
+  let packet = Clear.packet (M.ClientHello hello) in
+  Production.state send.before send.after start;
+  Initial.selected_message (CS.initial client_config) send.before send.after draws start;
+  W.lemma_serialize_tls_message_handshake (M.ClientHello hello);
+  assert (Production.packet start == packet);
+  assert (send.before.cs_wire_log.raw_sent == B.empty /\
+    receive.before.cs_wire_log.raw_received == B.empty /\
+    receive.before.cs_wire_log.raw_sent == B.empty);
+  Seq.lemma_eq_intro (B.append B.empty packet) packet;
+  Seq.lemma_eq_elim (B.append B.empty packet) packet;
+  Seq.lemma_eq_intro (B.append packet B.empty) packet;
+  Seq.lemma_eq_elim (B.append packet B.empty) packet;
+  Transport.prefix_transitive (Receive.received receive)
+    (CH.step_sent send.before.cs_wire_log.raw_sent send.action) packet;
+  Receive.actual hello identity secret receive B.empty;
+  Receive.state hello receive.before receive.after packet;
+  Receive.input_history identity secret receive;
+  match send.action, receive.action with
+  | CH.Local result network _, HT.Network _ _ _ _ received ->
+    (match received.completed_drive_outcome with
+     | BS.DriveYield input _ _ _ ->
+       let bytes = BN.result_input input in
+       Seq.lemma_eq_intro (B.append B.empty bytes) bytes;
+       Seq.lemma_eq_elim (B.append B.empty bytes) bytes;
+       Clear.complete_message_prefix (M.ClientHello hello) receive.before.cs_model.model_record.record_read bytes B.empty;
+       Clear.framing (M.ClientHello hello);
+       assert (SZ.v result.ready_local_resp.network_out_len <= B.length network);
+       complete_write network result.ready_local_written result.ready_local_resp.network_out_len (B.length bytes)
+     | _ -> false_elim ())
+  | _, _ -> false_elim ()

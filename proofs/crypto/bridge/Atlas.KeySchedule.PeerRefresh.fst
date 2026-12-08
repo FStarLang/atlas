@@ -92,3 +92,77 @@ let actual (x:X.functions{X.realizes x})
            initial,Some refresh
          | [] -> false_elim ())
      | _, _ -> false_elim ())
+
+(* ---- Generic client offer (either build). ---- *)
+
+module Offer = Atlas.KeySchedule.ServerHelloOffer
+
+let offer_decision (x:X.functions) (p256:Client.p256_public_function)
+  (r:Public.execution)
+  (serialize:Serialize.client_serializer) (scheme:TLS13.Types.signature_scheme)
+  (net:Transport.network) (startup:option Startup.outcome) : option bool =
+  match startup with
+  | None -> None
+  | Some sampled ->
+    Client.offer_callback x p256 r.client_config
+      (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net) sampled
+
+let offer_decision_classical (x:X.functions) (p256:Client.p256_public_function)
+  (r:Public.execution{not KEX.client_offers_hybrid})
+  (serialize:Serialize.client_serializer) (scheme:TLS13.Types.signature_scheme)
+  (net:Transport.network) (startup:option Startup.outcome)
+  : Lemma (offer_decision x p256 r serialize scheme net startup == decision x p256 r serialize scheme net startup)
+  =
+  match startup with
+  | None -> ()
+  | Some sampled ->
+    Client.offer_callback_classical x p256 r.client_config
+      (Transport.receive serialize scheme r.client_fuel r.server_fuel (Some? r.server_last) net) sampled
+
+let offer_actual (x:X.functions{X.realizes x})
+  (p256:Client.p256_public_function{Client.realizes_p256 p256})
+  (identity secret:B.bytes) (r:Public.execution)
+  (serialize:Serialize.client_serializer{Serialize.client_offer_agrees r.client_config serialize})
+  (config:CS.server_config)
+  (scheme:TLS13.Types.signature_scheme{
+    scheme == C.credential_signature_scheme config.server_credential_identity})
+  (net:Transport.network)
+  : Ghost (Initial.initial_outcome & option Refresh.outcome)
+      (requires Public.valid identity secret r /\ Public.causal r /\
+        r.server_config.config_server == Some config /\ Initial.policy net r)
+      (ensures (fun (initial,refresh) ->
+        Public.receipt identity secret r initial.kind /\
+        Some? initial.startup == PeerStartup.reached r /\
+        (match initial.startup with
+         | None -> initial.kind == Public.NoClientHello /\ r.final_history == r.history
+         | Some startup -> PeerStartup.receipt r startup) /\
+        receipt r (offer_decision x p256 r serialize scheme net initial.startup) refresh))
+  =
+  let initial = Initial.offer_actual x p256 identity secret r serialize config scheme net in
+  let next = offer_decision x p256 r serialize scheme net initial.startup in
+  match initial.kind with
+  | Public.NoClientHello | Public.EarlyServer _ | Public.ReceiveStopped _ _ ->
+    initial,None
+  | Public.ClientHelloAccepted draws ->
+    assert (Some? initial.startup);
+    assert (Initial.refresh_decision r initial.kind next);
+    (match r.client_steps, r.server_steps with
+     | _::_::send::_, _::_::receive::tail ->
+       Pair.accepted r.client_config r.server_config identity secret draws send receive 20000;
+       Pair.offer_accepted r.client_config r.server_config identity secret draws send receive 20000;
+       Offer.offer_extract identity secret receive.HT.after r.server_after tail
+         (r.server_fuel-2) (Some?.v r.server_last);
+       if r.server_fuel = 2 then initial,None
+       else
+         (match tail with
+         | first::rest ->
+           assert (Some? next);
+           let ready = Some?.v next in
+           let refresh = Refresh.actual identity secret first ready in
+           assert (r.server_draws == refresh.draw::HT.draws rest);
+           assert (Some? refresh.decision ==> rest == [] /\ r.server_after == first.before);
+           assert (receipt r next (Some refresh))
+             by (FStar.Tactics.norm [delta_only [`%receipt]; iota; zeta]; FStar.Tactics.smt ());
+           initial,Some refresh
+         | [] -> false_elim ())
+     | _, _ -> false_elim ())
