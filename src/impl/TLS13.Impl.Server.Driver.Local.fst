@@ -1953,14 +1953,7 @@ fn process_send_certificate_exact_and_write_once
       assert_norm (IM.max_certificate_chain_bytes == 32768);
       assert_norm (Bounds.max_server_certificate_chain_len == 16610);
       assert (pure False);
-      fold (server_driver_connected
-        d
-        'st0
-        'certificate_chain
-        'credential_identity
-        'received
-        'sent);
-      process_empty_local_event_and_write_once d ST.LocalSendCertificate
+      unreachable ()
     }
     Some lcert -> {
       assert (pure (SZ.v lcert.IM.certificate_msg_chain_bytes_len ==
