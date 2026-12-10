@@ -327,12 +327,12 @@ fn run
           }
           BR.BufferedReceiveOk -> {
             assert (pure False);
-            abort_connected d;
+            unreachable ();
             BufferedCloseFailed
           }
           BR.BufferedReceiveOutputBufferTooSmall -> {
             assert (pure False);
-            abort_connected d;
+            unreachable ();
             BufferedCloseFailed
           }
         }

@@ -2027,22 +2027,10 @@ fn drive
         (make_endpoint
           d network_out network_out_capacity app_out app_out_capacity)
         st1 received);
-      unfold (terminal
-        (make_endpoint
-          d network_out network_out_capacity app_out app_out_capacity)
-        st1 received);
-      with committed model.
-        assert (owns
-          (make_endpoint
-            d network_out network_out_capacity app_out app_out_capacity)
-          st1 received committed model);
-      let pending_len =
-        finish_owns
-          (make_endpoint
-            d network_out network_out_capacity app_out app_out_capacity);
+      unreachable ();
       ({
         completed_drive_outcome = outcome;
-        completed_drive_pending_len = pending_len;
+        completed_drive_pending_len = 0sz;
       })
     }
   }

@@ -1967,15 +1967,10 @@ fn drive
         as
         (buffer_full e st1 received');
       unfold (buffer_full e st1 received');
-      unfold (terminal e st1 received');
-      with committed' model'.
-        assert (owns e st1 received' committed' model');
-      let pending_len =
-        finish_owns
-          e d 'certificate_chain 'credential_identity network_out app_out;
+      unreachable ();
       ({
         completed_drive_outcome = outcome;
-        completed_drive_pending_len = pending_len;
+        completed_drive_pending_len = 0sz;
       })
     }
   }

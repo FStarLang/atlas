@@ -1960,7 +1960,9 @@ fn process_send_certificate_exact_and_write_once
         'credential_identity
         'received
         'sent);
-      process_empty_local_event_and_write_once d ST.LocalSendCertificate
+      process_empty_local_event_and_write_once
+        d ST.LocalSendCertificate
+        #'certificate_chain #'credential_identity #'received #'sent #'st0
     }
     Some lcert -> {
       assert (pure (SZ.v lcert.IM.certificate_msg_chain_bytes_len ==
