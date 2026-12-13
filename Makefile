@@ -536,7 +536,8 @@ TLS13_BUNDLE_STAMP = $(TLS13_BUNDLE_DIR)/.generated
 TLS13_BUNDLE_OBJ_DIR = $(TLS13_BUNDLE_DIR)/obj-logging-$(ATLAS_LOGGING)
 TLS13_BUNDLE_OBJS_STAMP = $(TLS13_BUNDLE_OBJ_DIR)/.built
 TLS13_BUNDLE_INCLUDES = -I$(TLS13_BUNDLE_DIR)
-# Compiled with the library: runs custard_init_globals() at load time.
+# Compiled with the library: runs custard_init_globals() at load time
+# (the unit is extracted with --custard_init_globals, which declares it).
 TLS13_BUNDLE_INIT = runtime/tls13_globals.c
 # Hand-written C compiled with the library: the load-time initializer and the
 # PEM wrappers over TLS13.Impl.Pem (runtime/tls13_pem.h).
@@ -696,6 +697,7 @@ endef
 
 $(TLS13_BUNDLE_STAMP): $(ALL_FILES) $(GENERATED_SRCS) $(GENERATED_STAMP) Makefile | verify
 	$(call custard_extract_c,$(TLS13_BUNDLE_DIR),\
+	  --custard_init_globals \
 	  $(addprefix --custard_entry_module ,$(TLS13_CUSTARD_ENTRY_MODULES)) \
 	  $(addprefix --custard_entry ,$(TLS13_CUSTARD_ENTRIES)))
 
